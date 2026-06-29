@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+
+.venv/
+venv/
+env/
+.git-template/
+.nested-git-backups/
+
+test/smart_glasses/audio_cache/
+
+~$*.docx
+*.tmp
+
+.DS_Store
+Thumbs.db

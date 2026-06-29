@@ -1,0 +1,9 @@
+ultralytics
+opencv-python
+numpy
+requests
+edge-tts
+gtts
+pygame
+deepface
+tf-keras
