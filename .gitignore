@@ -6,6 +6,9 @@ venv/
 env/
 .git-template/
 .nested-git-backups/
+.runtime/
+audio_cache/
+*.egg-info/
 
 test/smart_glasses/audio_cache/
 

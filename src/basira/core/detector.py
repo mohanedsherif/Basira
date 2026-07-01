@@ -6,12 +6,22 @@ Emotion and currency run in background threads to avoid blocking the YOLO loop.
 import threading
 import time
 import cv2
+import os
 from concurrent.futures import ThreadPoolExecutor
+from ..config import Config
+
+# Keep third-party runtime files inside the project so the app can run from
+# restricted environments without writing to the user's AppData/home folders.
+_RUNTIME_DIR = str(Config.RUNTIME_DIR)
+os.environ.setdefault("YOLO_CONFIG_DIR", os.path.join(_RUNTIME_DIR, "ultralytics"))
+os.environ.setdefault("MPLCONFIGDIR", os.path.join(_RUNTIME_DIR, "matplotlib"))
+os.makedirs(os.environ["YOLO_CONFIG_DIR"], exist_ok=True)
+os.makedirs(os.environ["MPLCONFIGDIR"], exist_ok=True)
+
 from ultralytics import YOLO
-from config import Config
-from utils.color_detector import get_dominant_color
-from utils.emotion_detector import detect_emotion
-from utils.currency_detector import detect_currency, estimate_denomination
+from ..utils.color_detector import get_dominant_color
+from ..utils.emotion_detector import detect_emotion
+from ..utils.currency_detector import detect_currency, estimate_denomination
 
 
 class DetectorThread:
@@ -26,6 +36,7 @@ class DetectorThread:
         self._last_frame_id   = -1
         self._last_detect_ts  = 0
         self._model           = None
+        self._device          = "cpu"
         self._last_danger          = 0
         self._last_currency        = 0
         self._last_currency_scan   = 0   # throttles CV work, not just speech
@@ -42,9 +53,10 @@ class DetectorThread:
 
     def start(self):
         self._running = True
+        self._device  = self._select_device()
         self._model   = YOLO(Config.MODEL_PATH)
-        self._model.to(Config.DEVICE)
-        print(f"[YOLO] Model loaded: {Config.MODEL_PATH} on {Config.DEVICE.upper()}")
+        self._model.to(self._device)
+        print(f"[YOLO] Model loaded: {Config.MODEL_PATH} on {self._device.upper()}")
         self._thread  = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -59,6 +71,28 @@ class DetectorThread:
 
     def request_scene_summary(self):
         self._scene_requested = True
+
+    def _select_device(self):
+        configured = str(Config.DEVICE).lower().strip()
+        if configured in ("", "auto"):
+            try:
+                import torch
+                return "cuda" if torch.cuda.is_available() else "cpu"
+            except Exception:
+                return "cpu"
+
+        if configured.startswith("cuda"):
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    return configured
+                print("[YOLO] CUDA requested but unavailable; falling back to CPU")
+                return "cpu"
+            except Exception:
+                print("[YOLO] Could not check CUDA; falling back to CPU")
+                return "cpu"
+
+        return configured
 
     # ── Direction ────────────────────────────────────
     def _direction(self, x_center, frame_w):
@@ -143,7 +177,7 @@ class DetectorThread:
             small = cv2.resize(frame, (sz, sz))
 
             try:
-                results = self._model(small, verbose=False, imgsz=sz, device=Config.DEVICE)
+                results = self._model(small, verbose=False, imgsz=sz, device=self._device)
             except Exception as e:
                 print(f"[YOLO] Error: {e}")
                 continue

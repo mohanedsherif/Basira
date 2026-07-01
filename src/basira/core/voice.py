@@ -9,7 +9,7 @@ import queue
 import os
 import hashlib
 import time
-from config import Config
+from ..config import Config
 
 PRIORITY_ORDER = {"danger": 0, "high": 1, "medium": 2, "low": 3}
 MAX_QUEUE_SIZE = 2

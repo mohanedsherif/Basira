@@ -1,25 +1,30 @@
 """
-config.py — All project settings in one place.
+Basira runtime configuration.
 """
 
+from pathlib import Path
+
 class Config:
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    RUNTIME_DIR  = PROJECT_ROOT / ".runtime"
+
     # ── ESP32-CAM ─────────────────────────────────────
     STREAM_URL      = "http://192.168.100.35:81/stream"
     STREAM_TIMEOUT  = 15
     CHUNK_SIZE      = 8192
 
     # ── YOLO ──────────────────────────────────────────
-    MODEL_PATH      = "models/yolo11n.pt"
+    MODEL_PATH      = str(PROJECT_ROOT / "models" / "yolo11n.pt")
     CONFIDENCE      = 0.50
     INPUT_SIZE      = 256        # smaller = faster inference, still accurate for nearby objects
     YOLO_EVERY_N    = 1          # run YOLO every frame for fastest response
-    DEVICE          = "cuda"     # use GPU; set to "cpu" as fallback
+    DEVICE          = "auto"     # "auto", "cuda", or "cpu"
 
     # ── Voice ─────────────────────────────────────────
     VOICE_EN        = "en-US-JennyNeural"
     VOICE_AR        = "ar-EG-SalmaNeural"
     VOICE_RATE      = "+10%"
-    AUDIO_CACHE_DIR = "audio_cache"
+    AUDIO_CACHE_DIR = str(RUNTIME_DIR / "audio_cache")
     LANGUAGE        = "both"   # "en", "ar", or "both"
 
     # ── Danger zone ───────────────────────────────────
@@ -33,7 +38,7 @@ class Config:
     # ── Emotion detection ─────────────────────────────
     EMOTION_DETECTION  = True
     EMOTION_COOLDOWN   = 6
-    EMOTION_MODEL_PATH = "models/emotion_model.tflite"   # FER2013-based, 48x48 grayscale input
+    EMOTION_MODEL_PATH = str(PROJECT_ROOT / "models" / "emotion_model.tflite")   # FER2013-based, 48x48 grayscale input
 
     # ── Currency detection ────────────────────────────
     CURRENCY_DETECTION = True

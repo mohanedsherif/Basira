@@ -3,11 +3,11 @@ Smart Glasses for Visually Impaired — Phase 1
 Main entry point
 """
 
-from core.detector import DetectorThread
-from core.streamer import StreamerThread
-from core.voice import VoiceEngine
-from core.display import DisplayLoop
-from config import Config
+from .core.detector import DetectorThread
+from .core.streamer import StreamerThread
+from .core.voice import VoiceEngine
+from .core.display import DisplayLoop
+from .config import Config
 
 
 def main():

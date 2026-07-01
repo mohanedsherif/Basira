@@ -41,7 +41,7 @@ def _load_model():
     if _model_missing:
         return False
 
-    from config import Config
+    from ..config import Config
     model_path = Config.EMOTION_MODEL_PATH
 
     if not os.path.exists(model_path):

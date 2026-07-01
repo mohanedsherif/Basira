@@ -3,7 +3,10 @@ opencv-python
 numpy
 requests
 edge-tts
-gtts
+gTTS
 pygame
-deepface
-tf-keras
+
+# Optional for emotion detection when models/emotion_model.tflite is added.
+# TensorFlow currently has limited support on Python 3.13, so use Python 3.10-3.12
+# if you want to enable this optional model runtime:
+# tensorflow

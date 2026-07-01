@@ -11,8 +11,9 @@ How to use:
 import cv2
 import numpy as np
 import requests
+from .config import Config
 
-STREAM_URL    = "http://192.168.100.35:81/stream"
+STREAM_URL    = Config.STREAM_URL
 KNOWN_DIST    = 200  # cm — how far you are from the person
 KNOWN_HEIGHT  = 170  # cm — real height of the person
 

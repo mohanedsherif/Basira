@@ -12,7 +12,7 @@ Keys:
 
 import cv2
 import time
-from config import Config
+from ..config import Config
 
 
 class DisplayLoop:

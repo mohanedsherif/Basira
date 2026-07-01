@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "basira-smart-glasses"
+version = "0.1.0"
+description = "Basira AI-powered smart glasses prototype for visually impaired users."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ultralytics",
+    "opencv-python",
+    "numpy",
+    "requests",
+    "edge-tts",
+    "gTTS",
+    "pygame",
+]
+
+[project.scripts]
+basira = "basira.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
