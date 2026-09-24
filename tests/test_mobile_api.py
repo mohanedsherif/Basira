@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from basira.mobile_api import MobileApi, MobileApiServer, decode_image
+from basira.api.mobile import MobileApi, MobileApiServer, decode_image
 
 
 class FakeFaces:
@@ -107,5 +107,18 @@ def test_http_roundtrip_requires_code(api):
         assert json.load(urllib.request.urlopen(req))["result"] == "ok"
         req = urllib.request.Request(f"{base}/api/info", headers={"Authorization": "Bearer ABCD2345"})
         assert json.load(urllib.request.urlopen(req)) == {"name": "Basira", "faces": 1, "camera": False}
+    finally:
+        server.stop()
+
+
+def test_negative_content_length_is_rejected(api):
+    import socket
+    server = MobileApiServer(api, host="127.0.0.1", port=0)
+    server.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.server.server_address[1]), timeout=5) as s:
+            s.sendall(b"POST /api/faces HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ABCD2345\r\n"
+                      b"Content-Length: -1\r\n\r\n")
+            assert s.recv(64).startswith(b"HTTP/1.0 400")   # answered, not stuck reading
     finally:
         server.stop()

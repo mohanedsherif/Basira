@@ -1,40 +1,22 @@
 """
-core/voice.py — Non-blocking voice engine.
+speech/tts.py — Non-blocking voice engine.
 Supports English + Arabic. Priority queue with interrupt. Audio caching + prewarm.
 """
 
-import threading
 import asyncio
-import queue
-import os
 import hashlib
+import os
+import queue
 import sys
+import threading
 import time
+
 from ..config import Config
-from . import piper_tts
+from . import piper as piper_tts
+from .phrases import ASSISTANT_PHRASES
 
 PRIORITY_ORDER = {"danger": 0, "high": 1, "medium": 2, "low": 3}
 MAX_QUEUE_SIZE = 2
-
-# Short fixed phrases used by the assistant — pre-warmed so they play instantly
-ASSISTANT_PHRASES = {
-    "looking":   ("Looking",                          "لحظة، بشوف"),
-    "reading":   ("Reading",                          "لحظة، بقرأ"),
-    "thinking":  ("Thinking",                         "لحظة، بفكر"),
-    "listening": ("Listening",                        "أنا سامعك"),
-    "busy":      ("One moment, still working",        "لحظة، لسه بشتغل"),
-    "offline":   ("The AI assistant is not available", "المساعد الذكي غير متاح"),
-    "no_mic":    ("Voice input is not installed",      "الإدخال الصوتي غير مثبت"),
-    "not_heard": ("I didn't hear a question",          "مسمعتش سؤال"),
-    "no_memory": ("I have no memories from today yet", "لسه مفيش ذكريات النهارده"),
-    "no_face":   ("I can't see a face",                "مش شايف وش"),
-    "many_faces": ("I see more than one person, face just one", "شايف أكتر من شخص، خلي واحد بس قدامك"),
-    "far_face":  ("The face is too far, come closer",  "الوش بعيد، قرب شوية"),
-    "face_hint": ("To save someone, say: Basira, remember this is, and their name",
-                  "عشان تحفظ حد، قول: يا بصيرة، احفظ ده، واسمه"),
-    "no_faces_saved": ("I don't know anyone yet",        "لسه مش عارف حد"),
-}
-
 
 class VoiceEngine:
     def __init__(self):
@@ -46,6 +28,7 @@ class VoiceEngine:
         self._playing_priority = 999
         self._interrupt_flag   = False
         self._speaking         = False
+        self._keep             = set()   # queued texts that never go stale (SOS feedback)
         self._loop             = None   # persistent asyncio event loop
         self._tmp_dir          = os.path.join(str(Config.RUNTIME_DIR), "tts_tmp")
         os.makedirs(Config.AUDIO_CACHE_DIR, exist_ok=True)
@@ -122,6 +105,36 @@ class VoiceEngine:
             p = PRIORITY_ORDER.get(priority, 2)
             self._queue.put((p, time.time(), text, Config.VOICE_EN, False))
             self._in_queue.add(text)
+
+    def say_lang(self, text, lang, priority="high", fallback=None, keep=False):
+        """
+        Speak a fixed phrase in one language ("en" / "ar"), ignoring the language
+        setting and mute: used for SOS feedback, which the wearer must always hear.
+        Cached like say(), so pre-warmed phrases play instantly.
+
+        fallback: a pre-warmed phrase to say instead when `text` is not cached and
+        this device has no local TTS to synthesise it (e.g. a countdown offline).
+        keep: never drop it as stale while it waits in the queue.
+        Only queues: never blocks the caller.
+        """
+        voice = Config.VOICE_AR if lang == "ar" else Config.VOICE_EN
+        if fallback and not os.path.exists(self._cache_path(text, voice)) and not self.local_tts_available():
+            text = fallback
+        if not text or text in self._in_queue:
+            return
+        p = PRIORITY_ORDER.get(priority, 1)
+        if p < self._playing_priority:
+            self._interrupt_flag = True
+            self._drain_lower_priority(p)
+        if keep:
+            self._keep.add(text)
+        self._queue.put((p, time.time(), text, voice, False))
+        self._in_queue.add(text)
+
+    @staticmethod
+    def local_tts_available():
+        """Offline synthesis for uncached text: Windows SAPI, or Piper on the Pi."""
+        return sys.platform == "win32" or piper_tts.available()
 
     def say_text(self, en_text, ar_text=None, priority="high"):
         """
@@ -358,10 +371,12 @@ class VoiceEngine:
             try:
                 p, ts, text, voice, dynamic = self._queue.get(timeout=1)
                 self._in_queue.discard(text)
+                keep = text in self._keep
+                self._keep.discard(text)
 
-                # Live alerts go stale fast; requested answers never expire
+                # Live alerts go stale fast; requested answers and SOS feedback never expire
                 max_age = 5 if p == 0 else 2
-                if not dynamic and time.time() - ts > max_age:
+                if not dynamic and not keep and time.time() - ts > max_age:
                     continue
 
                 self._speaking = True
@@ -397,7 +412,7 @@ class VoiceEngine:
         phrases = []
 
         # Object + direction + distance combinations
-        for label, (priority, en_prefix, ar_prefix, _) in Config.OBJECTS.items():
+        for priority, en_prefix, ar_prefix, _ in Config.OBJECTS.values():
             for dir_en, dir_ar in zip(directions_en, directions_ar):
                 phrases.append((f"{en_prefix}, {dir_en}", Config.VOICE_EN))
                 phrases.append((f"{ar_prefix}، {dir_ar}", Config.VOICE_AR))
@@ -437,6 +452,12 @@ class VoiceEngine:
         for en_s, ar_s in ASSISTANT_PHRASES.values():
             phrases.append((en_s, Config.VOICE_EN))
             phrases.append((ar_s, Config.VOICE_AR))
+
+        # SOS feedback must play instantly, even offline later
+        from ..sos.messages import SPOKEN
+        for texts in SPOKEN.values():
+            phrases.append((texts["en"], Config.VOICE_EN))
+            phrases.append((texts["ar"], Config.VOICE_AR))
 
         print(f"[Voice] Prewarm started — {len(phrases)} phrases to check...")
         generated = 0

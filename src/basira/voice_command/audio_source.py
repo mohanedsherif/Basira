@@ -4,7 +4,7 @@ Original Basira code.
 
   GlassesAudioStream  — raw PCM16 16 kHz mono from the Basira Glass firmware
                         (hardware/basira_glass, GET http://<glasses>:82/audio).
-                        Reconnects on failure, like core/streamer.py.
+                        Reconnects on failure, like camera/mjpeg.py.
   MicrophoneAudioStream — the laptop microphone via sounddevice, for testing
                         without the glasses.
 
@@ -107,6 +107,6 @@ def make_source():
     if Config.VOICE_COMMAND_SOURCE == "mic":
         return MicrophoneAudioStream()
     if Config.VOICE_COMMAND_SOURCE == "omi_ble":
-        from ..omi.audio import OmiBleAudioSource   # Omi pendant / Omi Glass over BLE
+        from ..omi.audio import OmiBleAudioSource  # Omi pendant / Omi Glass over BLE
         return OmiBleAudioSource()
     return GlassesAudioStream(Config.GLASSES_AUDIO_URL)

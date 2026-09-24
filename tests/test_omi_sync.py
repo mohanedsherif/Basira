@@ -2,8 +2,8 @@ import time
 
 import pytest
 
+from basira.assistant.memory import Memory
 from basira.config import Config
-from basira.core.memory import Memory
 from basira.omi.sync import OmiSync
 
 

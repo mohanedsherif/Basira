@@ -1,5 +1,5 @@
 """
-core/display.py — Video window with detection boxes, FPS, keyboard controls.
+ui/display.py — Video window with detection boxes, FPS, keyboard controls.
 
 Keys:
   Q — quit
@@ -14,8 +14,10 @@ Keys:
   T — today's recap from memory     (needs Ollama)
 """
 
-import cv2
 import time
+
+import cv2
+
 from ..config import Config
 
 

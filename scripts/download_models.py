@@ -10,12 +10,17 @@ from pathlib import Path
 
 MODELS = Path(__file__).resolve().parents[1] / "models"
 ZOO = "https://github.com/opencv/opencv_zoo/raw/main/models"
+SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models"
 FILES = {
     # Face recognition (OpenCV YuNet + SFace)
     "face_detection_yunet_2023mar.onnx":
         f"{ZOO}/face_detection_yunet/face_detection_yunet_2023mar.onnx",
     "face_recognition_sface_2021dec.onnx":
         f"{ZOO}/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+    # Speaker identification: the WeSpeaker ResNet34-LM model Omi's diarizer uses,
+    # exported to ONNX by sherpa-onnx (runs on the Pi without PyTorch)
+    "wespeaker_en_voxceleb_resnet34_LM.onnx":
+        f"{SHERPA}/wespeaker_en_voxceleb_resnet34_LM.onnx",
 }
 
 

@@ -1,10 +1,11 @@
 """
-core/listener.py — Push-to-talk voice input: record the mic, transcribe with Whisper.
+speech/listener.py — Push-to-talk voice input: record the mic, transcribe with Whisper.
 Optional: needs `sounddevice` and `faster-whisper`. Both are imported lazily so
 the rest of Basira runs without them.
 """
 
 import threading
+
 from ..config import Config
 
 SAMPLE_RATE = 16000

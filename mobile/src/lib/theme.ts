@@ -1,4 +1,4 @@
-// Ported from omiGlass (third_party/omi/omiGlass/sources/app/components/theme.ts, MIT).
+// Ported from omiGlass (omi/omiGlass/sources/app/components/theme.ts, MIT).
 export const Theme = {
 
     // Core

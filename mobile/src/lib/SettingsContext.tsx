@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { BasiraApi } from './api';
-import { loadSettings, saveSettings, Settings } from './settings';
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, Settings } from './settings';
 
 type Ctx = {
     settings: Settings;
@@ -12,7 +12,7 @@ type Ctx = {
 const SettingsContext = React.createContext<Ctx | null>(null);
 
 export function SettingsProvider(props: { children: React.ReactNode }) {
-    const [settings, setSettings] = React.useState<Settings>({ address: '', code: '' });
+    const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
     const [loaded, setLoaded] = React.useState(false);
 
     React.useEffect(() => {

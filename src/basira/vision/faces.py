@@ -1,5 +1,5 @@
 """
-core/faces.py — Offline face recognition: "who is this" can name people.
+vision/faces.py — Offline face recognition: "who is this" can name people.
 
 Uses OpenCV's built-in models (no extra pip package; runs well on the Pi 5):
   YuNet  face_detection_yunet_2023mar.onnx    — face detection + landmarks
@@ -8,7 +8,7 @@ from https://github.com/opencv/opencv_zoo (Apache-2.0 / MIT).
 
 Embeddings are stored locally in SQLite (Config.FACES_DB_PATH) and never
 leave the device. Enrolment: say "Basira, remember this is Ahmed", or
-    python -m basira.faces add Ahmed photo.jpg
+    python -m basira.tools.faces add Ahmed photo.jpg
 """
 
 import os
@@ -21,21 +21,12 @@ import cv2
 import numpy as np
 
 from ..config import Config
+from .geometry import direction
 
 Face  = namedtuple("Face", "box row")                            # box = (x, y, w, h)
 Match = namedtuple("Match", "name score box dir_en dir_ar")      # name None = unknown
 
 ENROLL_OK, NO_FACE, TOO_SMALL, MANY_FACES = "ok", "no_face", "too_small", "many"
-
-
-def direction(x_center, frame_w):
-    """Same thirds as the object detector."""
-    third = frame_w / 3
-    if x_center < third:
-        return "on your left", "على يسارك"
-    if x_center > 2 * third:
-        return "on your right", "على يمينك"
-    return "ahead", "قدامك"
 
 
 class FaceEngine:
@@ -145,7 +136,7 @@ class FaceEngine:
                 name, score = self._best(self._embed(frame, face))
                 if score < Config.FACE_MATCH_THRESHOLD:
                     name = None
-            out.append(Match(name, score, face.box, *direction(x + fw / 2, w)))
+            out.append(Match(name, score, face.box, *direction(x + fw / 2, w, ahead_ar="قدامك")))
         return out
 
     def enroll(self, frame, name):

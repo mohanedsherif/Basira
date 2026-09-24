@@ -1,5 +1,5 @@
 """
-core/piper_tts.py — Offline neural TTS (Piper) for the Raspberry Pi.
+speech/piper.py — Offline neural TTS (Piper) for the Raspberry Pi.
 
 Used when edge-tts / gTTS can't reach the internet, and as the local
 fallback on Linux instead of Windows SAPI. Voices (.onnx + .onnx.json) go in

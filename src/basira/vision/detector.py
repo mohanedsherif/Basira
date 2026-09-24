@@ -1,13 +1,15 @@
 """
-core/detector.py — YOLO detection + danger zone + color + emotion + currency.
+vision/detector.py — YOLO detection + danger zone + color + emotion + currency.
 Emotion and currency run in background threads to avoid blocking the YOLO loop.
 """
 
+import os
 import threading
 import time
-import cv2
-import os
 from concurrent.futures import ThreadPoolExecutor
+
+import cv2
+
 from ..config import Config
 
 # Keep third-party runtime files inside the project so the app can run from
@@ -19,9 +21,11 @@ os.makedirs(os.environ["YOLO_CONFIG_DIR"], exist_ok=True)
 os.makedirs(os.environ["MPLCONFIGDIR"], exist_ok=True)
 
 from ultralytics import YOLO
-from ..utils.color_detector import get_dominant_color
-from ..utils.emotion_detector import detect_emotion
-from ..utils.currency_detector import detect_currency, estimate_denomination
+
+from .color import get_dominant_color
+from .currency import detect_currency, estimate_denomination
+from .emotion import detect_emotion
+from .geometry import direction, estimate_distance
 
 
 class DetectorThread:
@@ -98,25 +102,6 @@ class DetectorThread:
                 return "cpu"
 
         return configured
-
-    # ── Direction ────────────────────────────────────
-    def _direction(self, x_center, frame_w):
-        third = frame_w / 3
-        if x_center < third:
-            return "on your left", "على يسارك"
-        elif x_center > 2 * third:
-            return "on your right", "على يمينك"
-        return "ahead", "أمامك"
-
-    # ── Distance ─────────────────────────────────────
-    def _distance(self, label, box_h_px, orig_h, small_h):
-        real_h = Config.REAL_HEIGHTS.get(label)
-        if not real_h or box_h_px == 0:
-            return None
-        scaled_h = box_h_px * (orig_h / small_h)
-        dist_m   = (real_h * Config.FOCAL_LENGTH) / scaled_h / 100
-        # Round to nearest 0.5 m so TTS cache reuses files across frames
-        return round(round(dist_m * 2) / 2, 1)
 
     # ── Danger zone check ─────────────────────────────
     def _check_danger_zone(self, label, x1, y1, x2, y2, frame_w, frame_h, priority):
@@ -209,8 +194,8 @@ class DetectorThread:
 
                 box_h    = y2 - y1
                 x_center = (x1 + x2) / 2
-                dist     = self._distance(label, box_h, orig_h, sz)
-                dir_en, dir_ar = self._direction(x_center, sz)
+                dist     = estimate_distance(label, box_h, orig_h, sz)
+                dir_en, dir_ar = direction(x_center, sz)
 
                 in_danger = self._check_danger_zone(
                     label, cx1, cy1, cx2, cy2, orig_w, orig_h, priority)

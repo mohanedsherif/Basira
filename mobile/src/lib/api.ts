@@ -1,11 +1,21 @@
-// Client for the Basira Pi's mobile API (src/basira/mobile_api.py).
+// Client for the Basira Pi's mobile API (src/basira/api/mobile.py).
+import { Platform } from 'react-native';
 import { normalizeAddress, Settings } from './settings';
 
 export type Person = { name: string; samples: number; updated: number };
 export type Info = { name: string; faces: number; camera: boolean };
 export type EnrollResult = { ok: boolean; message: string };
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+    /** true when the Pi could not be reached at all (WiFi, address, timeout) */
+    network = false;
+}
+
+function networkError(message: string) {
+    const e = new ApiError(message);
+    e.network = true;
+    return e;
+}
 
 export class BasiraApi {
     readonly base: string;
@@ -37,7 +47,10 @@ export class BasiraApi {
                 signal: controller.signal,
             });
         } catch {
-            throw new ApiError(`Can't reach Basira at ${this.base}. Is the phone on the same WiFi?`);
+            if (controller.signal.aborted) {
+                throw networkError(`Basira at ${this.base} took too long to answer. Try again.`);
+            }
+            throw networkError(`Can't reach Basira at ${this.base}. Is the phone on the same WiFi?`);
         } finally {
             clearTimeout(timer);
         }
@@ -45,6 +58,10 @@ export class BasiraApi {
         if (res.status === 401) throw new ApiError('Wrong pairing code. Check it in Settings.');
         return { status: res.status, data };
     }
+
+    /** Authorised request for helpers such as lib/sos.ts: { status, data }; throws ApiError. */
+    readonly call = (method: string, path: string, body?: object, timeoutMs?: number) =>
+        this.request(method, path, body, timeoutMs);
 
     async info(): Promise<Info> {
         const { status, data } = await this.request('GET', '/api/info', undefined, 6000);
@@ -58,9 +75,12 @@ export class BasiraApi {
         return data.people;
     }
 
-    photoUri(name: string) {
-        // code in the URL: <Image> on web can't send an Authorization header
-        return `${this.base}/api/faces/photo?name=${encodeURIComponent(name)}&code=${this.code}`;
+    /** <Image> source for a person's photo; `version` busts the image cache after changes. */
+    photoSource(name: string, version: number) {
+        const uri = `${this.base}/api/faces/photo?name=${encodeURIComponent(name)}&v=${version}`;
+        // <Image> on web can't send headers, so only there the code goes in the URL
+        if (Platform.OS === 'web') return { uri: `${uri}&code=${this.code}` };
+        return { uri, headers: this.authHeader };
     }
 
     /** Save a face from a JPEG (base64, no data: prefix). */

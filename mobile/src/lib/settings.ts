@@ -1,11 +1,13 @@
-// Pi address + pairing code. SecureStore on phones; localStorage on web (SecureStore has no web support).
+// Pi address + pairing code + app language. SecureStore on phones; localStorage on web (SecureStore has no web support).
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import type { Lang } from './sos';
 
-export type Settings = { address: string; code: string };
+export type Settings = { address: string; code: string; language: Lang };
 
 const KEY = 'basira.settings';
-const DEFAULTS: Settings = { address: '', code: '' };
+export const DEFAULT_SETTINGS: Settings = { address: '', code: '', language: 'en' };
+const DEFAULTS = DEFAULT_SETTINGS;
 
 export async function loadSettings(): Promise<Settings> {
     try {
@@ -27,11 +29,12 @@ export async function saveSettings(settings: Settings): Promise<void> {
     }
 }
 
-/** "192.168.1.20" or "basira.local:8080" → "http://192.168.1.20:8080" */
+/** "192.168.1.20" or "basira.local:8080/" → "http://192.168.1.20:8080" (any path is dropped) */
 export function normalizeAddress(address: string): string {
-    let a = address.trim().replace(/\/+$/, '');
-    if (!a) return '';
-    if (!/^https?:\/\//i.test(a)) a = 'http://' + a;
-    if (!/:\d+$/.test(a.replace(/^https?:\/\//i, ''))) a += ':8080';
-    return a;
+    // No URL(): React Native's URL doesn't implement .port
+    const m = address.trim().match(/^(https?:\/\/)?([^/?#]*)/i);
+    const host = m?.[2] ?? '';
+    if (!host) return '';
+    const scheme = (m?.[1] ?? 'http://').toLowerCase();
+    return scheme + host + (/:\d+$/.test(host) ? '' : ':8080');
 }

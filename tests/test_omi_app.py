@@ -4,7 +4,7 @@ import urllib.request
 
 import pytest
 
-from basira.core.memory import Memory
+from basira.assistant.memory import Memory
 from basira.omi.app_server import BasiraOmiApp, OmiAppServer
 
 

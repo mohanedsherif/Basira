@@ -11,7 +11,7 @@ app. Basira Glass streams continuously over WiFi to the local Python services:
 
 | Endpoint | Content | Consumer |
 |---|---|---|
-| `http://<ip>:81/stream` | MJPEG, 640x480 | `core/streamer.py` → YOLOv11 (`Config.STREAM_URL`) |
+| `http://<ip>:81/stream` | MJPEG, 640x480 | `camera/mjpeg.py` → YOLOv11 (`Config.STREAM_URL`) |
 | `http://<ip>:81/capture` | one JPEG | debugging |
 | `http://<ip>:82/audio` | raw PCM, signed 16-bit LE, mono, 16 kHz | `voice_command/` (`Config.GLASSES_AUDIO_URL`) |
 

@@ -8,6 +8,9 @@ import { Theme } from '../lib/theme';
 // Direct Omi Glass connection uses Web Bluetooth (from omiGlass), so it only exists on web.
 const hasWebBluetooth = Platform.OS === 'web' && typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 
+// The app opens on SOS so help is always one tap away
+export const unstable_settings = { initialRouteName: 'sos' };
+
 export default function Layout() {
     return (
         <SettingsProvider>
@@ -25,9 +28,11 @@ export default function Layout() {
                     sceneStyle: { backgroundColor: Theme.background },
                 }}
             >
+                <Tabs.Screen name="sos" options={{ title: 'SOS', tabBarAccessibilityLabel: 'SOS, طلب مساعدة' }} />
                 <Tabs.Screen name="index" options={{ title: 'Faces' }} />
                 <Tabs.Screen name="glasses" options={{ title: 'Glasses', href: hasWebBluetooth ? undefined : null }} />
                 <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
+                <Tabs.Screen name="sos-history" options={{ title: 'SOS history', href: null }} />
             </Tabs>
         </SettingsProvider>
     );

@@ -10,13 +10,17 @@ import { Theme } from '../lib/theme';
 export default function GlassesScreen() {
     const { api } = useSettings();
     const { device, connect, error } = useOmiGlass();
-    const { photos, takePhoto } = useGlassPhotos(device);
+    const { photos, takePhoto, error: cameraError } = useGlassPhotos(device);
     const [selected, setSelected] = React.useState<GlassPhoto | null>(null);
     const [name, setName] = React.useState('');
     const [notice, setNotice] = React.useState<{ ok: boolean; text: string } | null>(null);
 
     const save = React.useCallback(async () => {
-        if (!selected || !name.trim()) return;
+        if (!selected) return;
+        if (!name.trim()) {
+            setNotice({ ok: false, text: 'Type the person\'s name first.' });
+            return;
+        }
         try {
             const result = await api.addFace(name.trim(), toBase64(selected.data));
             setNotice({ ok: result.ok, text: result.ok ? `Saved ${name.trim()}.` : result.message });
@@ -45,6 +49,7 @@ export default function GlassesScreen() {
     return (
         <View style={{ flex: 1, padding: 12 }}>
             <RoundButton title="Take photo with glasses" action={takePhoto} />
+            {cameraError && <Text style={[styles.notice, { color: Theme.warning }]}>{cameraError}</Text>}
             {selected && (
                 <View style={styles.card}>
                     <Text style={styles.help}>Save the face in the selected photo as:</Text>

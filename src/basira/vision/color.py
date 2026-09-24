@@ -1,5 +1,5 @@
 """
-utils/color_detector.py — Detects dominant color of a bounding box region.
+vision/color.py — Detects dominant color of a bounding box region.
 Returns a human-readable color name in English and Arabic.
 """
 

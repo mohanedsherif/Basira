@@ -1,12 +1,11 @@
 """
-utils/currency_detector.py — Detects banknotes using color and shape heuristics.
+vision/currency.py — Detects banknotes using color and shape heuristics.
 Works without a custom model by looking for rectangular paper-colored objects.
 For Phase 2: replace with a trained currency classifier.
 """
 
 import cv2
 import numpy as np
-
 
 # Egyptian pound note approximate colors in HSV
 CURRENCY_COLORS = [

@@ -1,12 +1,13 @@
 """
-utils/emotion_detector.py — TFLite emotion detection from face region.
+vision/emotion.py — TFLite emotion detection from face region.
 Expects a FER2013-based model: input [1, 48, 48, 1] float32, output [1, 7] softmax.
 Place the model at models/emotion_model.tflite
 """
 
+import os
+
 import cv2
 import numpy as np
-import os
 
 # FER2013 class order
 EMOTION_LABELS = ["angry", "disgust", "fear", "happy", "sad", "surprise", "neutral"]

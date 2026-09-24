@@ -53,7 +53,7 @@ class AudioDecoder:
         self.codec = codec
         self._opus = None
         if codec in (CODEC_OPUS, CODEC_OPUS_FS320):
-            from opuslib import Decoder   # pip install opuslib + system libopus
+            from opuslib import Decoder  # pip install opuslib + system libopus
             self._opus = Decoder(SAMPLE_RATE, 1)
         elif codec != CODEC_PCM16:
             raise ValueError(f"unsupported Omi audio codec {codec} (need PCM16 or Opus)")

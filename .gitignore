@@ -18,7 +18,7 @@ test/smart_glasses/audio_cache/
 .DS_Store
 Thumbs.db
 
-# Reference clone of Omi (only the adapted parts live in src/ and hardware/)
+# Optional local clone of Omi for reference; everything Basira uses is copied into the repo
 third_party/
 
 # PlatformIO build output and local WiFi credentials
@@ -32,3 +32,6 @@ hardware/esp32_camera/secrets.h
 # Face models: python scripts/download_models.py
 models/face_detection_yunet_2023mar.onnx
 models/face_recognition_sface_2021dec.onnx
+models/wespeaker_en_voxceleb_resnet34_LM.onnx
+.pytest_cache/
+.ruff_cache/

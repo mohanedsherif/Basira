@@ -1,4 +1,4 @@
-// Ported from omiGlass (third_party/omi/omiGlass/sources/app/components/RoundButton.tsx, MIT).
+// Ported from omiGlass (omi/omiGlass/sources/app/components/RoundButton.tsx, MIT).
 // Changes: no react-native-typography dependency; accessibility label/role for screen readers.
 import * as React from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleProp, Text, View, ViewStyle } from 'react-native';

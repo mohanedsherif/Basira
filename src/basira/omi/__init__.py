@@ -11,5 +11,5 @@ Omi platform integration for Basira.
   scan      python -m basira.omi.scan — find a device, test photo and mic
 
 Protocol details are adapted from Omi by Based Hardware (MIT), see
-third_party/omi and licenses/OMI-MIT.txt.
+THIRD_PARTY_NOTICES.md and licenses/OMI-MIT.txt.
 """

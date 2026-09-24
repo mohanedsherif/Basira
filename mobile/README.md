@@ -1,17 +1,18 @@
 # Basira mobile app
 
-A phone app for managing the people Basira recognises. It is built from Omi's
+A phone app with an **SOS** button for the wearer, and for managing the people Basira recognises. It is built from Omi's
 **omiGlass** app (Expo / React Native). The theme, round button and the Omi
 Glass Web Bluetooth photo code are ported from
-`third_party/omi/omiGlass/sources`.
+[omiGlass/sources](https://github.com/BasedHardware/omi/tree/29b3c322998ccc9e9b65114003a87f3509353348/omiGlass/sources) (MIT).
 
 | Tab | What it does |
 |---|---|
+| **SOS** | One tap on **SOS / طلب مساعدة** asks Basira to send a photo and the time to the caregiver on Telegram. The tab shows whether the request is on its way, accepted by Basira, sending, accepted by Telegram, failed or uncertain, the cooldown time left, and a link to the SOS history. The Telegram token stays on the Pi. See [docs/sos.md](../docs/sos.md). |
 | **Faces** | Add a person: type a name, then take a photo, choose one from the gallery, or use what the glasses see right now. The tab also lists saved people with their photo, and lets you add more photos or delete someone. |
-| **Settings** | The Basira address and pairing code, with a connection test. |
+| **Settings** | The Basira address and pairing code, with a connection test, and the SOS language (English / العربية). |
 | **Glasses** | Web version only, in Chrome. Connects straight to Omi Glass over Bluetooth, like the omiGlass app. Tap a photo from the glasses to save that face to Basira. |
 
-The phone talks to Basira over WiFi through `src/basira/mobile_api.py`. The
+The phone talks to Basira over WiFi through `src/basira/api/mobile.py`. The
 faces themselves stay on the Pi or laptop.
 
 ## Run it on your phone (Expo Go, no build needed)
@@ -21,7 +22,7 @@ faces themselves stay on the Pi or laptop.
 
    ```powershell
    $env:PYTHONPATH="src"
-   python -m basira.mobile_api --serve
+   python -m basira.api.mobile --serve
    ```
 
    It prints the address and the pairing code, for example
@@ -63,6 +64,7 @@ Web Bluetooth.
 ```powershell
 npm run typecheck
 npx expo lint
+npm test          # SOS logic, with Node's built-in test runner (no device or Pi needed)
 ```
 
 This app uses Expo SDK 57 with Expo Router; the screens are in `src/app/`. A

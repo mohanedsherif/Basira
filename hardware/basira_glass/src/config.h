@@ -23,7 +23,7 @@
 
 // ── WiFi streaming (Basira) ─────────────────────────────────────────────────
 // Port 81 /stream matches the old ESP32-CAM firmware, so Config.STREAM_URL
-// and core/streamer.py work unchanged. Audio runs on its own HTTP server so a
+// and camera/mjpeg.py work unchanged. Audio runs on its own HTTP server so a
 // long-lived video stream never blocks the audio stream (one task per server).
 #define VIDEO_HTTP_PORT 81   // GET /stream (MJPEG), GET /capture (one JPEG)
 #define AUDIO_HTTP_PORT 82   // GET /audio  (raw PCM, see below)

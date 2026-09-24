@@ -1,10 +1,11 @@
 import numpy as np
 import pytest
 
-from basira.core import assistant as A
-from basira.core.faces import FaceWatcher, Match
+from basira.assistant import assistant as A
+from basira.assistant.commands import match_face_command, route_command
+from basira.speech.phrases import ASSISTANT_PHRASES
+from basira.vision.faces import FaceWatcher, Match
 from basira.voice_command.module import parse_utterance
-
 
 # ── Command parsing ──
 
@@ -21,21 +22,21 @@ from basira.voice_command.module import parse_utterance
     ("remember this is a very long sentence that is not a name", (None, None)),
 ])
 def test_match_face_command(text, expected):
-    assert A.match_face_command(text) == expected
+    assert match_face_command(text) == expected
 
 
 def test_route_command_keeps_existing_commands():
-    assert A.route_command("who is this") == "identify"
-    assert A.route_command("read this") == "read"
-    assert A.route_command("remember this is Ahmed") == "remember"
-    assert A.route_command("what time did I leave") == "ask"
+    assert route_command("who is this") == "identify"
+    assert route_command("read this") == "read"
+    assert route_command("remember this is Ahmed") == "remember"
+    assert route_command("what time did I leave") == "ask"
 
 
 def test_face_commands_need_wake_word():
     assert parse_utterance("remember this is Ahmed")[0] is None
     assert parse_utterance("forget Ahmed")[0] is None
     assert parse_utterance("Basira, remember this is Ahmed") == ("remember", "remember this is Ahmed")
-    assert A.match_face_command(parse_utterance("Hey Basira, save this person as Mona")[1]) == ("remember", "Mona")
+    assert match_face_command(parse_utterance("Hey Basira, save this person as Mona")[1]) == ("remember", "Mona")
     assert parse_utterance("who do you know")[0] == "known"      # harmless, no wake word needed
 
 
@@ -96,13 +97,13 @@ def test_identify_stranger_uses_llm_and_gives_hint():
     a._do_identify()
     assert a.voice.text[0][0] == "Ahmed on your left"
     assert a.voice.text[1][0] == "A man in a blue shirt"
-    assert a.voice.phrases == [A.ASSISTANT_PHRASES["face_hint"][0]]
+    assert a.voice.phrases == [ASSISTANT_PHRASES["face_hint"][0]]
 
 
 def test_remember_face_reports_problems():
     a = make_assistant(FakeFaces([], enroll_result="many"))
     a._do_remember_face("Ahmed")
-    assert a.voice.phrases == [A.ASSISTANT_PHRASES["many_faces"][0]]
+    assert a.voice.phrases == [ASSISTANT_PHRASES["many_faces"][0]]
     a = make_assistant(FakeFaces([]))
     a._do_remember_face("Ahmed")
     assert a.voice.text == [("Saved. I will remember Ahmed", "تمام، هفتكر Ahmed")]

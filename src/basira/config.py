@@ -2,7 +2,25 @@
 Basira runtime configuration.
 """
 
+import os
 from pathlib import Path
+
+
+def _env_bool(name, default):
+    value = os.environ.get(name, "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, "").strip())
+    except ValueError:
+        return default
+
 
 class Config:
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -115,6 +133,27 @@ class Config:
     VAD_MIN_SPEECH_MS      = 250         # shorter bursts are treated as noise
     VAD_MAX_UTTERANCE_S    = 8
 
+    # ── Conversations (adapted from Omi: transcript → summary, action items, facts) ──
+    # Speech that isn't a command is kept as a transcript. After CONVERSATION_TIMEOUT
+    # seconds of silence the local LLM summarises it and extracts tasks and facts.
+    CONVERSATIONS_ENABLED  = True
+    CONVERSATIONS_DB_PATH  = str(RUNTIME_DIR / "conversations.db")   # stays on the device
+    CONVERSATION_TIMEOUT   = 120     # Omi's default conversation_timeout
+    CONVERSATION_KEEP_WORDS = 100    # Omi's KEEP_WORD_COUNT: longer ones skip the discard check
+    USER_NAME              = "the wearer"   # used in extracted facts, e.g. "Mohanad prefers..."
+
+    # ── Speaker identification (Omi's WeSpeaker model, via sherpa-onnx) ──
+    # "Basira, learn my voice" / "Basira, remember this voice is Ahmed"
+    SPEAKER_ID_ENABLED     = True
+    SPEAKER_MODEL_PATH     = str(PROJECT_ROOT / "models" / "wespeaker_en_voxceleb_resnet34_LM.onnx")
+    SPEAKERS_DB_PATH       = str(RUNTIME_DIR / "speakers.db")        # stays on the device
+    SPEAKER_MATCH_THRESHOLD = 0.65   # cosine distance; Omi's measured operating point
+    SPEAKER_MATCH_MARGIN   = 0.10    # best match must beat the runner-up by this much (Omi)
+    SPEAKER_MIN_SECONDS    = 1.0     # shorter clips give unreliable voiceprints
+
+    # ── Live translation ("Basira, translate" / "Basira, stop translating") ──
+    TRANSLATE_TARGET       = "ar"    # speech in any other language is translated into this
+
     # ── Omi devices over BLE (Omi Glass / pendant) ────
     # Set VOICE_COMMAND_SOURCE = "omi_ble" to use the Omi mic for voice commands.
     OMI_ENABLED          = False
@@ -130,7 +169,7 @@ class Config:
     OMI_SYNC_ENABLED     = False
     OMI_API_URL          = "https://api.omi.me"
     OMI_SYNC_INTERVAL    = 60
-    OMI_SYNC_KINDS       = ("scene", "described", "read", "person", "question", "answer")
+    OMI_SYNC_KINDS       = ("scene", "described", "read", "person", "question", "answer", "conversation")
 
     # ── Optional Omi app: chat tools so Omi chat can ask Basira (omi/app_server.py) ──
     # Serves /.well-known/omi-tools.json; expose it over HTTPS with a tunnel
@@ -138,6 +177,19 @@ class Config:
     OMI_APP_ENABLED      = False
     OMI_APP_HOST         = "127.0.0.1"    # the tunnel connects locally; don't expose directly
     OMI_APP_PORT         = 8765
+
+    # ── SOS: "Basira, help" / long press / mobile button → photo to a caregiver on Telegram ──
+    # Credentials come only from the environment (.env): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+    # SOS does not contact emergency services. See docs/sos.md.
+    SOS_ENABLED          = _env_bool("BASIRA_SOS_ENABLED", True)
+    SOS_MIN_COOLDOWN     = 60
+    SOS_COOLDOWN_SECONDS = max(SOS_MIN_COOLDOWN, _env_int("BASIRA_SOS_COOLDOWN_SECONDS", 60))
+    SOS_LONG_PRESS_MS    = max(500, _env_int("BASIRA_SOS_LONG_PRESS_MS", 2000))
+    SOS_DB_PATH          = str(RUNTIME_DIR / "sos.db")   # event history; photos are never stored
+    SOS_PHOTO_TIMEOUT    = 3.0    # seconds to wait for a fresh camera frame
+    SOS_PHOTO_MAX_AGE    = 2.0    # a buffered frame older than this is not "current"
+    SOS_PHOTO_MAX_SIDE   = 1280   # px; keeps the JPEG well under Telegram's 10 MB photo limit
+    SOS_RESUME_MAX_AGE   = 120    # after a restart, undelivered events older than this are not sent late
 
     # ── Objects: label -> (priority, en_text, ar_text, cooldown) ──
     OBJECTS = {

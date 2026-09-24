@@ -18,7 +18,7 @@ Obstacle alerts need 10+ frames per second with no network in the path.
 | Real-time obstacles, distance, colour, currency | Pi Camera Module 3 **Wide** (120°) | CSI ribbon (Pi 5 22-pin ↔ camera 15-pin, 30–50 cm, routed along the glasses arm) |
 | Voice commands (mic) | Omi Glass or Omi pendant | BLE, Opus |
 | High-quality stills for describe / read | Omi Glass camera | BLE photo on demand |
-| Button (tap = describe, double = read, hold = who is this) | Omi pendant / DevKit, or a GPIO button on the Pi | BLE / GPIO |
+| Button (tap = describe, double = read, hold = who is this, hold 2 s = SOS) | Omi pendant / DevKit, or a GPIO button on the Pi | BLE / GPIO |
 | Speech output | Bone-conduction headset | Bluetooth or USB audio (the Pi 5 has no 3.5 mm jack) |
 | Power | 27 W USB-C PD power bank | USB-C |
 | Cooling | Official Pi 5 Active Cooler | required: YOLO and the LLM keep the CPU busy |
@@ -59,11 +59,17 @@ VOICE_COMMAND_SOURCE = "omi_ble"   # Omi mic → hands-free commands
 SNAPSHOT_SOURCE      = "omi_glass" # describe/read use an Omi Glass photo (falls back to the Pi camera)
 ```
 
+**SOS to a caregiver.** Put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in
+`~/Basira/.env` (see `.env.example`), then run `python -m basira.sos check`. With
+`BUTTON_GPIO` set in `src/basira/config.py` (a BCM pin number), holding the button for 2 s sends the SOS. Omi Glass can't
+trigger SOS with its button: its 2-second hold powers it off. Setup and a safe
+test procedure are in [sos.md](sos.md).
+
 **Calibrate distance** for the new camera (click the head and feet of a person
 standing 2 m away):
 
 ```bash
-python -m basira.calibrate
+python -m basira.tools.calibrate
 ```
 
 ## 3. Omi Glass firmware
@@ -72,7 +78,7 @@ Flash the **stock** omiGlass firmware onto a Seeed XIAO ESP32-S3 Sense. No
 changes are needed, because Basira speaks the Omi BLE protocol:
 
 ```bash
-cd third_party/omi/omiGlass/firmware
+cd hardware/omi_glass
 pio run -t upload
 ```
 
@@ -93,7 +99,7 @@ same board. It serves MJPEG and PCM over HTTP. To use it, set
 **Add family and friends from photos** (2–3 clear photos of each person):
 
 ```bash
-python -m basira.faces add "Ahmed" ahmed1.jpg ahmed2.jpg
+python -m basira.tools.faces add "Ahmed" ahmed1.jpg ahmed2.jpg
 ```
 
 ## 4. Run

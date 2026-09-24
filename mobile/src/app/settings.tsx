@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput
 import { RoundButton } from '../components/RoundButton';
 import { BasiraApi } from '../lib/api';
 import { useSettings } from '../lib/SettingsContext';
+import type { Lang } from '../lib/sos';
 import { Theme } from '../lib/theme';
 
 export default function SettingsScreen() {
@@ -18,7 +19,7 @@ function SettingsForm() {
     const [status, setStatus] = React.useState<{ ok: boolean; text: string } | null>(null);
 
     const saveAndTest = React.useCallback(async () => {
-        const next = { address: address.trim(), code: code.trim().toUpperCase() };
+        const next = { ...settings, address: address.trim(), code: code.trim().toUpperCase() };
         await update(next);
         try {
             const info = await new BasiraApi(next).info();
@@ -30,7 +31,9 @@ function SettingsForm() {
         } catch (e: any) {
             setStatus({ ok: false, text: e.message });
         }
-    }, [address, code, update]);
+    }, [address, code, settings, update]);
+
+    const setLanguage = React.useCallback((language: Lang) => update({ ...settings, language }), [settings, update]);
 
     return (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -38,7 +41,7 @@ function SettingsForm() {
                 <Text style={styles.help}>
                     Connect this phone to the Basira glasses (Raspberry Pi or laptop) on the same WiFi.
                     On the Pi, run{'\n'}
-                    <Text style={styles.mono}>python -m basira.mobile_api</Text>{'\n'}
+                    <Text style={styles.mono}>python -m basira.api.mobile</Text>{'\n'}
                     to see its address and pairing code. They are also printed when Basira starts.
                 </Text>
 
@@ -69,6 +72,16 @@ function SettingsForm() {
 
                 <RoundButton title="Save and test" action={saveAndTest} style={{ marginTop: 24 }} />
 
+                <Text style={styles.label}>SOS language · لغة طلب المساعدة</Text>
+                <View style={styles.row} accessibilityRole="radiogroup">
+                    {(['en', 'ar'] as const).map((lang) => (
+                        <RoundButton key={lang} size="normal" style={{ flex: 1 }}
+                                     title={(settings.language === lang ? '✓ ' : '') + (lang === 'en' ? 'English' : 'العربية')}
+                                     display={settings.language === lang ? 'default' : 'inverted'}
+                                     onPress={() => setLanguage(lang)} />
+                    ))}
+                </View>
+
                 {status && (
                     <View style={[styles.status, { borderColor: status.ok ? Theme.success : Theme.warning }]}
                           accessibilityLiveRegion="polite">
@@ -92,4 +105,5 @@ const styles = StyleSheet.create({
         borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12,
     },
     status: { marginTop: 20, borderWidth: 1, borderRadius: 10, padding: 14 },
+    row: { flexDirection: 'row', gap: 10 },
 });

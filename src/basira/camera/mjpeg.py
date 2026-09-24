@@ -1,13 +1,15 @@
 """
-core/streamer.py — Reads MJPEG stream from ESP32-CAM in background thread.
+camera/mjpeg.py — Reads MJPEG stream from ESP32-CAM in background thread.
 Always keeps latest_frame updated. Auto-reconnects on failure.
 """
 
 import threading
-import requests
-import numpy as np
-import cv2
 import time
+
+import cv2
+import numpy as np
+import requests
+
 from ..config import Config
 
 
@@ -16,6 +18,7 @@ class StreamerThread:
         self.url          = url
         self.latest_frame = None
         self._frame_id    = 0          # increments on every new decoded frame
+        self._frame_time  = None       # time.monotonic() of latest_frame
         self.lock         = threading.Lock()
         self._running     = False
         self._thread      = None
@@ -31,6 +34,13 @@ class StreamerThread:
     def get_frame(self):
         with self.lock:
             return self.latest_frame.copy() if self.latest_frame is not None else None
+
+    def get_frame_with_time(self):
+        """Returns (frame_copy, monotonic time it arrived) — (None, None) before the first frame."""
+        with self.lock:
+            if self.latest_frame is None:
+                return None, None
+            return self.latest_frame.copy(), self._frame_time
 
     def get_frame_with_id(self):
         """Returns (frame_copy, frame_id). frame is None if not yet received."""
@@ -73,6 +83,7 @@ class StreamerThread:
                             with self.lock:
                                 self.latest_frame = frame
                                 self._frame_id += 1
+                                self._frame_time = time.monotonic()
             except Exception as e:
                 print(f"[Stream] Error: {e} — reconnecting in 2s...")
                 time.sleep(2)

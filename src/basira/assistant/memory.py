@@ -1,5 +1,5 @@
 """
-core/memory.py — Timestamped memory of what the glasses saw, read and answered.
+assistant/memory.py — Timestamped memory of what the glasses saw, read and answered.
 Omi-style loop: capture → remember → retrieve. Stored locally in SQLite.
 """
 
@@ -8,9 +8,18 @@ import sqlite3
 import threading
 import time
 from datetime import datetime
+
 from ..config import Config
 
 # kind values: "scene" (background capture), "described", "read", "question", "answer"
+
+
+def sample_rows(rows, limit):
+    """Evenly thin a long list (e.g. a full day of memories) down to `limit` rows."""
+    if len(rows) <= limit:
+        return rows
+    step = len(rows) / limit
+    return [rows[int(i * step)] for i in range(limit)]
 
 
 class Memory:
@@ -60,6 +69,13 @@ class Memory:
             return self._db.execute(
                 "SELECT ts, kind, text, objects FROM memories WHERE ts >= ? ORDER BY ts",
                 (ts,),
+            ).fetchall()
+
+    def between(self, start, end):
+        with self._lock:
+            return self._db.execute(
+                "SELECT ts, kind, text, objects FROM memories WHERE ts >= ? AND ts < ? ORDER BY ts",
+                (start, end),
             ).fetchall()
 
     def today(self):

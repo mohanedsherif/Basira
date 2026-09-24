@@ -23,9 +23,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from ..assistant.memory import Memory, sample_rows
 from ..config import Config
-from ..core.assistant import sample_rows
-from ..core.memory import Memory
 
 TOOLS = [
     {

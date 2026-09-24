@@ -4,6 +4,7 @@
   "main": "expo-router/entry",
   "dependencies": {
     "expo": "~57.0.24",
+    "expo-build-properties": "~57.0.22",
     "expo-constants": "~57.0.19",
     "expo-image-manipulator": "~57.0.19",
     "expo-image-picker": "~57.0.19",
@@ -30,8 +31,9 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
+    "lint": "expo lint",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"tests/*.test.ts\""
   },
   "private": true
 }

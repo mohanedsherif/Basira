@@ -3,7 +3,7 @@ voice_command/stt.py — Speech-to-text for one short utterance.
 
 Two interchangeable backends, chosen with Config.VOICE_COMMAND_STT:
   "whisper"  — local faster-whisper (offline, English + Arabic). Original Basira
-               code; shares the model already loaded by core/listener.py.
+               code; shares the model already loaded by speech/listener.py.
   "deepgram" — Deepgram Nova-3 cloud STT (needs DEEPGRAM_API_KEY).
 
 -------------------------------------------------------------------------------
@@ -52,11 +52,12 @@ class WhisperSTT:
 
     @staticmethod
     def available():
-        from ..core.listener import Listener
+        from ..speech.listener import Listener
         return Listener.whisper_available()
 
-    def transcribe(self, pcm, sample_rate=16000):
-        lang = Config.LANGUAGE if Config.LANGUAGE in ("en", "ar") else None   # None = auto-detect
+    def transcribe(self, pcm, sample_rate=16000, auto_detect=False):
+        """auto_detect: ignore Config.LANGUAGE (live translation needs the real language)."""
+        lang = Config.LANGUAGE if Config.LANGUAGE in ("en", "ar") and not auto_detect else None
         return self.listener.transcribe(pcm16_to_float(pcm), language=lang)
 
 
@@ -70,7 +71,7 @@ class DeepgramSTT:
     def available():
         return bool(os.getenv("DEEPGRAM_API_KEY"))
 
-    def transcribe(self, pcm, sample_rate=16000):
+    def transcribe(self, pcm, sample_rate=16000, auto_detect=False):
         # Options mirror Omi's LiveOptions (streaming.py), minus streaming-only ones.
         # Omi streams bare linear16; a finished utterance is sent as WAV instead.
         params = {

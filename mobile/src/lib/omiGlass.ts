@@ -1,5 +1,5 @@
 // Direct Omi Glass connection over Web Bluetooth (Chrome / Android Chrome only).
-// Ported from omiGlass (MIT): third_party/omi/omiGlass/sources/modules/useDevice.ts,
+// Ported from omiGlass (MIT): omi/omiGlass/sources/modules/useDevice.ts,
 // sources/app/DeviceView.tsx (usePhotos), sources/modules/imaging.ts, sources/utils/base64.ts.
 // Changes: photos are taken on demand (not every 5 s), no rotation for orientation 0,
 // no LLM agent — the Basira Pi does the AI.
@@ -22,13 +22,14 @@ export function useOmiGlass() {
                 filters: [{ name: 'OMI Glass' }],
                 optionalServices: [OMI_SERVICE, 'device_information'],
             });
-            bt.addEventListener('gattserverdisconnected', async () => {
+            // Assign (not addEventListener) so reconnecting to the same device keeps one handler
+            bt.ongattserverdisconnected = async () => {
                 try {
                     setDevice(await bt.gatt!.connect());           // auto-reconnect
                 } catch {
                     setDevice(null);
                 }
-            });
+            };
             setDevice(await bt.gatt!.connect());
         } catch (e: any) {
             if (e?.name !== 'NotFoundError') setError(e?.message ?? String(e));   // NotFound = user cancelled
@@ -40,11 +41,15 @@ export function useOmiGlass() {
 
 export function useGlassPhotos(device: BluetoothRemoteGATTServer | null) {
     const [photos, setPhotos] = React.useState<GlassPhoto[]>([]);
+    const [error, setError] = React.useState<string | null>(null);
     const controlRef = React.useRef<BluetoothRemoteGATTCharacteristic | null>(null);
 
     React.useEffect(() => {
         if (!device) return;
         let cancelled = false;
+        let photo: BluetoothRemoteGATTCharacteristic | null = null;
+        let onValue: ((e: Event) => void) | null = null;
+        controlRef.current = null;
         (async () => {
             let firmware = '0.0.0';
             try {
@@ -72,7 +77,7 @@ export function useGlassPhotos(device: BluetoothRemoteGATTServer | null) {
                     previous = -1;
                     rotateImage(jpeg, angle).then((rotated) => {
                         if (!cancelled) setPhotos((p) => [{ data: rotated, timestamp: Date.now() }, ...p].slice(0, 30));
-                    });
+                    }, () => { /* corrupt transfer: drop this photo */ });
                     return;
                 } else if (id !== previous + 1) {
                     previous = -1;                 // out of order: drop this image
@@ -87,23 +92,35 @@ export function useGlassPhotos(device: BluetoothRemoteGATTServer | null) {
             };
 
             const service = await device.getPrimaryService(OMI_SERVICE);
-            const photo = await service.getCharacteristic(PHOTO_DATA);
-            await photo.startNotifications();
-            photo.addEventListener('characteristicvaluechanged', (e) => {
+            const control = await service.getCharacteristic(PHOTO_CONTROL);
+            photo = await service.getCharacteristic(PHOTO_DATA);
+            onValue = (e) => {
                 const array = new Uint8Array((e.target as BluetoothRemoteGATTCharacteristic).value!.buffer);
                 if (array[0] === 0xff && array[1] === 0xff) onChunk(null, new Uint8Array());
                 else onChunk(array[0] + (array[1] << 8), array.slice(2));
-            });
-            controlRef.current = await service.getCharacteristic(PHOTO_CONTROL);
-        })();
-        return () => { cancelled = true; };
+            };
+            photo.addEventListener('characteristicvaluechanged', onValue);
+            await photo.startNotifications();
+            if (!cancelled) controlRef.current = control;
+        })().catch((e: any) => {
+            if (!cancelled) setError(`Couldn't set up the glasses camera: ${e?.message ?? e}`);
+        });
+        return () => {
+            cancelled = true;
+            if (photo && onValue) photo.removeEventListener('characteristicvaluechanged', onValue);
+        };
     }, [device]);
 
     const takePhoto = React.useCallback(async () => {
-        await controlRef.current?.writeValue(new Uint8Array([0xff]));   // -1 = one photo now
+        if (!controlRef.current) {
+            setError('The glasses camera is not ready yet. Try again in a moment.');
+            return;
+        }
+        setError(null);
+        await controlRef.current.writeValue(new Uint8Array([0xff]));   // -1 = one photo now
     }, []);
 
-    return { photos, takePhoto };
+    return { photos, takePhoto, error };
 }
 
 function compareVersions(v1: string, v2: string): number {
@@ -118,7 +135,13 @@ function rotateImage(src: Uint8Array, angle: number): Promise<Uint8Array> {
     if (!angle) return Promise.resolve(src);
     return new Promise((resolve, reject) => {
         const img = new Image();
+        const url = URL.createObjectURL(new Blob([src as BlobPart]));
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Not a valid image'));
+        };
         img.onload = () => {
+            URL.revokeObjectURL(url);
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d')!;
             const sideways = angle === 90 || angle === 270;
@@ -132,7 +155,7 @@ function rotateImage(src: Uint8Array, angle: number): Promise<Uint8Array> {
                 blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)));
             }, 'image/jpeg');
         };
-        img.src = URL.createObjectURL(new Blob([src as BlobPart]));
+        img.src = url;
     });
 }
 

@@ -1,10 +1,10 @@
 """
 Manage the people Basira recognises (for a caregiver setting up the glasses).
 
-    python -m basira.faces list
-    python -m basira.faces add "Ahmed" photo1.jpg photo2.jpg   # 2-3 clear photos work best
-    python -m basira.faces remove "Ahmed"
-    python -m basira.faces test group_photo.jpg                # who does Basira see here?
+    python -m basira.tools.faces list
+    python -m basira.tools.faces add "Ahmed" photo1.jpg photo2.jpg   # 2-3 clear photos work best
+    python -m basira.tools.faces remove "Ahmed"
+    python -m basira.tools.faces test group_photo.jpg                # who does Basira see here?
 
 Faces are stored only on this device (Config.FACES_DB_PATH).
 """
@@ -14,8 +14,8 @@ import sys
 
 import cv2
 
-from .config import Config
-from .core.faces import ENROLL_OK, FaceEngine
+from ..config import Config
+from ..vision.faces import ENROLL_OK, FaceEngine
 
 REASONS = {
     "no_face":   "no face found",
@@ -25,7 +25,7 @@ REASONS = {
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m basira.faces",
+    ap = argparse.ArgumentParser(prog="python -m basira.tools.faces",
                                  description="Manage faces Basira recognises.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")

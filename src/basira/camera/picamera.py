@@ -1,19 +1,12 @@
 """
-core/sources.py — Where video frames come from.
-
-  StreamerThread  — MJPEG over WiFi (ESP32-CAM / Basira Glass), see streamer.py
-  PiCameraSource  — Raspberry Pi Camera Module on the Pi 5 CSI port via Picamera2.
-                    No network in the path, so obstacle alerts stay real-time.
-
-Both expose start / stop / get_frame / get_frame_with_id, which is all the
-detector, assistant and display use.
+camera/picamera.py — Raspberry Pi Camera Module on the Pi 5 CSI port via Picamera2.
+No network in the path, so obstacle alerts stay real-time.
 """
 
 import threading
 import time
 
 from ..config import Config
-from .streamer import StreamerThread
 
 
 class PiCameraSource:
@@ -22,6 +15,7 @@ class PiCameraSource:
         self.fps          = fps or Config.PICAM_FPS
         self.latest_frame = None
         self._frame_id    = 0
+        self._frame_time  = None       # time.monotonic() of latest_frame
         self.lock         = threading.Lock()
         self._running     = False
         self._cam         = None
@@ -37,6 +31,13 @@ class PiCameraSource:
         with self.lock:
             return self.latest_frame.copy() if self.latest_frame is not None else None
 
+    def get_frame_with_time(self):
+        """Returns (frame_copy, monotonic time it arrived) — (None, None) before the first frame."""
+        with self.lock:
+            if self.latest_frame is None:
+                return None, None
+            return self.latest_frame.copy(), self._frame_time
+
     def get_frame_with_id(self):
         with self.lock:
             if self.latest_frame is None:
@@ -44,7 +45,7 @@ class PiCameraSource:
             return self.latest_frame.copy(), self._frame_id
 
     def _open(self):
-        from picamera2 import Picamera2   # apt install python3-picamera2
+        from picamera2 import Picamera2  # apt install python3-picamera2
         cam = Picamera2()
         # "RGB888" in Picamera2 is BGR byte order in numpy — exactly what OpenCV expects
         cfg = cam.create_video_configuration(
@@ -69,6 +70,7 @@ class PiCameraSource:
                     with self.lock:
                         self.latest_frame = frame
                         self._frame_id += 1
+                        self._frame_time = time.monotonic()
             except Exception as e:
                 print(f"[Camera] Error: {e} — retrying in 2s...")
                 time.sleep(2)
@@ -80,8 +82,3 @@ class PiCameraSource:
                         pass
                     self._cam = None
 
-
-def make_frame_source():
-    if Config.FRAME_SOURCE == "picamera":
-        return PiCameraSource()
-    return StreamerThread(Config.STREAM_URL)

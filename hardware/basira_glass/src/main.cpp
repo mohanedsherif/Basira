@@ -3,7 +3,7 @@
  *
  * Streams the glasses' camera and microphone to the Basira Python services
  * over WiFi:
- *   http://<ip>:81/stream   MJPEG video  -> core/streamer.py -> YOLOv11 pipeline
+ *   http://<ip>:81/stream   MJPEG video  -> camera/mjpeg.py -> YOLOv11 pipeline
  *   http://<ip>:81/capture  single JPEG  (debugging / still capture)
  *   http://<ip>:82/audio    raw PCM16 LE mono 16 kHz -> voice_command module
  *

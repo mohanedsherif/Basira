@@ -29,14 +29,17 @@ export default function FacesScreen() {
     const [busy, setBusy] = React.useState(false);
     const [notice, setNotice] = React.useState<Notice>(null);
     const [photoVersion, setPhotoVersion] = React.useState(0);   // bust image cache after changes
+    const latestApi = React.useRef(api);                          // ignore answers from an old address
+    React.useEffect(() => { latestApi.current = api; }, [api]);
 
     const refresh = React.useCallback(async () => {
         if (!api.configured) return;
         setRefreshing(true);
         try {
-            setPeople(await api.people());
+            const list = await api.people();
+            if (latestApi.current === api) setPeople(list);
         } catch (e: any) {
-            setNotice({ ok: false, text: e.message });
+            if (latestApi.current === api) setNotice({ ok: false, text: e.message });
         } finally {
             setRefreshing(false);
         }
@@ -143,7 +146,7 @@ export default function FacesScreen() {
                 renderItem={({ item }) => (
                     <View style={styles.person} accessible accessibilityLabel={`${item.name}, ${item.samples} photos`}>
                         <Image
-                            source={{ uri: `${api.photoUri(item.name)}&v=${photoVersion}` }}
+                            source={api.photoSource(item.name, photoVersion)}
                             style={styles.thumb}
                             accessibilityIgnoresInvertColors
                         />

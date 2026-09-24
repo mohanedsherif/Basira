@@ -18,8 +18,8 @@ from datetime import datetime, timezone
 
 import requests
 
+from ..assistant.memory import Memory
 from ..config import Config
-from ..core.memory import Memory
 
 MIN_BATCH = 3   # don't create a conversation for one stray scene note
 

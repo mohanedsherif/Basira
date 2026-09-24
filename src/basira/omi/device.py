@@ -4,7 +4,7 @@ shared by the audio source, the photo client and the button/battery controls.
 
 bleak runs on a private asyncio loop in a background thread; everything public
 here is thread-safe and non-blocking. Reconnects automatically, like
-core/streamer.py does for the WiFi camera.
+camera/mjpeg.py does for the WiFi camera.
 """
 
 import asyncio
@@ -34,10 +34,12 @@ class OmiDevice:
         self.codec        = None
         self.battery      = None
         self.has_camera   = False
+        self.has_button   = False    # pendant / DevKit: True; Omi Glass has no button characteristic
         self._audio_cbs   = []
         self._photo_cbs   = []
         self._button_cbs  = []
         self._battery_cbs = []
+        self._connection_cbs = []
         self._client      = None
         self._loop        = None
         self._running     = False
@@ -51,6 +53,7 @@ class OmiDevice:
     def on_photo(self, cb):   self._photo_cbs.append(cb)     # cb(jpeg_bytes, orientation)
     def on_button(self, cb):  self._button_cbs.append(cb)    # cb(state_int)
     def on_battery(self, cb): self._battery_cbs.append(cb)   # cb(percent)
+    def on_connection(self, cb): self._connection_cbs.append(cb)   # cb(connected_bool)
 
     def remove_audio(self, cb):
         if cb in self._audio_cbs:
@@ -115,12 +118,13 @@ class OmiDevice:
                 self.name = dev.name
                 print(f"[Omi] Connecting to {dev.name} ({dev.address})")
                 disconnected = asyncio.Event()
-                async with BleakClient(dev, disconnected_callback=lambda _c: disconnected.set()) as client:
+                async with BleakClient(dev, disconnected_callback=lambda _c, ev=disconnected: ev.set()) as client:
                     self._client = client
                     await self._subscribe(client)
                     self._connected.set()
+                    self._notify_connection(True)
                     print(f"[Omi] Connected — codec {self.codec}, camera: {self.has_camera}, "
-                          f"battery: {self.battery}%")
+                          f"button: {self.has_button}, battery: {self.battery}%")
                     while self._running and not disconnected.is_set():
                         try:
                             await asyncio.wait_for(disconnected.wait(), timeout=60)
@@ -129,10 +133,20 @@ class OmiDevice:
             except Exception as e:
                 print(f"[Omi] Error: {e} — reconnecting in 2s...")
             finally:
+                was_connected = self._connected.is_set()
                 self._connected.clear()
                 self._client = None
+                if was_connected:
+                    self._notify_connection(False)   # e.g. cancel a button press in progress
             if self._running:
                 await asyncio.sleep(2)
+
+    def _notify_connection(self, connected):
+        for cb in list(self._connection_cbs):
+            try:
+                cb(connected)
+            except Exception as e:
+                print(f"[Omi] Connection listener error: {e}")
 
     async def _subscribe(self, client):
         services = client.services
@@ -161,7 +175,8 @@ class OmiDevice:
             await client.start_notify(P.IMAGE_DATA, image)
             await client.write_gatt_char(P.IMAGE_CONTROL, P.PHOTO_STOP, response=True)
 
-        if services.get_characteristic(P.BUTTON_TRIGGER):
+        self.has_button = services.get_characteristic(P.BUTTON_TRIGGER) is not None
+        if self.has_button:
             def button(_s, data):
                 state = P.parse_button(data)
                 if state is not None:

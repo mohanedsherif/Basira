@@ -4,8 +4,10 @@ voice_command/module.py — Hands-free voice commands. Original Basira code.
 Pipeline (one background thread):
     glasses mic ──► UtteranceSegmenter (Silero VAD, adapted from Omi)
                 ──► STT (Whisper local / Deepgram)
-                ──► parse_utterance(): wake word + core.assistant.route_command()
-                ──► Assistant action
+                ──► SpeakerEngine: who said it (optional)
+                ──► parse_utterance(): wake word + assistant.route_command()
+                ──► Assistant action — or, when it isn't a command, the
+                    conversation recorder and the live translator
 
     "what's in front of me" → describe     "read this"      → read text
     "who is this"           → identify     "recap my day"   → recap
@@ -14,20 +16,35 @@ Pipeline (one background thread):
     "Basira, remember this is Ahmed" / "Basira, forget Ahmed" → save / delete a face
                               (wake word required too)
     "who do you know"       → list saved faces
+    "Basira, learn my voice" / "Basira, remember this voice is Ahmed" /
+    "Basira, forget Ahmed's voice" / "who is talking"  → speaker identification
+    "Basira, translate" / "Basira, stop translating"   → live translation
+    "what do I need to do" / "Basira, done with <task>" → action items
+    "Basira, help" / "يا بصيرة، إلحقني"                → SOS (sos/): matched on the final
+                              transcript before any other routing; no LLM involved
 """
 
 import re
 import threading
+import time
 
 import requests
 
+from ..assistant.commands import match_named_command, route_command
 from ..config import Config
-from ..core.assistant import route_command
+from ..sos.triggers import match_sos_phrase
+from ..speech.phrases import ASSISTANT_PHRASES
+from ..speech.speakers import WEARER
 from .audio_source import SAMPLE_RATE, make_source
-from .stt import make_stt
+from .stt import make_stt, pcm16_to_float
 from .vad import UtteranceSegmenter
 
-WAKE_WORD_ONLY = {"ask", "remember", "forget"}
+# Commands a nearby conversation must never trigger by accident
+WAKE_WORD_ONLY = {"ask", "remember", "forget", "name_voice", "forget_voice", "learn_voice",
+                  "done_task", "translate_on", "translate_off"}
+# Commands that need the utterance audio, so they run here instead of in the Assistant
+VOICE_COMMANDS = {"learn_voice", "name_voice", "forget_voice", "who_speaking"}
+LAST_VOICE_WINDOW = 60   # seconds: "remember this voice" means someone who spoke this recently
 
 _WAKE = re.compile(
     r"^(?:(?:hey|ok|okay|يا)\s*)?(?:%s)\b[\s,،.!?؟]*" % "|".join(map(re.escape, Config.WAKE_WORDS)))
@@ -45,25 +62,29 @@ def parse_utterance(text):
     if not t or (Config.REQUIRE_WAKE_WORD and not woke):
         return None, t
     command = route_command(t)
-    # Free questions and face enrolment/deletion need the wake word
+    # Free questions and anything that saves or deletes data need the wake word
     if command in WAKE_WORD_ONLY and not woke:
         return None, t
     return command, t
 
 
 class VoiceCommandModule:
-    def __init__(self, assistant, voice):
+    def __init__(self, assistant, voice, speakers=None, sos=None):
         self.assistant = assistant
         self.voice     = voice
+        self.speakers  = speakers    # speech.speakers.SpeakerEngine, optional
+        self.sos       = sos         # sos.SosService, optional
         self.source    = make_source()
         self.stt       = make_stt(assistant.listener)
         self._running  = False
+        self._last_other = None      # (ts, voiceprint, name) of the last speaker who wasn't the wearer
 
     @staticmethod
     def missing_requirements():
         """Human-readable list of what's missing; empty if the module can run."""
         import importlib.util
         from pathlib import Path
+
         from .stt import DeepgramSTT, WhisperSTT
         missing = []
         if importlib.util.find_spec("onnxruntime") is None:
@@ -111,11 +132,86 @@ class VoiceCommandModule:
                 segmenter.reset()
 
     def _handle(self, utterance):
-        text, _lang = self.stt.transcribe(utterance, SAMPLE_RATE)
+        translator = self.assistant.translator
+        text, lang = self.stt.transcribe(utterance, SAMPLE_RATE,
+                                         auto_detect=bool(translator and translator.enabled))
         if not text:
             return
+        # SOS first: no wake-word routing, speaker ID or LLM between the wearer and help
+        sos_lang = match_sos_phrase(text) if self.sos else None
+        if sos_lang:
+            print(f"[VoiceCmd] '{text}' -> SOS")
+            self.sos.trigger("voice", sos_lang)
+            return
+        now = time.time()
+        emb, speaker = self._identify(utterance)
         command, rest = parse_utterance(text)
         if command is None:
+            self._heard(text, lang, emb, speaker, now)
             return
         print(f"[VoiceCmd] '{text}' -> {command}")
-        self.assistant.run_command(command, rest)
+        if command in VOICE_COMMANDS:
+            self._voice_command(command, rest, emb)
+        else:
+            self.assistant.run_command(command, rest)
+
+    # ── Speech that isn't a command ───────────────────
+
+    def _identify(self, utterance):
+        """(voiceprint, name) of the speaker; name is WEARER, a saved name or None."""
+        if not self.speakers:
+            return None, None
+        emb = self.speakers.embed(pcm16_to_float(utterance), SAMPLE_RATE)
+        return emb, self.speakers.identify(emb).name
+
+    def _heard(self, text, lang, emb, speaker, ts):
+        is_wearer = speaker == WEARER
+        if not is_wearer and emb is not None:
+            self._last_other = (ts, emb, speaker)
+        label = Config.USER_NAME if is_wearer else (speaker or "Someone")
+        if self.assistant.conversations:
+            self.assistant.conversations.add(text, label, ts)
+        if self.assistant.translator:
+            self.assistant.translator.offer(text, lang, is_wearer)
+
+    # ── Speaker commands ──────────────────────────────
+
+    def _voice_command(self, command, rest, emb):
+        say = self.voice.say_text
+        if not self.speakers:
+            say("Voice recognition is not installed", "التعرف على الصوت غير مثبت")
+            return
+        last = self._last_other
+        if last and time.time() - last[0] > LAST_VOICE_WINDOW:
+            last = None
+
+        if command == "learn_voice":
+            # the command itself was said by the wearer: its audio is the sample
+            if self.speakers.enroll(WEARER, emb):
+                say("Got it. Say it once or twice more so I learn your voice well",
+                    "تمام، قولها مرة أو اتنين كمان عشان أتعلم صوتك كويس")
+            else:
+                say("Please say it a little longer", "قولها أطول شوية")
+        elif command == "name_voice":
+            _cmd, name = match_named_command(rest)
+            if not name:
+                return
+            if not last:
+                self.voice.say(*ASSISTANT_PHRASES["no_voice"], "high")
+                return
+            self.speakers.enroll(name, last[1])
+            self._last_other = (last[0], last[1], name)
+            say(f"Saved. I will recognise {name}'s voice", f"تمام، هعرف صوت {name}")
+        elif command == "forget_voice":
+            _cmd, name = match_named_command(rest)
+            if name and self.speakers.forget(name):
+                say(f"I forgot {name}'s voice", f"تمام، نسيت صوت {name}")
+            else:
+                say(f"I don't know {name}'s voice", f"مش عارف صوت {name}")
+        elif command == "who_speaking":
+            if not last:
+                self.voice.say(*ASSISTANT_PHRASES["no_voice"], "high")
+            elif last[2]:
+                say(f"{last[2]} is talking", f"{last[2]} بيتكلم")
+            else:
+                say("I don't know this voice", "مش عارف الصوت ده")
