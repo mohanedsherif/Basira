@@ -43,7 +43,8 @@ The script does five things:
 1. Installs picamera2, libopus and bluez.
 2. Creates `.venv` with `--system-site-packages`.
 3. Runs `pip install -e .[voice,omi,pi]`.
-4. Exports YOLO to NCNN and downloads the Piper voices (English + Arabic).
+4. Downloads the face models, exports YOLO to NCNN, and downloads the Piper
+   voices (English + Arabic).
 5. Installs Ollama and pulls `qwen2.5vl:3b`.
 
 ## 2. Configure `src/basira/config.py` for the Pi
@@ -88,6 +89,12 @@ python -m basira.omi.scan --photo --audio 5    # saves .runtime/omi_photo.jpg an
 **Alternative: WiFi glasses.** `hardware/basira_glass` is WiFi firmware for the
 same board. It serves MJPEG and PCM over HTTP. To use it, set
 `FRAME_SOURCE = "mjpeg"` and `VOICE_COMMAND_SOURCE = "glasses"`.
+
+**Add family and friends from photos** (2–3 clear photos of each person):
+
+```bash
+python -m basira.faces add "Ahmed" ahmed1.jpg ahmed2.jpg
+```
 
 ## 4. Run
 
@@ -168,6 +175,7 @@ signed into the wearer's Omi account, can ask things like:
 |---|---|
 | Obstacle / distance / danger / colour / currency / emotion | Basira (Pi camera + YOLO NCNN) |
 | Hands-free voice commands | Omi mic over BLE → Silero VAD (from Omi) → Whisper / Deepgram |
+| Face recognition (who is this, announcing known people) | Basira, offline (OpenCV YuNet + SFace); faces never leave the Pi |
 | Describe, read text, who is this, ask | Basira + local Ollama, using an Omi Glass photo when available |
 | Memory + daily recap | Basira SQLite, optionally synced to Omi conversations |
 | Ask Basira from the Omi phone app | Basira chat tools (`omi/app_server.py`) |

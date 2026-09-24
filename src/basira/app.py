@@ -25,6 +25,28 @@ def _make_voice_commands(assistant, voice):
     return VoiceCommandModule(assistant, voice)
 
 
+def _make_faces(assistant, stream, detect, voice):
+    """Face recognition engine + the watcher that announces known people."""
+    if not (Config.FACE_RECOGNITION and assistant):
+        return None
+    from .core.faces import FaceEngine, FaceWatcher
+    if not FaceEngine.available():
+        print("[Faces] Disabled — face models missing (python scripts/download_models.py)")
+        return None
+    assistant.faces = FaceEngine()
+    print(f"[Faces] Ready — {len(assistant.faces.names())} people saved")
+    if Config.FACE_ANNOUNCE:
+        return FaceWatcher(assistant.faces, stream, detect, voice, assistant.memory)
+    return None
+
+
+def _make_mobile_api(assistant, voice):
+    if not (Config.MOBILE_API_ENABLED and assistant and assistant.faces):
+        return None
+    from .mobile_api import MobileApi, MobileApiServer
+    return MobileApiServer(MobileApi(assistant.faces, assistant, voice))
+
+
 def _make_omi(assistant, voice):
     """Omi device (BLE): button/battery controls and Omi Glass snapshots."""
     if not Config.OMI_ENABLED:
@@ -89,6 +111,8 @@ def main():
         display = HeadlessLoop(stream, detect, voice, assistant)
     else:
         display = DisplayLoop(stream, detect, voice, assistant)
+    faces     = _make_faces(assistant, stream, detect, voice)
+    mobile    = _make_mobile_api(assistant, voice)
     omi       = _make_omi(assistant, voice)
     commands  = _make_voice_commands(assistant, voice)
     omi_sync  = _make_omi_sync(assistant)
@@ -99,6 +123,14 @@ def main():
     voice.start()
     if assistant:
         assistant.start()
+    if faces:
+        faces.start()
+    if mobile:
+        try:
+            mobile.start()
+        except OSError as e:
+            print(f"[MobileAPI] Could not start on port {Config.MOBILE_API_PORT}: {e}")
+            mobile = None
     if omi:
         omi.start()
     if commands:
@@ -113,6 +145,7 @@ def main():
         print("AI: D describe | R read text | A ask by voice | T today's recap")
     if commands:
         print("Voice: \"what's in front of me\" | \"read this\" | \"who is this\" | \"Basira, <question>\"")
+        print("Faces: \"Basira, remember this is <name>\" | \"Basira, forget <name>\" | \"who do you know\"")
     print()
     display.run()   # blocks until Q pressed (or Ctrl+C / SIGTERM when headless)
 
@@ -120,6 +153,10 @@ def main():
         omi_sync.stop()   # before assistant.stop() closes the memory database
     if omi_app:
         omi_app.stop()
+    if faces:
+        faces.stop()
+    if mobile:
+        mobile.stop()
 
     stream.stop()
     detect.stop()

@@ -61,6 +61,24 @@ class Config:
     CURRENCY_DETECTION = True
     CURRENCY_COOLDOWN  = 5
 
+    # ── Face recognition (offline, OpenCV YuNet + SFace) ──
+    # "Basira, remember this is Ahmed" saves the face; "who is this" names people.
+    FACE_RECOGNITION       = True
+    FACE_DETECT_MODEL      = str(PROJECT_ROOT / "models" / "face_detection_yunet_2023mar.onnx")
+    FACE_RECOG_MODEL       = str(PROJECT_ROOT / "models" / "face_recognition_sface_2021dec.onnx")
+    FACES_DB_PATH          = str(RUNTIME_DIR / "faces.db")   # stays on the device, never synced
+    FACE_MATCH_THRESHOLD   = 0.363   # SFace cosine similarity (OpenCV's recommended value)
+    FACE_MIN_SIZE          = 40      # px; smaller faces are too blurry to recognise
+    FACE_ANNOUNCE          = True    # say "Ahmed ahead" when a known person comes into view
+    FACE_WATCH_INTERVAL    = 1.5     # seconds between checks (only while YOLO sees a person)
+    FACE_ANNOUNCE_COOLDOWN = 120     # seconds before the same person is announced again
+
+    # ── Mobile app API (mobile/ app ↔ Pi over WiFi) ───
+    MOBILE_API_ENABLED   = True
+    MOBILE_API_HOST      = "0.0.0.0"     # reachable from phones on the same WiFi
+    MOBILE_API_PORT      = 8080
+    MOBILE_API_CODE_PATH = str(RUNTIME_DIR / "mobile_pairing_code.txt")
+
     # ── AI assistant (local vision LLM via Ollama) ────
     ASSISTANT_ENABLED = True
     OLLAMA_URL        = "http://localhost:11434"

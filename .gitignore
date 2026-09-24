@@ -28,3 +28,7 @@ hardware/esp32_camera/secrets.h
 
 # Omi sync / API keys
 .env
+
+# Face models: python scripts/download_models.py
+models/face_detection_yunet_2023mar.onnx
+models/face_recognition_sface_2021dec.onnx

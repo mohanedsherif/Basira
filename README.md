@@ -8,6 +8,7 @@ Basira is an AI-powered smart glasses prototype for visually impaired users. It 
 src/basira/              Python smart glasses application
 src/basira/voice_command Hands-free voice commands (VAD + STT)
 src/basira/omi/          Omi platform: BLE mic / photos / button / battery, optional Omi cloud sync
+mobile/                  Phone app (Expo, built from Omi's omiGlass app): manage faces
 scripts/                 Raspberry Pi 5 setup, YOLO→NCNN export, systemd service
 tests/                   Unit tests (pytest)
 hardware/basira_glass/   XIAO ESP32-S3 Sense firmware: camera + mic over WiFi (adapted from omiGlass)
@@ -74,6 +75,36 @@ transcribes it (local Whisper, or Deepgram), and triggers the matching action:
 | "Who is this?" / "مين ده" | Describe the person in front |
 | "Recap my day" / "لخص" | Daily recap |
 | "Basira, <any question>" / "بصيرة، ..." | Ask a question (wake word required) |
+| "Basira, remember this is Ahmed" / "يا بصيرة، احفظ ده أحمد" | Save the face in view (wake word required) |
+| "Basira, forget Ahmed" / "يا بصيرة، انسى أحمد" | Delete a saved face (wake word required) |
+| "Who do you know?" / "تعرف مين" | List saved people |
+
+## Face Recognition
+
+"Who is this?" names people Basira knows ("Ahmed on your left"). This works
+offline and needs no LLM. For anyone Basira doesn't know, it falls back to a
+vision-LLM description. Known people are also announced automatically when
+they come into view, at most once every 2 minutes each.
+
+- **Models:** OpenCV's built-in YuNet (detection) and SFace (recognition), so
+  no extra pip package is needed.
+- **Download the models:** `python scripts/download_models.py`
+- **Add people from photos** (useful for a caregiver):
+  `python -m basira.faces add "Ahmed" a.jpg b.jpg`
+- **Other commands:** `list`, `remove NAME`, `test photo.jpg`
+- **Privacy:** faces are stored only on the device, in `.runtime/faces.db`,
+  and are never synced to Omi.
+
+### Mobile app
+
+The phone app in [mobile/](mobile/README.md) adds people from the phone. You
+can take a photo, choose one from the gallery, or use what the glasses see
+now. It also lists and deletes saved people.
+
+1. Run `python -m basira.mobile_api --serve`, or start Basira. Either one
+   prints the address and pairing code.
+2. In `mobile/`, run `npx expo start`.
+3. Scan the QR code with **Expo Go** on your phone.
 
 Setup: `pip install onnxruntime faster-whisper`. Set `GLASSES_AUDIO_URL` in
 `config.py`. To test without the glasses, set `VOICE_COMMAND_SOURCE = "mic"`

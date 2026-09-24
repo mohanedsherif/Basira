@@ -13,6 +13,9 @@ python3 -m venv --system-site-packages .venv
 pip install --upgrade pip
 pip install -e ".[voice,omi,pi]"
 
+# Face recognition models (OpenCV YuNet + SFace)
+python scripts/download_models.py
+
 # YOLO → NCNN (the Pi runs it ~3-5x faster than PyTorch)
 python scripts/export_ncnn.py
 

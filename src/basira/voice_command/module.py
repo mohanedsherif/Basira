@@ -11,6 +11,9 @@ Pipeline (one background thread):
     "who is this"           → identify     "recap my day"   → recap
     "Basira, <question>"    → ask (only with the wake word, so ordinary
                               conversation near the wearer never triggers the LLM)
+    "Basira, remember this is Ahmed" / "Basira, forget Ahmed" → save / delete a face
+                              (wake word required too)
+    "who do you know"       → list saved faces
 """
 
 import re
@@ -24,21 +27,26 @@ from .audio_source import SAMPLE_RATE, make_source
 from .stt import make_stt
 from .vad import UtteranceSegmenter
 
+WAKE_WORD_ONLY = {"ask", "remember", "forget"}
+
 _WAKE = re.compile(
     r"^(?:(?:hey|ok|okay|يا)\s*)?(?:%s)\b[\s,،.!?؟]*" % "|".join(map(re.escape, Config.WAKE_WORDS)))
 
 
 def parse_utterance(text):
     """Return (command, remaining_text); command is None when nothing should run."""
-    t = text.lower().strip().strip(".!?؟ ")
+    original = text.strip().strip(".!?؟ ")
+    t = original.lower()
     m = _WAKE.match(t)
     woke = m is not None
     if woke:
-        t = t[m.end():].strip()
+        # keep the original case of the rest, so saved names stay "Ahmed"
+        t = original[m.end():].strip()
     if not t or (Config.REQUIRE_WAKE_WORD and not woke):
         return None, t
     command = route_command(t)
-    if command == "ask" and not woke:
+    # Free questions and face enrolment/deletion need the wake word
+    if command in WAKE_WORD_ONLY and not woke:
         return None, t
     return command, t
 
@@ -50,12 +58,6 @@ class VoiceCommandModule:
         self.source    = make_source()
         self.stt       = make_stt(assistant.listener)
         self._running  = False
-        self._actions  = {
-            "describe": assistant.describe,
-            "read":     assistant.read_text,
-            "identify": assistant.identify,
-            "recap":    assistant.recap,
-        }
 
     @staticmethod
     def missing_requirements():
@@ -116,7 +118,4 @@ class VoiceCommandModule:
         if command is None:
             return
         print(f"[VoiceCmd] '{text}' -> {command}")
-        if command == "ask":
-            self.assistant.ask(rest)
-        else:
-            self._actions[command]()
+        self.assistant.run_command(command, rest)

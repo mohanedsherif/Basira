@@ -86,8 +86,52 @@ COMMANDS = {
 }
 
 
+# Face commands carry a name. Checked before COMMANDS. Voice commands only run
+# remember/forget after the wake word, so a conversation can't save or delete a face.
+_DEMONSTRATIVE_AR = r"(?:ده|دي|دا|هذا|هذه|الشخص ده|اللي قدامي)"
+FACE_COMMANDS = {
+    "remember": (
+        r"^(?:please\s+)?(?:remember|save)\s+(?:that\s+)?(?:this person|the person|this|that|him|her)"
+        r"\s+(?:is|as)\s+(?P<name>.+)$",
+        r"^(?:please\s+)?(?:remember|save)\s+(?P<name>.+?)'?s face$",
+        r"^(?:افتكر|إفتكر|احفظ|إحفظ|اتذكر|سجل)\s+(?:ان\s+|إن\s+|أن\s+)?" + _DEMONSTRATIVE_AR +
+        r"\s+(?:اسمه\s+|اسمها\s+|هو\s+|هي\s+)?(?P<name>.+)$",
+    ),
+    "forget": (
+        r"^(?:please\s+)?(?:forget|delete)\s+(?P<name>.+?)(?:'s face)?$",
+        r"^(?:انسى|انسي|إنسى|امسح)\s+(?:وش\s+)?(?P<name>.+)$",
+    ),
+    "known": (
+        r"\bwho do you (?:know|remember)\b", r"\bwhich (?:people|faces) do you know\b",
+        r"(?:مين اللي (?:تعرفهم|انت عارفهم)|تعرف مين)",
+    ),
+}
+_NAME_STOP = re.compile(r"[.!?؟,،]+$")
+
+
+def match_face_command(text):
+    """('remember' | 'forget' | 'known', name or None), or (None, None)."""
+    t = text.lower().strip().strip(".!?؟ ")
+    for command, patterns in FACE_COMMANDS.items():
+        for p in patterns:
+            m = re.search(p, t)
+            if not m:
+                continue
+            if "name" not in m.groupdict():
+                return command, None
+            name = _NAME_STOP.sub("", m.group("name")).strip()
+            if 0 < len(name) <= 40 and len(name.split()) <= 4:
+                # keep the original capitalisation of the name
+                i = text.lower().find(name)
+                return command, (text[i:i + len(name)] if i >= 0 else name).strip()
+    return None, None
+
+
 def route_command(text):
-    """Map a transcribed utterance to 'identify' / 'describe' / 'read' / 'recap' / 'ask'."""
+    """Map a transcribed utterance to a command name, or 'ask' for a free question."""
+    face_command, _name = match_face_command(text)
+    if face_command:
+        return face_command
     t = text.lower().strip().strip(".!?؟ ")
     for command, patterns in COMMANDS.items():
         if any(re.search(p, t) for p in patterns):
@@ -135,6 +179,7 @@ class Assistant:
         self._last_capture  = 0
         self._last_thumb    = None
         self._warned_offline = False
+        self.faces = None   # core.faces.FaceEngine, set by app.py when available
         # Optional callable returning a better still for describe/read/identify/ask
         # (e.g. an Omi Glass photo); falls back to the live camera frame.
         self.snapshot_provider = None
@@ -166,6 +211,29 @@ class Assistant:
 
     def identify(self):
         self._submit(self._do_identify, "looking")
+
+    def remember_face(self, name):
+        self._submit(lambda: self._do_remember_face(name), "looking")
+
+    def forget_face(self, name):
+        self._submit(lambda: self._do_forget_face(name), None)
+
+    def known_faces(self):
+        self._submit(self._do_known_faces, None)
+
+    def run_command(self, command, text):
+        """Dispatch a routed command; `text` is the utterance (for names / questions)."""
+        if command in ("remember", "forget"):
+            _cmd, name = match_face_command(text)
+            if name:
+                (self.remember_face if command == "remember" else self.forget_face)(name)
+        elif command == "known":
+            self.known_faces()
+        elif command == "ask":
+            self.ask(text)
+        else:
+            {"describe": self.describe, "read": self.read_text,
+             "identify": self.identify, "recap": self.recap}[command]()
 
     def ask_by_voice(self):
         if not Listener.available():
@@ -230,14 +298,53 @@ class Assistant:
         self._remember("read", text)
 
     def _do_identify(self):
-        # Describes the person with the vision LLM. Recognising *who* they are
-        # needs a known-faces database (e.g. DeepFace) — plug that in here.
         frame = self._view()
         if frame is None:
             return
+        matches = self.faces.identify(frame) if self.faces else []
+        known   = [m for m in matches if m.name]
+        if known:
+            # Known people: offline and instant, no LLM needed
+            self.voice.say_text(", ".join(f"{m.name} {m.dir_en}" for m in known),
+                                "، ".join(f"{m.name} {m.dir_ar}" for m in known))
+            self._remember("person", "Met " + ", ".join(m.name for m in known))
+            if len(known) == len(matches):
+                return
+        # Unknown person (or no face found): describe them with the vision LLM
         en, ar = parse_bilingual(self._chat(IDENTIFY_PROMPT + self._lang_instruction(), frame))
         self.voice.say_text(en, ar)
         self._remember("person", en or ar)
+        if self.faces and len(known) < len(matches):
+            self._say_phrase("face_hint")
+
+    def _do_remember_face(self, name):
+        if not self.faces:
+            self.voice.say_text("Face recognition is not installed", "التعرف على الوجوه غير مثبت")
+            return
+        frame = self._view()
+        if frame is None:
+            return
+        from .faces import ENROLL_OK, MANY_FACES, NO_FACE, TOO_SMALL
+        result = self.faces.enroll(frame, name)
+        if result == ENROLL_OK:
+            self.voice.say_text(f"Saved. I will remember {name}", f"تمام، هفتكر {name}")
+            self._remember("person", f"Saved face of {name}")
+        else:
+            self._say_phrase({NO_FACE: "no_face", MANY_FACES: "many_faces",
+                              TOO_SMALL: "far_face"}[result])
+
+    def _do_forget_face(self, name):
+        if self.faces and self.faces.forget(name):
+            self.voice.say_text(f"I forgot {name}", f"تمام، نسيت {name}")
+        else:
+            self.voice.say_text(f"I don't know anyone called {name}", f"مش عارف حد اسمه {name}")
+
+    def _do_known_faces(self):
+        names = self.faces.names() if self.faces else []
+        if not names:
+            self._say_phrase("no_faces_saved")
+            return
+        self.voice.say_text("I know " + ", ".join(names), "أنا عارف " + "، ".join(names))
 
     def _do_listen_and_answer(self):
         self._say_phrase("listening")
@@ -257,6 +364,12 @@ class Assistant:
             self._do_recap()
         elif command == "identify":
             self._do_identify()
+        elif command in ("remember", "forget"):
+            _cmd, name = match_face_command(question)
+            if name:
+                (self._do_remember_face if command == "remember" else self._do_forget_face)(name)
+        elif command == "known":
+            self._do_known_faces()
         else:
             self._say_phrase("thinking")
             self._do_ask(question)
@@ -352,6 +465,10 @@ class Assistant:
         return f"\n\nReply only with JSON in this form: {keys}"
 
     # ── Helpers ───────────────────────────────────────
+
+    def current_view(self):
+        """Best still of what the wearer sees (Omi Glass photo or camera frame)."""
+        return self._view()
 
     def _view(self):
         if self.snapshot_provider:
