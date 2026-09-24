@@ -21,10 +21,16 @@ EMOTION_EN_AR = {
     "neutral":  ("neutral",    "محايد"),
 }
 
-# Load face detector once at import time
-_face_cascade = cv2.CascadeClassifier(
-    cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-)
+# Load face detector once at import time.
+# OpenCV 5 dropped CascadeClassifier from the main package — disable emotion instead of crashing.
+try:
+    _face_cascade = cv2.CascadeClassifier(
+        cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+    )
+except AttributeError:
+    _face_cascade = None
+    print(f"[Emotion] Face detector unavailable in OpenCV {cv2.__version__} — "
+          "emotion detection disabled (install opencv-python<5 to enable)")
 
 # TFLite interpreter — loaded lazily on first call
 _interpreter    = None
@@ -80,6 +86,9 @@ def detect_emotion(frame, x1, y1, x2, y2):
     Detects emotion of a person inside the bounding box.
     Returns (en_emotion, ar_emotion) or (None, None) if no face found.
     """
+    if _face_cascade is None:
+        return None, None
+
     roi = frame[max(0, y1):max(0, y2), max(0, x1):max(0, x2)]
     if roi.size == 0:
         return None, None

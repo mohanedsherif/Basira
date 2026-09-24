@@ -10,13 +10,23 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "ultralytics",
-    "opencv-python",
+    "opencv-python<5",
     "numpy",
     "requests",
     "edge-tts",
     "gTTS",
     "pygame",
 ]
+
+[project.optional-dependencies]
+# Hands-free voice commands and push-to-talk questions
+voice = ["faster-whisper", "sounddevice", "onnxruntime"]
+# Omi devices over Bluetooth LE (Omi Glass / pendant); also needs system libopus
+omi = ["bleak", "opuslib"]
+# Raspberry Pi 5: NCNN runtime for the exported YOLO model and offline Piper TTS.
+# Picamera2 comes from apt (python3-picamera2), see docs/pi5_setup.md.
+pi = ["ncnn", "piper-tts"]
+dev = ["pytest"]
 
 [project.scripts]
 basira = "basira.app:main"

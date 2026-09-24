@@ -6,8 +6,14 @@ Basira is an AI-powered smart glasses prototype for visually impaired users. It 
 
 ```text
 src/basira/              Python smart glasses application
-hardware/esp32_camera/   ESP32-CAM firmware
-models/                  Local AI model weights
+src/basira/voice_command Hands-free voice commands (VAD + STT)
+src/basira/omi/          Omi platform: BLE mic / photos / button / battery, optional Omi cloud sync
+scripts/                 Raspberry Pi 5 setup, YOLO→NCNN export, systemd service
+tests/                   Unit tests (pytest)
+hardware/basira_glass/   XIAO ESP32-S3 Sense firmware: camera + mic over WiFi (adapted from omiGlass)
+hardware/esp32_camera/   Original ESP32-CAM firmware (video only)
+models/                  Local AI model weights (YOLO, Silero VAD)
+licenses/                Licence texts of reused third-party code
 docs/report/             Graduation report and presentation
 docs/system_design/      Architecture diagrams and visual design assets
 docs/resources/          Supporting research/resources
@@ -42,6 +48,61 @@ basira
 - Color detection
 - Currency detection prototype
 - Scene summary and keyboard controls
+
+## AI Assistant (inspired by Omi / omiGlass)
+
+- **D** — AI scene description (hazards first, positions, people, text)
+- **R** — read visible text aloud, in its own language
+- **A** — ask a question by voice, answered from memory + the current view
+- **T** — spoken recap of today
+- Background memory: a short scene note is saved every 30 s when the view changes (`.runtime/memory.db`)
+
+Setup: install [Ollama](https://ollama.com) and run `ollama pull qwen2.5vl:3b`.
+For voice questions also run `pip install sounddevice faster-whisper`.
+Settings are in the "AI assistant" and "Memory" sections of `src/basira/config.py`.
+
+## Hands-free Voice Commands
+
+With the Basira Glass firmware (`hardware/basira_glass`), the glasses' mic is
+streamed to `src/basira/voice_command`, which detects speech (Silero VAD),
+transcribes it (local Whisper, or Deepgram), and triggers the matching action:
+
+| Say | Action |
+|---|---|
+| "What's in front of me?" / "إيه قدامي" | AI scene description |
+| "Read this" / "اقرأ" | Read text aloud |
+| "Who is this?" / "مين ده" | Describe the person in front |
+| "Recap my day" / "لخص" | Daily recap |
+| "Basira, <any question>" / "بصيرة، ..." | Ask a question (wake word required) |
+
+Setup: `pip install onnxruntime faster-whisper`. Set `GLASSES_AUDIO_URL` in
+`config.py`. To test without the glasses, set `VOICE_COMMAND_SOURCE = "mic"`
+and `pip install sounddevice`. For Deepgram, set `VOICE_COMMAND_STT = "deepgram"`
+and the `DEEPGRAM_API_KEY` environment variable.
+
+## Raspberry Pi 5 + Omi
+
+Basira runs standalone on a Raspberry Pi 5 (8 or 16 GB):
+- **Pi Camera Module 3 Wide:** real-time obstacle alerts.
+- **Omi device over Bluetooth:** mic for voice commands, on-demand Omi Glass photos for describe/read, button and battery status.
+- **Optional:** sync of the memory log to the wearer's Omi app, and Omi chat tools so the Omi app can ask Basira questions or send spoken messages through the glasses.
+
+Setup, hardware list and config are in [docs/pi5_setup.md](docs/pi5_setup.md).
+
+```bash
+bash scripts/pi_setup.sh
+python -m basira.omi.scan --photo --audio 5   # test the Omi device
+python -m basira
+```
+
+Tests: `pip install -e .[dev] && pytest`
+
+## Third-Party Code
+
+The glasses firmware and the voice-activity-detection code are adapted from
+[Omi](https://github.com/BasedHardware/omi) by Based Hardware (MIT licence).
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for what was reused and
+what was changed.
 
 ## Notes
 

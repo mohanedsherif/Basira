@@ -53,9 +53,14 @@ class DetectorThread:
 
     def start(self):
         self._running = True
-        self._device  = self._select_device()
         self._model   = YOLO(Config.MODEL_PATH)
-        self._model.to(self._device)
+        if str(Config.MODEL_PATH).endswith(".pt"):
+            self._device = self._select_device()
+            self._model.to(self._device)
+        else:
+            # Exported models (NCNN on the Raspberry Pi) run on their own
+            # runtime and reject .to(); they are CPU-only here.
+            self._device = "cpu"
         print(f"[YOLO] Model loaded: {Config.MODEL_PATH} on {self._device.upper()}")
         self._thread  = threading.Thread(target=self._run, daemon=True)
         self._thread.start()

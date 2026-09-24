@@ -1,12 +1,33 @@
 ultralytics
-opencv-python
+opencv-python<5   # OpenCV 5 removed CascadeClassifier (used by emotion detection)
 numpy
 requests
 edge-tts
 gTTS
 pygame
 
+# Optional for voice questions (A key): push-to-talk mic + Whisper speech-to-text
+# sounddevice
+# faster-whisper
+
+# Optional for hands-free voice commands from the Basira Glass mic
+# (src/basira/voice_command): Silero VAD runtime + faster-whisper above
+# (or set DEEPGRAM_API_KEY to use Deepgram instead of Whisper)
+# onnxruntime
+
+# The AI assistant (D/R/A/T keys) also needs Ollama running locally:
+#   https://ollama.com  then:  ollama pull qwen2.5vl:3b
+
 # Optional for emotion detection when models/emotion_model.tflite is added.
 # TensorFlow currently has limited support on Python 3.13, so use Python 3.10-3.12
 # if you want to enable this optional model runtime:
 # tensorflow
+
+# Optional for Omi devices over Bluetooth LE (Omi Glass / pendant); also needs
+# the system Opus library (Pi: apt install libopus0). See docs/pi5_setup.md.
+# bleak
+# opuslib
+
+# Raspberry Pi 5 only: NCNN runtime (exported YOLO) + offline Piper TTS
+# ncnn
+# piper-tts

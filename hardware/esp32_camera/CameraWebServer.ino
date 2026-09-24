@@ -34,10 +34,12 @@
 #include "camera_pins.h"
 
 // ===========================
-// Enter your WiFi credentials
+// WiFi credentials live in secrets.h (git-ignored).
+// Copy secrets.example.h to secrets.h and fill it in.
 // ===========================
-const char *ssid = "shrif_EXT";
-const char *password = "M01022667117";
+#include "secrets.h"
+const char *ssid = WIFI_SSID;
+const char *password = WIFI_PASSWORD;
 
 void startCameraServer();
 void setupLedFlash(int pin);

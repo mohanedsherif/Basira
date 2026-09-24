@@ -8,6 +8,10 @@ Keys:
   + — increase confidence threshold
   - — decrease confidence threshold
   L — switch language (en / ar / both)
+  D — AI scene description          (needs Ollama)
+  R — read visible text aloud       (needs Ollama)
+  A — ask a question by voice       (needs Ollama + mic)
+  T — today's recap from memory     (needs Ollama)
 """
 
 import cv2
@@ -16,10 +20,11 @@ from ..config import Config
 
 
 class DisplayLoop:
-    def __init__(self, streamer, detector, voice):
-        self.streamer = streamer
-        self.detector = detector
-        self.voice    = voice
+    def __init__(self, streamer, detector, voice, assistant=None):
+        self.streamer  = streamer
+        self.detector  = detector
+        self.voice     = voice
+        self.assistant = assistant
         self._fps_time   = time.time()
         self._fps_count  = 0
         self._fps        = 0
@@ -59,6 +64,18 @@ class DisplayLoop:
                 self._lang_idx = (self._lang_idx + 1) % len(self._lang_cycle)
                 Config.LANGUAGE = self._lang_cycle[self._lang_idx]
                 print(f"[Key] Language: {Config.LANGUAGE}")
+            elif self.assistant and key == ord('d'):
+                print("[Key] AI scene description requested")
+                self.assistant.describe()
+            elif self.assistant and key == ord('r'):
+                print("[Key] Read text requested")
+                self.assistant.read_text()
+            elif self.assistant and key == ord('a'):
+                print("[Key] Voice question requested")
+                self.assistant.ask_by_voice()
+            elif self.assistant and key == ord('t'):
+                print("[Key] Daily recap requested")
+                self.assistant.recap()
 
             # Only redraw when a new frame has arrived from the stream
             frame, frame_id = self.streamer.get_frame_with_id()
@@ -139,3 +156,7 @@ class DisplayLoop:
         hint = "S=Summary  M=Mute  L=Language  +/-=Confidence  Q=Quit"
         cv2.putText(frame, hint, (10, h - 10),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1)
+        if self.assistant:
+            ai_hint = "AI: D=Describe  R=Read  A=Ask  T=Today"
+            cv2.putText(frame, ai_hint, (10, h - 26),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1)

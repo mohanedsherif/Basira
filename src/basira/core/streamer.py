@@ -8,7 +8,7 @@ import requests
 import numpy as np
 import cv2
 import time
-from config import Config
+from ..config import Config
 
 
 class StreamerThread:

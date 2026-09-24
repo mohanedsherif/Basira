@@ -8,11 +8,26 @@ import asyncio
 import queue
 import os
 import hashlib
+import sys
 import time
 from ..config import Config
+from . import piper_tts
 
 PRIORITY_ORDER = {"danger": 0, "high": 1, "medium": 2, "low": 3}
 MAX_QUEUE_SIZE = 2
+
+# Short fixed phrases used by the assistant — pre-warmed so they play instantly
+ASSISTANT_PHRASES = {
+    "looking":   ("Looking",                          "لحظة، بشوف"),
+    "reading":   ("Reading",                          "لحظة، بقرأ"),
+    "thinking":  ("Thinking",                         "لحظة، بفكر"),
+    "listening": ("Listening",                        "أنا سامعك"),
+    "busy":      ("One moment, still working",        "لحظة، لسه بشتغل"),
+    "offline":   ("The AI assistant is not available", "المساعد الذكي غير متاح"),
+    "no_mic":    ("Voice input is not installed",      "الإدخال الصوتي غير مثبت"),
+    "not_heard": ("I didn't hear a question",          "مسمعتش سؤال"),
+    "no_memory": ("I have no memories from today yet", "لسه مفيش ذكريات النهارده"),
+}
 
 
 class VoiceEngine:
@@ -24,8 +39,11 @@ class VoiceEngine:
         self._muted            = False
         self._playing_priority = 999
         self._interrupt_flag   = False
+        self._speaking         = False
         self._loop             = None   # persistent asyncio event loop
+        self._tmp_dir          = os.path.join(str(Config.RUNTIME_DIR), "tts_tmp")
         os.makedirs(Config.AUDIO_CACHE_DIR, exist_ok=True)
+        os.makedirs(self._tmp_dir, exist_ok=True)
 
     def start(self):
         self._running = True
@@ -88,7 +106,7 @@ class VoiceEngine:
 
         for text, voice in messages:
             if text not in self._in_queue:
-                self._queue.put((p, time.time(), text, voice))
+                self._queue.put((p, time.time(), text, voice, False))
                 self._in_queue.add(text)
 
     def say_en_only(self, text, priority="medium"):
@@ -96,8 +114,61 @@ class VoiceEngine:
             return
         if text not in self._in_queue:
             p = PRIORITY_ORDER.get(priority, 2)
-            self._queue.put((p, time.time(), text, Config.VOICE_EN))
+            self._queue.put((p, time.time(), text, Config.VOICE_EN, False))
             self._in_queue.add(text)
+
+    def say_text(self, en_text, ar_text=None, priority="high"):
+        """
+        Speak free-form text (LLM answers). Unlike say(), it is never dropped
+        for queue size or age, and is generated with edge-tts on demand
+        instead of going through the phrase cache.
+        """
+        if self._muted:
+            return
+
+        p = PRIORITY_ORDER.get(priority, 1)
+        if p < self._playing_priority:
+            self._interrupt_flag = True
+            self._drain_lower_priority(p)
+
+        if Config.LANGUAGE == "en" or not ar_text:
+            messages = [(en_text, Config.VOICE_EN)]
+        elif Config.LANGUAGE == "ar" or not en_text:
+            messages = [(ar_text, Config.VOICE_AR)]
+        else:
+            messages = [(en_text, Config.VOICE_EN), (ar_text, Config.VOICE_AR)]
+
+        for text, voice in messages:
+            if text and text not in self._in_queue:
+                self._queue.put((p, time.time(), text, voice, True))
+                self._in_queue.add(text)
+
+    def say_raw(self, text, voice, priority="high"):
+        """Speak free-form text in a specific voice, ignoring the language setting."""
+        if self._muted or not text or text in self._in_queue:
+            return
+        p = PRIORITY_ORDER.get(priority, 1)
+        if p < self._playing_priority:
+            self._interrupt_flag = True
+            self._drain_lower_priority(p)
+        self._queue.put((p, time.time(), text, voice, True))
+        self._in_queue.add(text)
+
+    def is_busy(self):
+        """True while anything is queued or playing (voice commands ignore the mic then)."""
+        return self._speaking or not self._queue.empty()
+
+    def wait_until_idle(self, timeout=10):
+        """Block until nothing is queued or playing (e.g. before recording the mic)."""
+        end, idle_checks = time.time() + timeout, 0
+        while time.time() < end:
+            # Require a few consecutive idle checks: an item can be between
+            # queue.get() and _speaking = True for a moment
+            idle_checks = idle_checks + 1 if (self._queue.empty() and not self._speaking) else 0
+            if idle_checks >= 3:
+                return True
+            time.sleep(0.05)
+        return False
 
     # ── Helpers ───────────────────────────────────────────────
 
@@ -140,8 +211,15 @@ class VoiceEngine:
                 gTTS(text, lang=lang).save(tmp)
                 if os.path.exists(tmp) and os.path.getsize(tmp) > 500:
                     os.replace(tmp, path)
+                else:
+                    raise RuntimeError("gTTS output too small")
             except Exception as e2:
-                print(f"[Voice] TTS failed ({e} / {e2}): {text[:40]}")
+                # Offline (e.g. the Pi away from WiFi): Piper, fully local.
+                # WAV data in a .mp3-named file is fine — pygame detects the format.
+                if piper_tts.available() and piper_tts.synthesize(text, tmp, "ar-" in voice):
+                    os.replace(tmp, path)
+                else:
+                    print(f"[Voice] TTS failed ({e} / {e2}): {text[:40]}")
 
     def _generate_background(self, text, voice, path):
         """Fire-and-forget cloud generation — never blocks the voice thread."""
@@ -164,7 +242,12 @@ class VoiceEngine:
         Plays text immediately — zero network, zero freeze.
         Tries three methods in order: pywin32 SAPI → pyttsx3 → PowerShell SAPI.
         At least one will work on any Windows machine with no extra install.
+        On Linux (Raspberry Pi) Piper is used instead.
         """
+        if sys.platform != "win32":
+            self._speak_piper(text)
+            return
+
         # 1. pywin32 SAPI — fastest, often already installed as a dependency
         try:
             import win32com.client
@@ -204,6 +287,18 @@ class VoiceEngine:
         except Exception as e:
             print(f"[Voice] All local TTS methods failed: {e}")
 
+    def _speak_piper(self, text):
+        arabic = any("؀" <= ch <= "ۿ" for ch in text)
+        path = os.path.join(self._tmp_dir, f"local_{time.time_ns()}.wav")
+        if piper_tts.available() and piper_tts.synthesize(text, path, arabic):
+            self._play(path, PRIORITY_ORDER["high"])
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        else:
+            print(f"[Voice] No local TTS (pip install piper-tts + voices in models/piper): {text[:40]}")
+
     # ── Playback ──────────────────────────────────────────────
 
     def _play(self, path, priority_level):
@@ -219,6 +314,7 @@ class VoiceEngine:
                     self._interrupt_flag = False
                     break
                 time.sleep(0.02)
+            pygame.mixer.music.unload()   # release the file handle (Windows)
         except Exception as e:
             print(f"[Voice] Playback error: {e}")
             try:
@@ -228,16 +324,43 @@ class VoiceEngine:
         finally:
             self._playing_priority = 999
 
+    def _speak_dynamic(self, text, voice, priority_level):
+        """Generate one-off speech (not cached), play it, then delete it."""
+        key  = hashlib.md5(f"{voice}:{text}:{time.time()}".encode()).hexdigest()
+        path = os.path.join(self._tmp_dir, f"{key}.mp3")
+        future = asyncio.run_coroutine_threadsafe(
+            self._generate(text, voice, path), self._loop)
+        try:
+            future.result(timeout=30)
+        except Exception:
+            pass
+
+        if os.path.exists(path):
+            self._play(path, priority_level)
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        else:
+            print(f"[Voice] Dynamic TTS failed — local TTS: {text[:50]}")
+            self._speak_local(text)
+
     # ── Main voice thread ─────────────────────────────────────
 
     def _run(self):
         while self._running:
             try:
-                p, ts, text, voice = self._queue.get(timeout=1)
+                p, ts, text, voice, dynamic = self._queue.get(timeout=1)
                 self._in_queue.discard(text)
 
+                # Live alerts go stale fast; requested answers never expire
                 max_age = 5 if p == 0 else 2
-                if time.time() - ts > max_age:
+                if not dynamic and time.time() - ts > max_age:
+                    continue
+
+                self._speaking = True
+                if dynamic:
+                    self._speak_dynamic(text, voice, p)
                     continue
 
                 cache = self._cache_path(text, voice)
@@ -255,6 +378,8 @@ class VoiceEngine:
                 continue
             except Exception as e:
                 print(f"[Voice] Error: {e}")
+            finally:
+                self._speaking = False
 
     # ── Prewarm cache ─────────────────────────────────────────
 
@@ -301,6 +426,11 @@ class VoiceEngine:
             ("No objects detected ahead", Config.VOICE_EN),
             ("لا يوجد عوائق أمامك",       Config.VOICE_AR),
         ]
+
+        # Assistant status phrases
+        for en_s, ar_s in ASSISTANT_PHRASES.values():
+            phrases.append((en_s, Config.VOICE_EN))
+            phrases.append((ar_s, Config.VOICE_AR))
 
         print(f"[Voice] Prewarm started — {len(phrases)} phrases to check...")
         generated = 0

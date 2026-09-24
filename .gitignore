@@ -17,3 +17,14 @@ test/smart_glasses/audio_cache/
 
 .DS_Store
 Thumbs.db
+
+# Reference clone of Omi (only the adapted parts live in src/ and hardware/)
+third_party/
+
+# PlatformIO build output and local WiFi credentials
+.pio/
+hardware/basira_glass/src/secrets.h
+hardware/esp32_camera/secrets.h
+
+# Omi sync / API keys
+.env

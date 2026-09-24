@@ -8,10 +8,24 @@ class Config:
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
     RUNTIME_DIR  = PROJECT_ROOT / ".runtime"
 
-    # ── ESP32-CAM ─────────────────────────────────────
+    # ── Camera stream ─────────────────────────────────
+    # Both the old ESP32-CAM firmware and Basira Glass (hardware/basira_glass)
+    # serve MJPEG at :81/stream. Basira Glass also serves mic audio at :82/audio.
     STREAM_URL      = "http://192.168.100.35:81/stream"
+    GLASSES_AUDIO_URL = "http://192.168.100.35:82/audio"
     STREAM_TIMEOUT  = 15
     CHUNK_SIZE      = 8192
+
+    # ── Frame source ──────────────────────────────────
+    # "mjpeg"    — WiFi camera at STREAM_URL (ESP32-CAM / Basira Glass)
+    # "picamera" — Raspberry Pi Camera Module on the Pi 5 CSI port (real-time, no WiFi lag)
+    FRAME_SOURCE    = "mjpeg"
+    PICAM_SIZE      = (640, 480)
+    PICAM_FPS       = 30
+
+    # ── Raspberry Pi / headless ───────────────────────
+    HEADLESS        = False      # True on the Pi: no video window, control by voice/button
+    BUTTON_GPIO     = None       # BCM pin of a push button (press = describe, hold = ask)
 
     # ── YOLO ──────────────────────────────────────────
     MODEL_PATH      = str(PROJECT_ROOT / "models" / "yolo11n.pt")
@@ -25,6 +39,9 @@ class Config:
     VOICE_AR        = "ar-EG-SalmaNeural"
     VOICE_RATE      = "+10%"
     AUDIO_CACHE_DIR = str(RUNTIME_DIR / "audio_cache")
+    # Offline TTS fallback on Linux/Pi (pip install piper-tts; voices in models/piper/)
+    PIPER_VOICE_EN  = str(PROJECT_ROOT / "models" / "piper" / "en_US-lessac-medium.onnx")
+    PIPER_VOICE_AR  = str(PROJECT_ROOT / "models" / "piper" / "ar_JO-kareem-medium.onnx")
     LANGUAGE        = "both"   # "en", "ar", or "both"
 
     # ── Danger zone ───────────────────────────────────
@@ -43,6 +60,66 @@ class Config:
     # ── Currency detection ────────────────────────────
     CURRENCY_DETECTION = True
     CURRENCY_COOLDOWN  = 5
+
+    # ── AI assistant (local vision LLM via Ollama) ────
+    ASSISTANT_ENABLED = True
+    OLLAMA_URL        = "http://localhost:11434"
+    VISION_MODEL      = "qwen2.5vl:3b"   # handles Arabic; "moondream" is English-only
+    LLM_TIMEOUT       = 60
+    LLM_IMAGE_WIDTH   = 640              # frames are downscaled before sending
+
+    # ── Memory (Omi-style capture → remember → retrieve) ──
+    MEMORY_ENABLED       = True
+    MEMORY_DB_PATH       = str(RUNTIME_DIR / "memory.db")
+    MEMORY_INTERVAL      = 30     # seconds between background scene captures
+    MEMORY_CHANGE_THRESH = 12.0   # mean pixel diff (0-255) needed to store a new scene
+    MEMORY_ASK_LIMIT     = 80     # most recent memories given to the LLM when asking
+
+    # ── Voice input (push-to-talk) ────────────────────
+    LISTEN_SECONDS = 5
+    WHISPER_MODEL  = "small"      # faster-whisper model; "small" handles Arabic reasonably
+
+    # ── Voice commands (hands-free; VAD adapted from Omi) ──
+    VOICE_COMMANDS_ENABLED = True
+    VOICE_COMMAND_SOURCE   = "glasses"   # "glasses" (Basira Glass WiFi mic), "omi_ble" (Omi device), or "mic" (laptop)
+    VOICE_COMMAND_STT      = "whisper"   # "whisper" (local, offline) or "deepgram" (needs DEEPGRAM_API_KEY)
+    DEEPGRAM_MODEL         = "nova-3"
+    DEEPGRAM_LANGUAGE      = "en"        # Nova-3 has no Arabic in "multi": use "ar-EG" for Arabic commands
+    WAKE_WORDS             = ("basira", "baseera", "basera", "بصيرة", "بصيره")
+    REQUIRE_WAKE_WORD      = False       # False: fixed commands work alone; free questions need the wake word
+    VOICE_COMMAND_ECHO_GUARD = True      # ignore the mic while Basira is speaking
+
+    VAD_MODEL_PATH         = str(PROJECT_ROOT / "models" / "silero_vad.onnx")
+    VAD_SPEECH_THRESHOLD   = 0.65        # Omi default: probability that starts speech
+    VAD_CONTINUE_THRESHOLD = 0.50        # lower threshold to stay in speech (hysteresis)
+    VAD_PRE_ROLL_MS        = 300         # Omi default: audio kept from before speech onset
+    VAD_HANGOVER_MS        = 700         # silence that ends a command (Omi uses 4000 for dictation)
+    VAD_MIN_SPEECH_MS      = 250         # shorter bursts are treated as noise
+    VAD_MAX_UTTERANCE_S    = 8
+
+    # ── Omi devices over BLE (Omi Glass / pendant) ────
+    # Set VOICE_COMMAND_SOURCE = "omi_ble" to use the Omi mic for voice commands.
+    OMI_ENABLED          = False
+    OMI_DEVICE_ADDRESS   = None           # BLE MAC/UUID; None = scan for OMI_DEVICE_NAMES
+    OMI_DEVICE_NAMES     = ("OMI Glass", "Omi", "Friend")
+    OMI_SCAN_TIMEOUT     = 10
+    SNAPSHOT_SOURCE      = "camera"       # "omi_glass": describe/read use an Omi Glass photo
+    OMI_PHOTO_TIMEOUT    = 8
+    OMI_BATTERY_WARN     = 15             # percent
+
+    # ── Optional Omi cloud sync (text memories only, never images) ──
+    # Needs env vars OMI_APP_ID, OMI_APP_SECRET, OMI_UID (create an app at omi.me)
+    OMI_SYNC_ENABLED     = False
+    OMI_API_URL          = "https://api.omi.me"
+    OMI_SYNC_INTERVAL    = 60
+    OMI_SYNC_KINDS       = ("scene", "described", "read", "person", "question", "answer")
+
+    # ── Optional Omi app: chat tools so Omi chat can ask Basira (omi/app_server.py) ──
+    # Serves /.well-known/omi-tools.json; expose it over HTTPS with a tunnel
+    # (e.g. cloudflared). Only answers requests for OMI_UID.
+    OMI_APP_ENABLED      = False
+    OMI_APP_HOST         = "127.0.0.1"    # the tunnel connects locally; don't expose directly
+    OMI_APP_PORT         = 8765
 
     # ── Objects: label -> (priority, en_text, ar_text, cooldown) ──
     OBJECTS = {
