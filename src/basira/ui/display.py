@@ -17,6 +17,7 @@ Keys:
 import time
 
 import cv2
+import numpy as np
 
 from ..config import Config
 
@@ -30,68 +31,95 @@ class DisplayLoop:
         self._fps_time   = time.time()
         self._fps_count  = 0
         self._fps        = 0
-        self._muted      = False
         self._lang_cycle = ["both", "en", "ar"]
         self._lang_idx   = 0
 
     def run(self):
         print("[Display] Waiting for first frame...")
-        while self.streamer.get_frame() is None:
-            time.sleep(0.1)
-        print("[Display] Stream active!")
-        self._announce_start()
-
+        wait_started = time.monotonic()
+        announced = False
+        unavailable_announced = False
         last_frame_id = -1
+        try:
+            while True:
+                # A real window and keyboard polling exist even before the first
+                # camera frame, so Q always works while a camera is disconnected.
+                frame, frame_id = self.streamer.get_frame_with_id()
+                if frame is None:
+                    self._show_camera_status()
+                    if (not unavailable_announced and
+                            time.monotonic() - wait_started >= Config.CAMERA_FIRST_FRAME_TIMEOUT):
+                        self.voice.say("Camera unavailable. Retrying.",
+                                       "الكاميرا غير متاحة. أحاول مرة أخرى.", "high")
+                        unavailable_announced = True
+                elif not announced:
+                    print("[Display] Stream active!")
+                    self._announce_start()
+                    announced = True
 
-        while True:
-            # Always poll keyboard so OpenCV stays responsive
-            key = cv2.waitKey(1) & 0xFF
+                key = cv2.waitKey(20 if frame is None else 1) & 0xFF
+                if not self._handle_key(key):
+                    break
 
-            if key == ord('q'):
-                break
-            elif key == ord('s'):
-                print("[Key] Scene summary requested")
-                self.detector.request_scene_summary()
-            elif key == ord('m'):
-                self._muted = not self._muted
-                self.voice.toggle_mute()
-                print(f"[Key] Voice {'Muted' if self._muted else 'Unmuted'}")
-            elif key == ord('+') or key == ord('='):
-                Config.CONFIDENCE = min(0.95, round(Config.CONFIDENCE + 0.05, 2))
-                print(f"[Key] Confidence: {Config.CONFIDENCE}")
-            elif key == ord('-'):
-                Config.CONFIDENCE = max(0.20, round(Config.CONFIDENCE - 0.05, 2))
-                print(f"[Key] Confidence: {Config.CONFIDENCE}")
-            elif key == ord('l'):
-                self._lang_idx = (self._lang_idx + 1) % len(self._lang_cycle)
-                Config.LANGUAGE = self._lang_cycle[self._lang_idx]
-                print(f"[Key] Language: {Config.LANGUAGE}")
-            elif self.assistant and key == ord('d'):
-                print("[Key] AI scene description requested")
-                self.assistant.describe()
-            elif self.assistant and key == ord('r'):
-                print("[Key] Read text requested")
-                self.assistant.read_text()
-            elif self.assistant and key == ord('a'):
-                print("[Key] Voice question requested")
-                self.assistant.ask_by_voice()
-            elif self.assistant and key == ord('t'):
-                print("[Key] Daily recap requested")
-                self.assistant.recap()
+                if frame is None or frame_id == last_frame_id:
+                    time.sleep(0.005)
+                    continue
 
-            # Only redraw when a new frame has arrived from the stream
-            frame, frame_id = self.streamer.get_frame_with_id()
-            if frame is None or frame_id == last_frame_id:
-                time.sleep(0.005)
-                continue
+                last_frame_id = frame_id
+                boxes = self.detector.get_boxes()
+                self._draw(frame, boxes)
+                self._draw_hud(frame)
+                cv2.imshow(Config.WINDOW_NAME, frame)
+        finally:
+            cv2.destroyAllWindows()
 
-            last_frame_id = frame_id
-            boxes = self.detector.get_boxes()
-            self._draw(frame, boxes)
-            self._draw_hud(frame)
-            cv2.imshow(Config.WINDOW_NAME, frame)
+    def _handle_key(self, key):
+        if key == ord('q'):
+            return False
+        if key == ord('s'):
+            print("[Key] Scene summary requested")
+            self.detector.request_scene_summary()
+        elif key == ord('m'):
+            muted = self.voice.toggle_mute()     # tone before muting, "Sound on" after unmuting
+            print(f"[Key] Voice {'Muted' if muted else 'Unmuted'}")
+        elif key == ord('+') or key == ord('='):
+            Config.CONFIDENCE = min(0.95, round(Config.CONFIDENCE + 0.05, 2))
+            print(f"[Key] Confidence: {Config.CONFIDENCE}")
+        elif key == ord('-'):
+            Config.CONFIDENCE = max(0.20, round(Config.CONFIDENCE - 0.05, 2))
+            print(f"[Key] Confidence: {Config.CONFIDENCE}")
+        elif key == ord('l'):
+            self._lang_idx = (self._lang_idx + 1) % len(self._lang_cycle)
+            Config.LANGUAGE = self._lang_cycle[self._lang_idx]
+            print(f"[Key] Language: {Config.LANGUAGE}")
+        elif self.assistant and key == ord('d'):
+            print("[Key] AI scene description requested")
+            self.assistant.describe()
+        elif self.assistant and key == ord('r'):
+            print("[Key] Read text requested")
+            self.assistant.read_text()
+        elif self.assistant and key == ord('x'):
+            print("[Key] Stop reading")
+            self.assistant.stop_reading()
+        elif self.assistant and key == ord('a'):
+            print("[Key] Voice question requested")
+            self.assistant.ask_by_voice()
+        elif self.assistant and key == ord('t'):
+            print("[Key] Daily recap requested")
+            self.assistant.recap()
+        return True
 
-        cv2.destroyAllWindows()
+    def _show_camera_status(self):
+        status = self.streamer.connection_status() if hasattr(self.streamer, "connection_status") else {}
+        canvas = np.zeros((360, 640, 3), dtype=np.uint8)
+        cv2.putText(canvas, "Camera unavailable - retrying", (45, 150),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 200, 255), 2)
+        detail = status.get("error") or status.get("status") or "waiting for first frame"
+        cv2.putText(canvas, str(detail)[:70], (45, 190),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 180, 180), 1)
+        cv2.putText(canvas, "Press Q to quit", (45, 235),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (230, 230, 230), 1)
+        cv2.imshow(Config.WINDOW_NAME, canvas)
 
     def _announce_start(self):
         self.voice.say(
@@ -112,7 +140,8 @@ class DisplayLoop:
             if b.get("color_en"):
                 parts[0] = f"{b['color_en']} {b['label']}"
             if b.get("dist"):
-                parts.append(f"{b['dist']}m")
+                # "~": an estimate; uncalibrated (no tools/calibrate run) it is rougher still
+                parts.append(f"~{b['dist']}m" + ("" if Config.DISTANCE_CALIBRATED else "?"))
             parts.append(b["direction"])
             parts.append(f"{b['conf']:.0%}")
             if b.get("emotion_en"):
@@ -147,8 +176,12 @@ class DisplayLoop:
             f"FPS: {self._fps}",
             f"Conf: {Config.CONFIDENCE:.0%}",
             f"Lang: {Config.LANGUAGE.upper()}",
-            f"{'[MUTED]' if self._muted else '[SOUND ON]'}",
+            f"{'[MUTED]' if self.voice.muted else '[SOUND ON]'}",
         ]
+        obstacles = self.detector.get_obstacles()
+        if obstacles:
+            info.append("Depth L/A/R: " + " ".join(
+                f"{d:.1f}" if d < 10 else "far" for d in obstacles))
         for idx, line in enumerate(info):
             color = (0, 0, 255) if "[MUTED]" in line else (0, 255, 0)
             cv2.putText(frame, line, (10, 25 + idx * 22),

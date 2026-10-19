@@ -40,14 +40,20 @@ bash scripts/pi_setup.sh
 
 The script does five things:
 
-1. Installs picamera2, libopus and bluez.
+1. Installs picamera2, libopus, bluez and Tesseract 5 with Arabic + English
+   data (offline text reading, see [ocr.md](ocr.md)).
 2. Creates `.venv` with `--system-site-packages`.
 3. Runs `pip install -e .[voice,omi,pi]`.
 4. Downloads the face models, exports YOLO to NCNN, and downloads the Piper
    voices (English + Arabic).
 5. Installs Ollama and pulls `qwen2.5vl:3b`.
 
-## 2. Configure `src/basira/config.py` for the Pi
+## 2. Configure the Pi profile
+
+Copy `.env.example` to `.env`, set `BASIRA_FRAME_SOURCE=picamera` and
+`BASIRA_HEADLESS=true`, then run `basira-doctor`. Use `basira-doctor --probe`
+when the camera and Ollama should be online. Hardware is reported as `NOT TESTED`
+until it is verified on the target Pi.
 
 ```python
 FRAME_SOURCE         = "picamera"
@@ -65,11 +71,16 @@ SNAPSHOT_SOURCE      = "omi_glass" # describe/read use an Omi Glass photo (falls
 trigger SOS with its button: its 2-second hold powers it off. Setup and a safe
 test procedure are in [sos.md](sos.md).
 
+**Text reading** ("read this", "اقرأ") runs offline with Tesseract. With
+`SNAPSHOT_SOURCE = "camera"` and a Pi camera, it takes a high-resolution still
+(`OCR_STILL_MAX_SIDE`). Measure it on your Pi with
+`python -m basira.tools.ocr_bench live --runs 10` ([ocr.md](ocr.md)).
+
 **Calibrate distance** for the new camera (click the head and feet of a person
 standing 2 m away):
 
 ```bash
-python -m basira.tools.calibrate
+python -m basira.tools.calibrate --source picamera --save
 ```
 
 ## 3. Omi Glass firmware

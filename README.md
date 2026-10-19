@@ -17,7 +17,7 @@ src/basira/                 Python application (installable package)
 ├── api/                    Local WiFi API for the mobile app
 ├── omi/                    Omi platform: BLE mic / photos / button / battery, cloud sync
 ├── sos/                    SOS: "Basira, help" / long press / app → photo to a caregiver on Telegram
-└── tools/                  Setup CLIs: manage faces, calibrate focal length
+└── tools/                  Setup CLIs: faces, calibration, OCR benchmark, doctor
 tests/                      Unit tests (pytest)
 mobile/                     Phone app (Expo, built from Omi's omiGlass app): SOS, manage faces
 scripts/                    Raspberry Pi 5 setup, model download, YOLO→NCNN export, systemd service
@@ -36,6 +36,8 @@ Install the package in editable mode (add extras as needed: `.[voice,omi,dev]`):
 
 ```powershell
 python -m pip install -e .
+Copy-Item .env.example .env  # optional local overrides; .env is loaded automatically
+basira-doctor               # validate assets and optional services
 basira                      # same as: python -m basira
 ```
 
@@ -45,6 +47,7 @@ Command-line tools installed with the package:
 |---|---|---|
 | `basira-faces` | `python -m basira.tools.faces` | Add / list / remove saved faces |
 | `basira-calibrate` | `python -m basira.tools.calibrate` | Measure `FOCAL_LENGTH` for distance estimates |
+| `basira-doctor` | `python -m basira.tools.doctor` | Validate configuration, assets and optional runtimes without exposing secrets |
 | `basira-mobile-api` | `python -m basira.api.mobile` | Mobile app API alone (prints the pairing code) |
 | `basira-omi-scan` | `python -m basira.omi.scan` | Find an Omi device, test its photo and mic |
 | — | `python -m basira.sos` | SOS: `check` settings, `history`, `send-test --yes` to a test chat |
@@ -63,7 +66,8 @@ cd mobile; npm run typecheck; npm test; npx expo lint   # mobile app
 Say **"Basira, help"** or **"يا بصيرة، إلحقني"**, hold the GPIO button or the
 Omi pendant button for 2 seconds, or tap **SOS / طلب مساعدة** in the mobile app.
 Basira says "Sending help", takes a current photo, and sends it with the time to
-a caregiver through a Telegram bot. It then says whether Telegram accepted the
+a caregiver through a Telegram bot. An SOS from the app also includes a map link
+to the phone's location. Basira then says whether Telegram accepted the
 alert (which does not prove the caregiver has read it). One SOS is accepted per 60 seconds, from any trigger, and every request
 is kept in the SOS history.
 
@@ -79,6 +83,7 @@ safe manual test: [docs/sos.md](docs/sos.md).
 - YOLO object detection using `models/yolo11n.pt`
 - Direction and distance estimation
 - Danger-zone alerts
+- Obstacle warning from depth (MiDaS), see below
 - Bilingual English/Arabic voice output
 - Priority voice queue with interrupt support
 - Audio caching and local TTS fallback
@@ -86,10 +91,43 @@ safe manual test: [docs/sos.md](docs/sos.md).
 - Currency detection prototype
 - Scene summary and keyboard controls
 
+## Obstacle Warning (depth)
+
+YOLO only knows 80 kinds of object. The obstacle warning covers everything else,
+such as walls, poles, open doors and low branches. Every 0.4 s, MiDaS v2.1 small
+estimates depth across the frame and Basira checks the left, middle and right thirds:
+
+- **"Stop! Obstacle ahead, the right looks more open"**: something is within 1 m ahead.
+  This is said on the first sighting and interrupts other speech.
+- **"Obstacle ahead, 1.5 meters"**: something is within 2 m ahead, or within 0.7 m
+  to one side. It must be seen on two checks in a row first.
+- An alert repeats quickly only while the obstacle gets closer. Otherwise it repeats
+  every 12 s. When YOLO already names the object, Basira says the name, not "obstacle".
+
+Setup:
+1. Run `python scripts/download_models.py` to get `models/midas_v21_small_256.onnx`.
+   It runs with OpenCV, so no PyTorch is needed. Without the model, Basira prints
+   `OBSTACLE WARNING OFF` at start.
+2. **Calibrate on the real glasses.** MiDaS depth is only relative. Look at a wall
+   1.5 m away and run `python -m basira.tools.calibrate depth 1.5 --save`.
+   The result is validated, stored atomically in `.runtime/calibration.json`, and
+   loaded automatically. While running, the scale is also refined from
+   YOLO objects of known height.
+
+**Limits:** it checks the band of the frame at body and head height, the area a
+white cane misses. It does **not** detect drop-offs, kerbs or steps down. Distances
+are rough. It supports a cane or guide dog and does not replace them. Settings are
+in the "Obstacle warning" section of `src/basira/config.py`. The video window shows
+the live distances (`Depth L/A/R`) for tuning.
+
+The stock COCO model detects `motorcycle` (not `motorbike`). `door` and `stairs`
+are not advertised as named detections; depth may still warn about their visible
+geometry, but it cannot identify a doorway or a step/drop-off.
+
 ## AI Assistant (inspired by Omi / omiGlass)
 
 - **D** — AI scene description (hazards first, positions, people, text)
-- **R** — read visible text aloud, in its own language
+- **R** — read visible text aloud, in its own language (offline OCR, see below); **X** stops reading
 - **A** — ask a question by voice, answered from memory + the current view
 - **T** — spoken recap of today
 - Background memory: a short scene note is saved every 30 s when the view changes (`.runtime/memory.db`)
@@ -97,6 +135,32 @@ safe manual test: [docs/sos.md](docs/sos.md).
 Setup: install [Ollama](https://ollama.com) and run `ollama pull qwen2.5vl:3b`.
 For voice questions also run `pip install sounddevice faster-whisper`.
 Settings are in the "AI assistant" and "Memory" sections of `src/basira/config.py`.
+
+## Text Reading (offline OCR)
+
+"Read this" takes a fresh, high-resolution photo and checks it for blur,
+darkness, glare and tilt. It cleans the image up with OpenCV and recognises
+Arabic and English with **Tesseract 5, fully offline**. Then it reads the text
+aloud in natural reading order, right to left for Arabic and left to right for
+English, including mixed lines. Each language is spoken in its own voice.
+
+- **Reading controls:** stop, pause, continue, read again, read slowly and next
+  paragraph all work by voice. You can say them *while* Basira is reading. A
+  short press of the button also stops reading.
+- **Feedback:** if Basira can't read anything, it says so and asks once for a
+  better view ("Move a little closer", "It's too dark"). It never makes text up.
+  If some words are uncertain it says so, and for medicine labels, doses or
+  warnings it asks you to double-check.
+- **Privacy:** photos are never saved. By default the text is spoken only with
+  offline voices (Piper), and it is not written to the logs. The text is kept in
+  memory for "read again" for 10 minutes, then dropped.
+- **Safety:** an SOS cancels reading and OCR immediately. Danger alerts interrupt
+  the reading, which then resumes.
+
+Install: `sudo apt install tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng`
+(included in `scripts/pi_setup.sh`). Without Tesseract, "read" falls back to
+the vision LLM. Details, settings, benchmarks and the hardware test procedure
+are in [docs/ocr.md](docs/ocr.md).
 
 ## Hands-free Voice Commands
 
@@ -107,7 +171,12 @@ transcribes it (local Whisper, or Deepgram), and triggers the matching action:
 | Say | Action |
 |---|---|
 | "What's in front of me?" / "إيه قدامي" | AI scene description |
-| "Read this" / "اقرأ" | Read text aloud |
+| "Read this" / "What does this say?" / "اقرأ النص" / "بصيرة اقرئي" | Read text aloud (offline OCR) |
+| "Read the sign" / "اقرأ اليافطة" · "Read this page" / "اقرأ الورقة" | Read in sign / document mode |
+| "Stop reading" / "وقف القراءة" · "Pause reading" | Stop / pause reading |
+| "Continue reading" / "كمل قراءة" · "Read again" / "عيد الكلام" | Resume / replay (from memory, no new photo) |
+| "Read slowly" / "اقرأ ببطء" · "Read next paragraph" | Slower voice / skip to the next paragraph |
+| "Basira, save this text" / "يا بصيرة، احفظ الكلام ده" | Save the text just read to local memory |
 | "Who is this?" / "مين ده" | Describe the person in front |
 | "Recap my day" / "لخص" | Daily recap |
 | "Basira, <any question>" / "بصيرة، ..." | Ask a question (wake word required) |

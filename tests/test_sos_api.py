@@ -43,6 +43,53 @@ def test_trigger_returns_promptly_with_event(setup):
     assert sos.voice.said[0] == ("ar", "جاري إرسال طلب المساعدة.")
 
 
+def test_phone_location_is_sent_as_a_map_link(setup):
+    api, sos, clock, session = setup
+    location = {"latitude": 30.0444196, "longitude": 31.2357116, "accuracy_m": 12.4, "age_seconds": 3}
+    status, data = call(api, "POST", "/api/sos", body={"idempotency_key": "loc-00000001", "location": location})
+    assert status == 202 and data["event"]["location_available"] is True
+    sos.wait_idle()
+    text = session.calls[0]["data"]["text"]
+    assert "📍 Location: https://maps.google.com/?q=30.044420,31.235712" in text
+    assert "Accuracy: about 12 m" in text and "before the request" not in text     # a fresh fix
+    ev = sos.store.get(data["event_id"])
+    assert (ev["latitude"], ev["longitude"], ev["location_at"]) == (30.0444196, 31.2357116, clock() - 3)
+
+
+def test_old_fix_is_labelled_with_its_age(setup):
+    api, sos, _, session = setup
+    call(api, "POST", "/api/sos", body={"language": "ar", "location": {"latitude": -33.9, "longitude": 18.4,
+                                                                        "age_seconds": 300}})
+    sos.wait_idle()
+    text = session.calls[0]["data"]["text"]
+    assert "📍 الموقع: https://maps.google.com/?q=-33.900000,18.400000" in text
+    assert "تم تحديد الموقع قبل الطلب بـ 5 دقيقة." in text and "الدقة" not in text
+
+
+@pytest.mark.parametrize("location", [
+    "30,31", {"latitude": 91, "longitude": 0}, {"latitude": 0, "longitude": 181},
+    {"latitude": "30", "longitude": "31"}, {"latitude": float("nan"), "longitude": 0},
+    {"latitude": True, "longitude": 0}, {"longitude": 31}, {"latitude": 1, "longitude": 1, "age_seconds": 7200},
+    {"latitude": 1, "longitude": 1, "age_seconds": -5},
+])
+def test_bad_location_never_blocks_the_sos(setup, location):
+    api, sos, _, session = setup
+    status, data = call(api, "POST", "/api/sos", body={"location": location})
+    assert status == 202 and data["event"]["location_available"] is False
+    sos.wait_idle()
+    assert "Location unavailable: the phone could not get a location." in session.calls[0]["data"]["text"]
+
+
+def test_duplicate_keeps_the_original_location(setup):
+    api, sos, _, _ = setup
+    first = {"latitude": 10.0, "longitude": 20.0}
+    call(api, "POST", "/api/sos", body={"idempotency_key": "loc-00000002", "location": first})
+    _, again = call(api, "POST", "/api/sos", body={"idempotency_key": "loc-00000002",
+                                                   "location": {"latitude": 50.0, "longitude": 60.0}})
+    assert again["outcome"] == "duplicate"
+    assert sos.store.get(again["event_id"])["latitude"] == 10.0
+
+
 def test_retry_with_same_key_returns_original(setup):
     api, sos, _, session = setup
     _, first = call(api, "POST", "/api/sos", body={"idempotency_key": "k-00000002"})

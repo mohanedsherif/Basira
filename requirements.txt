@@ -3,8 +3,8 @@ opencv-python<5   # OpenCV 5 removed CascadeClassifier (used by emotion detectio
 numpy
 requests
 edge-tts
-gTTS
 pygame
+click>=8.4.2,<9
 
 # Optional for voice questions (A key): push-to-talk mic + Whisper speech-to-text
 # sounddevice
@@ -28,6 +28,11 @@ pygame
 # the system Opus library (Pi: apt install libopus0). See docs/pi5_setup.md.
 # bleak
 # opuslib
+
+# Text reading ("read this") needs no pip package: it runs the Tesseract 5 program.
+#   Pi / Debian:  sudo apt install tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng
+#   Windows:      UB-Mannheim Tesseract installer, with Arabic selected
+# Without it, "read" falls back to the vision LLM (Ollama). See docs/ocr.md.
 
 # Raspberry Pi 5 only: NCNN runtime (exported YOLO) + offline Piper TTS
 # ncnn

@@ -21,7 +21,7 @@ effect. After a reboot (or where no boot id is available) it falls back to the
 wall clock, capped at one cooldown: a clock set backwards extends it by at most
 one cooldown, and a clock set forwards can shorten it.
 
-Photos are never stored; history is metadata only.
+Photos are never stored; history is metadata only (plus the phone's location, when it sent one).
 """
 
 import os
@@ -44,7 +44,8 @@ PHOTO, TEXT_ONLY = "photo", "text_only"   # delivery_kind
 _FIELDS = ("id", "seq", "owner", "created_at", "updated_at", "source", "language", "status",
            "photo_available", "delivery_kind", "telegram_message_id", "attempt_count",
            "error_code", "safe_error_message", "speech_error", "photo_error", "idempotency_key",
-           "claimed_by", "lease_until", "transmit_started")
+           "claimed_by", "lease_until", "transmit_started",
+           "latitude", "longitude", "location_accuracy_m", "location_at")
 _UPDATABLE = {"status", "photo_available", "delivery_kind", "telegram_message_id", "attempt_count",
               "error_code", "safe_error_message", "speech_error", "photo_error"}
 
@@ -98,6 +99,10 @@ class SosStore:
             " claimed_by          TEXT,"
             " lease_until         REAL,"
             " transmit_started    INTEGER NOT NULL DEFAULT 0,"
+            " latitude            REAL,"
+            " longitude           REAL,"
+            " location_accuracy_m REAL,"
+            " location_at         REAL,"
             " UNIQUE (owner, idempotency_key))")
         self._db.execute("CREATE INDEX IF NOT EXISTS idx_sos_owner_seq ON sos_events(owner, seq)")
         self._db.execute(
@@ -121,6 +126,9 @@ class SosStore:
                 self._db.execute("ALTER TABLE sos_events ADD COLUMN transmit_started INTEGER NOT NULL DEFAULT 0")
                 # Before claims existed, "sending" was set right before the request: it may have gone out
                 self._db.execute("UPDATE sos_events SET transmit_started = 1 WHERE status = ?", (SENDING,))
+            if "latitude" not in cols:
+                for col in ("latitude", "longitude", "location_accuracy_m", "location_at"):
+                    self._db.execute(f"ALTER TABLE sos_events ADD COLUMN {col} REAL")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(sos_cooldown)")}
             if "mono_at" not in cols:
                 self._db.execute("ALTER TABLE sos_cooldown ADD COLUMN mono_at REAL")
@@ -130,13 +138,16 @@ class SosStore:
 
     # ── Accept (atomic) ───────────────────────────────
 
-    def accept(self, source, language, cooldown_s, owner=DEFAULT_OWNER, idempotency_key=None):
+    def accept(self, source, language, cooldown_s, owner=DEFAULT_OWNER, idempotency_key=None, location=None):
         """
         Returns (outcome, event, cooldown_remaining):
             ("accepted",  new event,      cooldown_s)
             ("duplicate", original event, remaining)   same idempotency key seen before
             ("cooldown",  None,           remaining)   no event is created
+        location: {latitude, longitude, accuracy_m, age_s} (service.clean_location), stored
+        with a new event only; a duplicate keeps the original event's location.
         """
+        loc = location or {}
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -153,10 +164,14 @@ class SosStore:
                     self._db.execute("COMMIT")
                     return "cooldown", None, remaining
                 event_id = str(uuid.uuid4())
+                # The phone sends the fix's age, not its clock time: the phone and Pi clocks may differ
+                location_at = now - loc["age_s"] if loc.get("age_s") is not None else None
                 self._db.execute(
                     "INSERT INTO sos_events (id, owner, created_at, updated_at, source, language,"
-                    " status, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (event_id, owner, now, now, source, language, PENDING, idempotency_key))
+                    " status, idempotency_key, latitude, longitude, location_accuracy_m, location_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (event_id, owner, now, now, source, language, PENDING, idempotency_key,
+                     loc.get("latitude"), loc.get("longitude"), loc.get("accuracy_m"), location_at))
                 self._db.execute(
                     "INSERT INTO sos_cooldown (owner, last_accepted_at, event_id, mono_at, boot_id)"
                     " VALUES (?, ?, ?, ?, ?) ON CONFLICT(owner) DO UPDATE SET"

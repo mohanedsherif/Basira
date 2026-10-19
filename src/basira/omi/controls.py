@@ -2,7 +2,7 @@
 omi/controls.py — Omi device button and battery → Basira actions.
 
 Button (Omi pendant / DevKit; Omi Glass has only a power button):
-    single tap → describe the scene
+    single tap → describe the scene (while text is read aloud: stop reading)
     double tap → read text
     long press → who is in front of me
     long press held for Config.SOS_LONG_PRESS_MS → SOS (when the SOS service is on)
@@ -40,8 +40,15 @@ class OmiControls:
         self._last_tap = (None, float("-inf"))
         identify = assistant.identify if assistant else None
         if assistant:
+            def single_tap():
+                """Describe — or, while text is being read aloud, stop reading."""
+                reading = getattr(assistant, "reading_active", None)
+                if reading and reading():
+                    assistant.stop_reading()
+                else:
+                    assistant.describe()
             self._actions = {
-                P.BUTTON_SINGLE_TAP: assistant.describe,
+                P.BUTTON_SINGLE_TAP: single_tap,
                 P.BUTTON_DOUBLE_TAP: assistant.read_text,
                 P.BUTTON_LONG_START: identify,
             }

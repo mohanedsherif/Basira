@@ -13,6 +13,26 @@ from .ui.display import DisplayLoop
 from .vision.detector import DetectorThread
 
 
+def _make_obstacles(voice):
+    """Depth-based obstacle warning (MiDaS); None, loudly, if the model is missing."""
+    if not Config.OBSTACLE_WARNING:
+        print("[Obstacles] Disabled (OBSTACLE_WARNING = False)")
+        return None
+    from .vision.obstacles import DepthEstimator, ObstacleMonitor
+    if not DepthEstimator.available():
+        print("[Obstacles] !! OBSTACLE WARNING OFF — depth model missing "
+              "(python scripts/download_models.py)")
+        return None
+    try:
+        estimator = DepthEstimator()
+    except Exception as e:   # e.g. a truncated download
+        print(f"[Obstacles] !! OBSTACLE WARNING OFF — could not load the depth model: {e}")
+        return None
+    print(f"[Obstacles] Ready — warn ahead within {Config.OBSTACLE_WARN_M} m, "
+          f"stop within {Config.OBSTACLE_STOP_M} m")
+    return ObstacleMonitor(estimator, voice)
+
+
 def _make_sos(stream, voice):
     """SOS service (Telegram); without credentials it still runs and reports "unavailable"."""
     if not Config.SOS_ENABLED:
@@ -75,6 +95,28 @@ def _make_faces(assistant, stream, detect, voice):
     return None
 
 
+def _attach_ocr(assistant, sos=None):
+    """Offline text reading for "read this"; without Tesseract, "read" keeps using the vision LLM."""
+    if not assistant:
+        return
+    if sos:
+        sos.add_trigger_listener(assistant.preempt_for_sos)   # SOS stops reading aloud / OCR at once
+    if Config.OCR_ENGINE == "llm":
+        print("[OCR] Off (OCR_ENGINE = 'llm') — 'read' uses the vision LLM")
+        return
+    from .vision.ocr_engines import make_engine
+    from .vision.ocr_service import OcrService
+    engine = make_engine()
+    if engine is None:
+        print("[OCR] Tesseract not found — 'read' falls back to the vision LLM (no confidence, may guess). "
+              "Install: sudo apt install tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng")
+        return
+    languages, missing = engine.languages()
+    assistant.ocr = OcrService(engine)
+    print(f"[OCR] Ready — {engine.version()}, languages {'+'.join(languages)}"
+          + (f" (missing: {', '.join(m.split(':')[1] for m in missing)})" if missing else ""))
+
+
 def _make_mobile_api(assistant, voice, sos=None):
     faces = assistant.faces if assistant else None
     if not (Config.MOBILE_API_ENABLED and (faces or sos)):
@@ -96,6 +138,8 @@ def _make_omi(assistant, voice, sos=None):
     from .omi.device import get_device
     device = get_device()
     controls = OmiControls(device, assistant, voice, sos=sos)
+    if assistant:
+        assistant.battery_provider = lambda: device.battery
     if assistant and Config.SNAPSHOT_SOURCE == "omi_glass":
         from .omi.photo import OmiPhotoClient
         assistant.snapshot_provider = OmiPhotoClient(device).capture
@@ -124,6 +168,66 @@ def _make_omi_app(assistant, detect, voice):
     return OmiAppServer(BasiraOmiApp(assistant.memory, detect, voice))
 
 
+def _safe_call(name, obj, method="stop"):
+    if obj is None:
+        return
+    try:
+        getattr(obj, method)()
+    except Exception as exc:
+        print(f"[Shutdown] {name} failed: {type(exc).__name__}: {exc}")
+
+
+def _cleanup_runtime(*, commands, assistant, omi_sync, omi_app, faces, mobile,
+                     omi_controls, sos, stream, detect, voice, omi):
+    """Best-effort reverse-order teardown; one broken component cannot block the rest."""
+    _safe_call("voice commands", commands)
+    if commands and assistant:
+        _safe_call("conversations", getattr(assistant, "conversations", None))
+        _safe_call("translator", getattr(assistant, "translator", None))
+    _safe_call("Omi sync", omi_sync)
+    _safe_call("Omi app", omi_app)
+    _safe_call("face watcher", faces)
+    _safe_call("mobile API", mobile)
+    _safe_call("Omi controls", omi_controls, "close")
+    _safe_call("SOS", sos)
+    _safe_call("camera", stream)
+    _safe_call("detector", detect)
+    _safe_call("voice", voice)
+    _safe_call("assistant", assistant)
+    _safe_call("Omi device", omi)
+
+
+def _start_runtime(*, stream, detect, voice, sos, assistant, faces, mobile, omi,
+                   commands, omi_sync, omi_app, display):
+    """Start all workers and enter the UI. The caller owns unconditional cleanup."""
+    stream.start()
+    detect.start()
+    voice.start()
+    if sos:
+        sos.start()
+    if assistant:
+        assistant.start()
+    if faces:
+        faces.start()
+    if mobile:
+        try:
+            mobile.start()
+        except OSError as exc:
+            print(f"[MobileAPI] Could not start on port {Config.MOBILE_API_PORT}: {exc}")
+    if omi:
+        omi.start()
+    if commands:
+        commands.start()
+        if assistant.conversations:
+            assistant.conversations.start()
+        assistant.translator.start()
+    if omi_sync:
+        omi_sync.start()
+    if omi_app:
+        omi_app.start()
+    display.run()
+
+
 def main():
     # Arabic transcripts must never crash a thread when stdout is a cp1252 pipe/log
     for stream_ in (sys.stdout, sys.stderr):
@@ -133,18 +237,21 @@ def main():
     print("  Smart Glasses — Phase 1 Starting...")
     print(f"  Camera : {'Pi camera' if Config.FRAME_SOURCE == 'picamera' else Config.STREAM_URL}")
     print(f"  Language: {Config.LANGUAGE}")
-    print("  Features: Color + Emotion + Currency + Danger Zone")
+    print("  Distance: " + ("calibrated (still estimates)" if Config.DISTANCE_CALIBRATED else
+                            "NOT calibrated — rough estimates (python -m basira.tools.calibrate --help)"))
+    print("  Features: Color + Emotion + Currency + Danger Zone + Obstacles")
     if Config.ASSISTANT_ENABLED:
         print(f"  AI     : Describe + Read + Ask + Memory ({Config.VISION_MODEL})")
     print("=" * 50)
 
     voice     = VoiceEngine()
     stream    = make_frame_source()
-    detect    = DetectorThread(stream, voice)
+    detect    = DetectorThread(stream, voice, obstacles=_make_obstacles(voice))
     assistant = Assistant(stream, detect, voice) if Config.ASSISTANT_ENABLED else None
     sos       = _make_sos(stream, voice)
     if assistant:
         assistant.sos = sos
+    _attach_ocr(assistant, sos)
     if Config.HEADLESS:
         from .ui.headless import HeadlessLoop
         display = HeadlessLoop(stream, detect, voice, assistant, sos=sos)
@@ -159,72 +266,32 @@ def main():
     omi_sync  = _make_omi_sync(assistant)
     omi_app   = _make_omi_app(assistant, detect, voice)
 
-    stream.start()
-    detect.start()
-    voice.start()
-    if sos:
-        sos.start()
-    if assistant:
-        assistant.start()
-    if faces:
-        faces.start()
-    if mobile:
-        try:
-            mobile.start()
-        except OSError as e:
-            print(f"[MobileAPI] Could not start on port {Config.MOBILE_API_PORT}: {e}")
-            mobile = None
-    if omi:
-        omi.start()
-    if commands:
-        commands.start()
-        if assistant.conversations:
-            assistant.conversations.start()
-        assistant.translator.start()
-    if omi_sync:
-        omi_sync.start()
-    if omi_app:
-        omi_app.start()
-
     print("Press Q to quit | S for scene summary | M to mute")
     if assistant:
-        print("AI: D describe | R read text | A ask by voice | T today's recap")
+        print("AI: D describe | R read text | X stop reading | A ask by voice | T today's recap")
     if commands:
         print("Voice: \"what's in front of me\" | \"read this\" | \"who is this\" | \"Basira, <question>\"")
+        print("Reading: \"stop reading\" | \"continue reading\" | \"read again\" | \"read slowly\" | "
+              "\"read next paragraph\" | \"وقف القراءة\" | \"عيد الكلام\"")
         print("Faces: \"Basira, remember this is <name>\" | \"Basira, forget <name>\" | \"who do you know\"")
         print("Voices: \"Basira, learn my voice\" | \"Basira, remember this voice is <name>\" | \"who is talking\"")
         print("Also: \"what do I need to do\" | \"Basira, done with <task>\" | \"Basira, translate\"")
     if sos:
         print("SOS: \"Basira, help\" | \"يا بصيرة، إلحقني\" | long press the button | SOS in the mobile app")
     print()
-    display.run()   # blocks until Q pressed (or Ctrl+C / SIGTERM when headless)
-
-    if commands:
-        commands.stop()
-        if assistant.conversations:
-            assistant.conversations.stop()   # saves the current conversation for next start
-        assistant.translator.stop()
-    if omi_sync:
-        omi_sync.stop()   # before assistant.stop() closes the memory database
-    if omi_app:
-        omi_app.stop()
-    if faces:
-        faces.stop()
-    if mobile:
-        mobile.stop()
-
-    if omi_controls:
-        omi_controls.close()
-    if sos:
-        sos.stop()   # waits briefly for a delivery in progress; unfinished ones are reconciled next start
-
-    stream.stop()
-    detect.stop()
-    voice.stop()
-    if assistant:
-        assistant.stop()
-    if omi:
-        omi.stop()
+    parts = dict(commands=commands, assistant=assistant, omi_sync=omi_sync,
+                 omi_app=omi_app, faces=faces, mobile=mobile,
+                 omi_controls=omi_controls, sos=sos, stream=stream,
+                 detect=detect, voice=voice, omi=omi)
+    try:
+        _start_runtime(stream=stream, detect=detect, voice=voice, sos=sos,
+                       assistant=assistant, faces=faces, mobile=mobile, omi=omi,
+                       commands=commands, omi_sync=omi_sync, omi_app=omi_app,
+                       display=display)
+    except KeyboardInterrupt:
+        print("\nStopping...")
+    finally:
+        _cleanup_runtime(**parts)
     print("Stopped.")
 
 

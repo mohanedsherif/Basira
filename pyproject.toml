@@ -14,8 +14,8 @@ dependencies = [
     "numpy",
     "requests",
     "edge-tts",
-    "gTTS",
     "pygame",
+    "click>=8.4.2,<9",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +32,8 @@ dev = ["pytest", "ruff"]
 basira = "basira.app:main"
 basira-faces = "basira.tools.faces:main"
 basira-calibrate = "basira.tools.calibrate:main"
+basira-doctor = "basira.tools.doctor:main"
+basira-ocr-bench = "basira.tools.ocr_bench:main"
 basira-mobile-api = "basira.api.mobile:main"
 basira-omi-scan = "basira.omi.scan:main"
 

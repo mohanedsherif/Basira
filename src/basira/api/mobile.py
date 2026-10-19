@@ -16,7 +16,9 @@ even being checked. Other addresses — the paired phone — are not affected.
     DELETE /api/faces?name=Ahmed         {"removed": n}
 
     SOS (sos/; the wearer who owns this device is the only owner):
-    POST   /api/sos                      {"language": "en"|"ar", "idempotency_key"} → 202 accepted,
+    POST   /api/sos                      {"language": "en"|"ar", "idempotency_key",
+                                          "location": {"latitude", "longitude", "accuracy_m", "age_seconds"}}
+                                         (location optional) → 202 accepted,
                                          200 same key again (original event), 429 cooldown,
                                          503 unavailable, 400 invalid input
     GET    /api/sos/status               {"available", "cooldown_remaining", "delivery_failing", "last_event", ...}
@@ -229,7 +231,9 @@ class MobileApi:
                 raise ValueError("language must be 'en' or 'ar'")
             if not self.sos:
                 return self._json(503, self._sos_unavailable())
-            result = self.sos.trigger("mobile_app", language, request_id=key, owner=self.owner)
+            # A bad or missing location is dropped by the service, never a reason to refuse an SOS
+            result = self.sos.trigger("mobile_app", language, request_id=key, owner=self.owner,
+                                      location=body.get("location"))
             data = result.to_dict()
             if not result.accepted:
                 data["error"] = data["message"]

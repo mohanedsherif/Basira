@@ -38,14 +38,24 @@ class HeadlessLoop:
         # Before waiting for the camera: SOS must work even when the camera is down
         self._setup_button()
 
-        print("[Headless] Waiting for first frame...")
-        while self.streamer.get_frame() is None and not self._stop.is_set():
-            time.sleep(0.1)
-        print("[Headless] Camera active!")
-        self.voice.say("Smart glasses are ready", "النظارة الذكية جاهزة", "low")
-
+        # Terminal controls must also work while the camera is disconnected.
         if sys.stdin and sys.stdin.isatty():
             threading.Thread(target=self._stdin_loop, daemon=True, name="stdin-keys").start()
+
+        print("[Headless] Waiting for first frame...")
+        started = time.monotonic()
+        unavailable_announced = False
+        while self.streamer.get_frame() is None and not self._stop.is_set():
+            if (not unavailable_announced and
+                    time.monotonic() - started >= Config.CAMERA_FIRST_FRAME_TIMEOUT):
+                print("[Headless] Camera unavailable — retrying; controls and SOS remain active")
+                self.voice.say("Camera unavailable. Retrying.",
+                               "الكاميرا غير متاحة. أحاول مرة أخرى.", "high")
+                unavailable_announced = True
+            self._stop.wait(0.1)
+        if not self._stop.is_set():
+            print("[Headless] Camera active!")
+            self.voice.say("Smart glasses are ready", "النظارة الذكية جاهزة", "low")
 
         while not self._stop.is_set():
             self._stop.wait(0.5)
@@ -70,6 +80,8 @@ class HeadlessLoop:
             a.describe()
         elif a and key == "r":
             a.read_text()
+        elif a and key == "x":
+            a.stop_reading()
         elif a and key == "a":
             a.ask_by_voice()
         elif a and key == "t":
@@ -95,9 +107,18 @@ class HeadlessLoop:
         a = self.assistant
         return LongPressDetector(
             on_long=lambda: self.sos.trigger("gpio_button"),
-            on_short=a.describe if a else None,
+            on_short=self._short_press if a else None,
             on_hold=a.ask_by_voice if a else None,
             hold_ms=ASK_HOLD_MS, name="GPIO button", **kw)
+
+    def _short_press(self):
+        """Short press: stop reading aloud if text is being read, otherwise describe."""
+        a = self.assistant
+        reading = getattr(a, "reading_active", None)
+        if reading and reading():
+            a.stop_reading()
+        else:
+            a.describe()
 
     def _close_button(self):
         if self._presses:
@@ -136,7 +157,7 @@ class HeadlessLoop:
 
         def on_released():
             if not held["flag"]:
-                self.assistant.describe()
+                self._short_press()
             held["flag"] = False
 
         self._button = Button(Config.BUTTON_GPIO, hold_time=0.8)

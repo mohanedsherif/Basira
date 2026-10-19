@@ -2,7 +2,8 @@
 
 When the wearer needs help, Basira sends a Telegram message to one caregiver
 through a Telegram bot. The message has a current photo from the glasses camera
-and the time of the request.
+and the time of the request. An SOS from the mobile app also has a map link to
+the phone's location (see [Location](#location)).
 
 > **SOS is not an emergency service.** It sends a notification to a
 > caregiver; it does not call the police, an ambulance or any emergency
@@ -67,9 +68,9 @@ buttons and the app never depend on speech recognition.
    spoken even when Basira is muted.
 3. Basira takes a current photo from the camera that detection already uses.
    It does not open the camera a second time.
-4. Basira sends the photo and a caption to the caregiver chat, with the time
-   in UTC, the trigger source and the event ID. Arabic events get an Arabic
-   caption.
+4. Basira sends the photo and a caption to the caregiver chat, with the
+   location (or why there is none), the time in UTC, the trigger source and
+   the event ID. Arabic events get an Arabic caption.
 5. Basira saves the result and says one of these:
    - **"Help request sent."** / **"تم إرسال طلب المساعدة."** Telegram accepted
      the message.
@@ -224,8 +225,45 @@ under 50 ms are ignored. Repeated tap notifications within 300 ms are dropped.
 Photos respect Telegram's `sendPhoto` limits (10 MB, aspect ratio at most 20)
 and are downscaled to 1280 px.
 
-Photos are not stored. The history keeps only metadata. The bot token never
-appears in logs, the database, the API or the phone app.
+Photos are not stored. The history keeps only metadata, plus the location when
+the phone sent one. The bot token never appears in logs, the database, the API
+or the phone app.
+
+## Location
+
+The Pi has no GPS, so the location comes from the phone, and **only an SOS
+tapped in the mobile app includes one**. The caption then has a Google Maps
+link, for example:
+
+```text
+📍 Location: https://maps.google.com/?q=30.044420,31.235712
+Accuracy: about 12 m
+```
+
+| Situation | What the caption says |
+|---|---|
+| App SOS, fresh fix | Map link and accuracy |
+| App SOS, only an older last-known fix (up to 10 min) | Map link, accuracy and "Location recorded 5 min before the request." |
+| App SOS, no fix (permission denied, GPS off, no fix within 3 s, older than 10 min) | "Location unavailable: the phone could not get a location." |
+| Voice, GPIO or Omi button | "Location: not sent (only help requests from the phone app include a location)." |
+
+How the app gets it:
+
+- The app asks for location permission (while in use only, never background)
+  when the SOS tab opens, so no dialog appears during an emergency. If access
+  is off, the SOS tab says so. The tap itself never asks.
+- On a tap, a last-known fix under 60 s old is used at once. Otherwise the app
+  waits at most **3 s** for a fresh fix, then falls back to a last-known fix
+  under 10 min old, or sends without a location. A location problem never
+  stops or fails the SOS.
+- The app sends the fix's **age**, not its clock time, so a wrong phone clock
+  can't misdate it. The Pi stores `latitude`, `longitude`,
+  `location_accuracy_m` and `location_at` with the event.
+- A malformed location (out of range, not a number, older than 1 hour) is
+  dropped and the SOS is accepted without it. A retry with the same
+  idempotency key keeps the first location.
+- The API and history only expose `location_available`, never the
+  coordinates. Logs never print them.
 
 ## Setup
 
@@ -261,10 +299,10 @@ A bot cannot message someone who has never talked to it.
 
 ### 3. Configure Basira
 
-Put the settings in `/home/pi/Basira/.env` on the Pi. The systemd unit
-`scripts/basira.service` loads this file (`EnvironmentFile`); Basira itself does
-not read `.env`. For manual runs, `export` the same variables in the shell, or
-on Windows set `$env:TELEGRAM_BOT_TOKEN="..."`. See [`.env.example`](../.env.example).
+Put the settings in `/home/pi/Basira/.env` on the Pi. The systemd unit also
+loads this file (`EnvironmentFile`), and Basira reads it during manual runs.
+Already-exported environment variables take precedence. On Windows you can still
+set `$env:TELEGRAM_BOT_TOKEN="..."`. See [`.env.example`](../.env.example).
 
 One variable per line, with no comment after the value (systemd would make the
 comment part of the value):
@@ -332,7 +370,7 @@ The app's first tab is **SOS**. It has:
   looks it up. A tap retries automatically only once, straight away, with the
   same key.
 - **SOS history:** local times, trigger source, delivery status, photo or text
-  only, and a safe explanation for failures.
+  only, whether a location was sent, and a safe explanation for failures.
 - A language setting in Settings (English / العربية) for the SOS screens and
   the spoken answer. Arabic text is laid out right to left.
 
@@ -340,7 +378,7 @@ API (pairing code required, like every other mobile route):
 
 | Method | Path | Result |
 |---|---|---|
-| `POST` | `/api/sos` `{"language": "en"\|"ar", "idempotency_key": "..."}` | `202` accepted, `200` same key again (original event), `429` cooldown (`cooldown_remaining`), `503` unavailable (`error_code`) |
+| `POST` | `/api/sos` `{"language": "en"\|"ar", "idempotency_key": "...", "location": {"latitude", "longitude", "accuracy_m", "age_seconds"}}` (location optional) | `202` accepted, `200` same key again (original event), `429` cooldown (`cooldown_remaining`), `503` unavailable (`error_code`) |
 | `GET` | `/api/sos/status` | `enabled`, `configured`, `available`, `unavailable_reason`, `delivery_failing`, `cooldown_active`, `cooldown_remaining`, `last_event` |
 | `GET` | `/api/sos/history?limit=20&before=<cursor>` | `events` (newest first, stable order), `next_cursor` |
 | `GET` | `/api/sos/events/<id>` | `{"event": ...}`, or `404` for an unknown event or one that isn't this wearer's |
@@ -403,6 +441,14 @@ Use a **designated test chat**, never the real caregiver, until the end:
    "sending your request" → "Basira received" → "sending" → "Telegram
    accepted", and the phone should vibrate briefly. Check it with TalkBack /
    VoiceOver in English and Arabic.
+
+   **Location:** allow location when the SOS tab first opens. Outdoors, the
+   caption's map link should open at the phone's real position, with an
+   accuracy line. Then deny location in the phone's settings and, after 60 s,
+   tap again: the tab should say location is off, the SOS should still go
+   through, and the caption should say "Location unavailable". Try once
+   indoors with poor GPS too: the alert should not be delayed by more than
+   about 3 s.
 8. **Real camera capture.** Check that the photo in the test chat is current,
    not an old frame.
 9. **Camera failure.** Cover the camera or stop the stream, wait 60 s, and

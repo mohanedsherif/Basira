@@ -10,6 +10,7 @@ import {
     fetchSosStatus, isNetworkError, keyForTap, MAX_TAP_AGE_MS, reconcilePending, rtlText as rtl,
     settleSubmission, sosButtonView, sosPhase, SosStatus, t, Tone, triggerSosOnce,
 } from '../lib/sos';
+import { locationForSos, prepareLocation } from '../lib/location';
 import { pendingSosStore } from '../lib/pendingSos';
 import { Theme } from '../lib/theme';
 
@@ -31,8 +32,12 @@ export default function SosScreen() {
     const [error, setError] = React.useState<string | null>(null);
     const [cooldown, setCooldown] = React.useState(0);
     const [now, setNow] = React.useState(() => Date.now());
+    const [locationOn, setLocationOn] = React.useState(true);
     const latestApi = React.useRef(api);
     React.useEffect(() => { latestApi.current = api; }, [api]);
+
+    // Ask for location now, not on the tap: no permission dialog in the middle of an emergency
+    useFocusEffect(React.useCallback(() => { prepareLocation().then(setLocationOn); }, []));
 
     const refresh = React.useCallback(async () => {
         if (!api.configured) return;
@@ -78,9 +83,13 @@ export default function SosScreen() {
         setError(null);
         Vibration.vibrate(60);                       // haptic confirmation of the tap (no-op on web)
         try {
+            // The location (at most a few seconds) is looked up while the key is prepared
+            const located = locationForSos();
             // Same key as an earlier submission whose outcome is still unknown, else a new one
             const tap = await keyForTap(api.call, pendingSosStore);
-            const result = await triggerSosOnce(api.call, lang, tap.key, Date.now, MAX_TAP_AGE_MS, tap.tappedAt);
+            const location = await located;
+            const result = await triggerSosOnce(api.call, lang, tap.key, Date.now, MAX_TAP_AGE_MS, tap.tappedAt,
+                                                location);
             await settleSubmission(pendingSosStore, tap.key);
             setOffline(false);
             setCooldown(result.cooldown_remaining);
@@ -149,6 +158,11 @@ export default function SosScreen() {
                     </Text>
                 )}
                 {error && <Text style={[styles.statusDetail, { color: Theme.warning }, rtl(lang)]}>{error}</Text>}
+                {!locationOn && (
+                    <Text style={[styles.statusDetail, { color: Theme.warning }, rtl(lang)]}>
+                        📍 {t(lang, 'locationOff')}
+                    </Text>
+                )}
             </View>
 
             <RoundButton title={t(lang, 'history')} size="normal" display="inverted"

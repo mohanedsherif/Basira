@@ -177,6 +177,8 @@ def test_photo_and_timestamp_are_sent(env):
     assert caption.startswith("🚨 BASIRA SOS\n\nThe user requested help. Please check on them.")
     assert "Requested at: 2027-01-15 08:00:00 UTC" in caption
     assert "Source: Voice command" in caption and f"Event ID: {r.event_id}" in caption
+    # The Pi has no GPS: the caregiver is told plainly that no location came with this one
+    assert "Location: not sent (only help requests from the phone app include a location)." in caption
     name, jpeg, mime = call["files"]["photo"]
     assert mime == "image/jpeg" and jpeg[:2] == b"\xff\xd8"
     assert call["timeout"] == (5, 20)
@@ -637,6 +639,10 @@ def test_old_database_is_migrated(env):
     store = SosStore(path, clock=clock)
     assert store.get("a")["status"] == "delivery_unknown" and store.get("b")["delivery_kind"] == "text_only"
     assert store.get("a")["photo_error"] is None
+    assert store.get("a")["latitude"] is None
+    _, ev, _ = store.accept("mobile_app", "en", 60, location={"latitude": 1.5, "longitude": 2.5,
+                                                             "accuracy_m": None, "age_s": None})
+    assert (ev["latitude"], ev["longitude"], ev["location_at"]) == (1.5, 2.5, None)
     store.close()
 
 

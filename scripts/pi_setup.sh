@@ -5,7 +5,8 @@ set -euo pipefail
 
 sudo apt update
 sudo apt install -y python3-venv python3-picamera2 python3-gpiozero \
-    libopus0 libopus-dev libportaudio2 bluez ffmpeg
+    libopus0 libopus-dev libportaudio2 bluez ffmpeg \
+    tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng   # offline text reading (docs/ocr.md)
 
 # --system-site-packages so the venv sees apt's picamera2 (it can't be pip-installed)
 python3 -m venv --system-site-packages .venv

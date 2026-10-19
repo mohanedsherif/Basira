@@ -20,7 +20,35 @@ export type SosEvent = {
     error_code: string | null;
     safe_error_message: string | null;
     photo_error?: string | null;
+    location_available?: boolean;   // missing from Pis without location support
 };
+
+/** The phone's GPS fix sent with an SOS. Its age, not its time: the phone and Pi clocks may differ. */
+export type SosLocation = {
+    latitude: number;
+    longitude: number;
+    accuracy_m: number | null;
+    age_seconds: number;
+};
+
+/** A last-known fix older than this is not sent: the wearer may be somewhere else by now. */
+export const MAX_LOCATION_AGE_MS = 10 * 60 * 1000;
+
+/** expo-location's LocationObject (only the fields used), or null. */
+export type PositionFix = { coords: { latitude: number; longitude: number; accuracy: number | null }; timestamp: number };
+
+export function toSosLocation(fix: PositionFix | null | undefined, now = Date.now()): SosLocation | null {
+    if (!fix) return null;
+    const { latitude, longitude, accuracy } = fix.coords;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+    const ageMs = Math.max(0, now - fix.timestamp);
+    if (!Number.isFinite(ageMs) || ageMs > MAX_LOCATION_AGE_MS) return null;
+    return {
+        latitude, longitude,
+        accuracy_m: accuracy != null && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null,
+        age_seconds: Math.round(ageMs / 1000),
+    };
+}
 
 export type SosStatus = {
     enabled: boolean;
@@ -134,8 +162,10 @@ export async function settleSubmission(store: PendingStore, key: string): Promis
     if (pending?.key === key) await store.clear();
 }
 
-export async function triggerSos(request: Requester, language: Lang, idempotencyKey: string): Promise<SosTriggerResult> {
-    const { status, data } = await request('POST', '/api/sos', { language, idempotency_key: idempotencyKey }, 15000);
+export async function triggerSos(request: Requester, language: Lang, idempotencyKey: string,
+                                 location: SosLocation | null = null): Promise<SosTriggerResult> {
+    const body = { language, idempotency_key: idempotencyKey, ...(location ? { location } : {}) };
+    const { status, data } = await request('POST', '/api/sos', body, 15000);
     if ([200, 202, 429, 503].includes(status) && data && typeof data.outcome === 'string') return data;
     throw new Error(data?.error ?? `Error ${status}`);
 }
@@ -146,12 +176,12 @@ export async function triggerSos(request: Requester, language: Lang, idempotency
  */
 export async function triggerSosOnce(request: Requester, language: Lang, key: string,
                                      now: () => number = Date.now, maxTapAgeMs = MAX_TAP_AGE_MS,
-                                     tappedAt = now()): Promise<SosTriggerResult> {
+                                     tappedAt = now(), location: SosLocation | null = null): Promise<SosTriggerResult> {
     try {
-        return await triggerSos(request, language, key);
+        return await triggerSos(request, language, key, location);
     } catch (e) {
         if (!isNetworkError(e) || now() - tappedAt > maxTapAgeMs) throw e;
-        return triggerSos(request, language, key);
+        return triggerSos(request, language, key, location);
     }
 }
 
@@ -184,7 +214,7 @@ const STRINGS = {
         button: 'SOS',
         buttonSub: 'Request help',
         a11yLabel: 'SOS, request help from your caregiver',
-        a11yHint: 'Sends a photo and the time to your caregiver on Telegram. One tap.',
+        a11yHint: 'Sends a photo, the time and your location to your caregiver on Telegram. One tap.',
         loading: 'Checking Basira…',
         ready: 'Tap once to alert your caregiver.',
         submitting: 'Sending your request to Basira…',
@@ -218,6 +248,9 @@ const STRINGS = {
         withPhoto: 'Photo sent',
         textOnly: 'Text only (no photo)',
         photoPending: 'Photo: not yet sent',
+        withLocation: 'Location sent',
+        noLocation: 'No location',
+        locationOff: 'Location is off, so alerts will not say where you are. Allow location for Basira in the phone settings.',
         status_pending: 'Waiting to send',
         status_sending: 'Sending',
         status_sent: 'Accepted by Telegram',
@@ -234,7 +267,7 @@ const STRINGS = {
         button: 'طلب مساعدة',
         buttonSub: 'SOS',
         a11yLabel: 'طلب مساعدة، أرسل تنبيهًا للشخص المسؤول عن مساعدتك',
-        a11yHint: 'يرسل صورة والوقت للشخص المسؤول عن مساعدتك عبر تيليجرام. ضغطة واحدة.',
+        a11yHint: 'يرسل صورة والوقت وموقعك للشخص المسؤول عن مساعدتك عبر تيليجرام. ضغطة واحدة.',
         loading: 'جاري التحقق من بصيرة…',
         ready: 'اضغط مرة واحدة لتنبيه الشخص المسؤول عن مساعدتك.',
         submitting: 'جاري إرسال طلبك إلى بصيرة…',
@@ -268,6 +301,9 @@ const STRINGS = {
         withPhoto: 'تم إرسال صورة',
         textOnly: 'نص فقط (بدون صورة)',
         photoPending: 'الصورة: لم تُرسل بعد',
+        withLocation: 'تم إرسال الموقع',
+        noLocation: 'بدون موقع',
+        locationOff: 'خدمة الموقع متوقفة، لذلك لن توضح التنبيهات مكانك. اسمح لتطبيق بصيرة باستخدام الموقع من إعدادات الهاتف.',
         status_pending: 'في انتظار الإرسال',
         status_sending: 'جاري الإرسال',
         status_sent: 'قبله تيليجرام',
@@ -429,6 +465,7 @@ export type SosEventView = {
     status: string;
     icon: string;
     photo: string;
+    location: string | null;        // null when the Pi doesn't report it
     error: string | null;
     a11yLabel: string;
 };
@@ -446,6 +483,8 @@ export function eventView(ev: SosEvent, lang: Lang, formatTime: (d: Date) => str
     const photo = ev.delivery_kind === 'photo' ? t(lang, 'withPhoto')
         : ev.delivery_kind === 'text_only' || ev.photo_available === false ? t(lang, 'textOnly')
         : t(lang, 'photoPending');
+    const location = ev.location_available === undefined ? null
+        : t(lang, ev.location_available ? 'withLocation' : 'noLocation');
     // Localised explanation by error code; the server's English text is only a fallback
     const error = ev.status === 'failed' || ev.status === 'delivery_unknown'
         ? errorText(ev.error_code, lang)
@@ -453,7 +492,7 @@ export function eventView(ev: SosEvent, lang: Lang, formatTime: (d: Date) => str
             ?? t(lang, ev.status === 'failed' ? 'failedDetail' : 'delivery_unknownDetail')
         : null;
     return {
-        time, source, status, icon: STATUS_ICON[ev.status] ?? '•', photo, error,
-        a11yLabel: [time, source, status, photo, error].filter(Boolean).join('. '),
+        time, source, status, icon: STATUS_ICON[ev.status] ?? '•', photo, location, error,
+        a11yLabel: [time, source, status, photo, location, error].filter(Boolean).join('. '),
     };
 }

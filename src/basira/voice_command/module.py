@@ -22,15 +22,21 @@ Pipeline (one background thread):
     "what do I need to do" / "Basira, done with <task>" → action items
     "Basira, help" / "يا بصيرة، إلحقني"                → SOS (sos/): matched on the final
                               transcript before any other routing; no LLM involved
+    "stop reading" / "وقف القراءة" / "read again" / "عيد الكلام" ... → reading controls
+
+While Basira reads text aloud (Config.OCR_BARGE_IN), the echo guard lets the
+mic through so the wearer can say "stop reading" — or "Basira, help" — over
+the reading. The mic then also hears the text being read, so in that state only
+SOS and reading controls act; everything else is dropped (never recorded as
+a conversation, never translated).
 """
 
-import re
 import threading
 import time
 
 import requests
 
-from ..assistant.commands import match_named_command, route_command
+from ..assistant.commands import READING_CONTROLS, match_named_command, route_command, split_wake_word
 from ..config import Config
 from ..sos.triggers import match_sos_phrase
 from ..speech.phrases import ASSISTANT_PHRASES
@@ -41,24 +47,14 @@ from .vad import UtteranceSegmenter
 
 # Commands a nearby conversation must never trigger by accident
 WAKE_WORD_ONLY = {"ask", "remember", "forget", "name_voice", "forget_voice", "learn_voice",
-                  "done_task", "translate_on", "translate_off"}
+                  "done_task", "translate_on", "translate_off", "save_text"}
 # Commands that need the utterance audio, so they run here instead of in the Assistant
 VOICE_COMMANDS = {"learn_voice", "name_voice", "forget_voice", "who_speaking"}
 LAST_VOICE_WINDOW = 60   # seconds: "remember this voice" means someone who spoke this recently
 
-_WAKE = re.compile(
-    r"^(?:(?:hey|ok|okay|يا)\s*)?(?:%s)\b[\s,،.!?؟]*" % "|".join(map(re.escape, Config.WAKE_WORDS)))
-
-
 def parse_utterance(text):
     """Return (command, remaining_text); command is None when nothing should run."""
-    original = text.strip().strip(".!?؟ ")
-    t = original.lower()
-    m = _WAKE.match(t)
-    woke = m is not None
-    if woke:
-        # keep the original case of the rest, so saved names stay "Ahmed"
-        t = original[m.end():].strip()
+    woke, t = split_wake_word(text)
     if not t or (Config.REQUIRE_WAKE_WORD and not woke):
         return None, t
     command = route_command(t)
@@ -78,6 +74,7 @@ class VoiceCommandModule:
         self.stt       = make_stt(assistant.listener)
         self._running  = False
         self._last_other = None      # (ts, voiceprint, name) of the last speaker who wasn't the wearer
+        self._over_reading = False   # the current utterance overlapped Basira reading aloud
 
     @staticmethod
     def missing_requirements():
@@ -117,7 +114,14 @@ class VoiceCommandModule:
             if chunk is None:
                 continue
             # Echo guard: don't transcribe Basira's own speech picked up by the mic
-            if Config.VOICE_COMMAND_ECHO_GUARD and self.voice.is_busy():
+            # (except while reading aloud, so "stop reading" / SOS can interrupt)
+            if self._reading_aloud():
+                self._over_reading = True     # this utterance may contain the text read aloud
+            elif self._over_reading:
+                segmenter.reset()             # reading just ended: drop audio that overlapped it
+                self._over_reading = False
+                continue
+            elif Config.VOICE_COMMAND_ECHO_GUARD and self.voice.is_busy():
                 segmenter.reset()
                 continue
             utterance = segmenter.process(chunk)
@@ -143,9 +147,17 @@ class VoiceCommandModule:
             print(f"[VoiceCmd] '{text}' -> SOS")
             self.sos.trigger("voice", sos_lang)
             return
+        command, rest = parse_utterance(text)
+        if self._reading_aloud() or getattr(self, "_over_reading", False):
+            # The mic hears the text being read: act only on reading controls
+            if command in READING_CONTROLS:
+                print(f"[VoiceCmd] reading control -> {command}")
+                self.assistant.run_command(command, rest)
+            return
+        if command in READING_CONTROLS and not self._has_reading():
+            command = None       # "stop" / "next" with nothing to read: ordinary speech
         now = time.time()
         emb, speaker = self._identify(utterance)
-        command, rest = parse_utterance(text)
         if command is None:
             self._heard(text, lang, emb, speaker, now)
             return
@@ -154,6 +166,20 @@ class VoiceCommandModule:
             self._voice_command(command, rest, emb)
         else:
             self.assistant.run_command(command, rest)
+
+    # ── Reading aloud (OCR) ───────────────────────────
+
+    def _reading_aloud(self):
+        """Text is being read aloud and barge-in is on: the mic stays open for reading controls."""
+        active = getattr(self.assistant, "reading_active", None)
+        return bool(Config.OCR_BARGE_IN and active and active())
+
+    def _has_reading(self):
+        """A reading session exists (playing, paused, or finished but replayable), or OCR is
+        still running — so "stop" right after "read this" cancels it instead of being ignored."""
+        reading = getattr(self.assistant, "reading", None)
+        ocr_busy = getattr(self.assistant, "ocr_in_progress", None)
+        return bool((reading and (reading.active or reading.has_text())) or (ocr_busy and ocr_busy()))
 
     # ── Speech that isn't a command ───────────────────
 

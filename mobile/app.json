@@ -31,6 +31,12 @@
       "expo-status-bar",
       "expo-secure-store",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Basira sends your location to your caregiver when you ask for help with the SOS button."
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "Basira uses your photos to save the faces of people the wearer knows.",

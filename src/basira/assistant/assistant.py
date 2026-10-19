@@ -1,7 +1,9 @@
 """
 assistant/assistant.py — AI assistant features inspired by Omi / omiGlass:
   - describe the scene with a local vision LLM (Ollama)
-  - read visible text aloud
+  - read visible text aloud: offline OCR (vision/ocr_service.py) spoken by a
+    ReadingSession with stop / pause / continue / again / slowly / next paragraph;
+    the vision LLM only when no OCR engine is installed
   - background memory: silently store what the glasses see every N seconds
   - ask a question (by voice), answered from memory + the current view
   - daily recap of what was seen today
@@ -23,11 +25,23 @@ from ..config import Config
 from ..sos.triggers import match_sos_phrase
 from ..speech.listener import Listener
 from ..speech.phrases import ASSISTANT_PHRASES
-from .commands import NAMED_COMMANDS, match_named_command, route_command
+from .commands import (
+    NAMED_COMMANDS,
+    READING_CONTROLS,
+    match_named_command,
+    read_mode,
+    route_command,
+    split_wake_word,
+)
 from .context import build_ask_context
 from .llm import ARABIC_CHARS, VisionLLM, parse_bilingual
 from .memory import Memory, sample_rows
 from .prompts import ASK_PROMPT, CAPTURE_PROMPT, DESCRIBE_PROMPT, IDENTIFY_PROMPT, READ_PROMPT, RECAP_PROMPT
+from .reading_session import ReadingSession
+
+# Image problem → phrase asking the wearer to fix it (OCR)
+_OCR_HINTS = {"dark": "ocr_dark", "blurry": "ocr_blurry", "glare": "ocr_glare", "tilted": "ocr_tilted",
+              "closer": "ocr_closer"}
 
 
 class Assistant:
@@ -52,9 +66,12 @@ class Assistant:
         self.conversations = None   # conversations.ConversationRecorder
         self.translator    = None   # conversations.LiveTranslator
         self.sos           = None   # sos.SosService ("Basira, help" by push-to-talk)
+        self.ocr           = None   # vision.ocr_service.OcrService; None = vision-LLM read
         # Optional callable returning a better still for describe/read/identify/ask
         # (e.g. an Omi Glass photo); falls back to the live camera frame.
         self.snapshot_provider = None
+        self.reading       = ReadingSession(voice)
+        self._ocr_cancel   = None   # threading.Event of the OCR request in progress
 
     # ── Lifecycle ─────────────────────────────────────
 
@@ -67,6 +84,8 @@ class Assistant:
 
     def stop(self):
         self._running = False
+        self.preempt_for_sos()
+        self.reading.clear()
         if self.memory:
             self.memory.close()
 
@@ -75,8 +94,34 @@ class Assistant:
     def describe(self):
         self._submit(self._do_describe, "looking")
 
-    def read_text(self):
-        self._submit(self._do_read, "reading")
+    def read_text(self, mode="text"):
+        self._submit(lambda: self._do_read(mode), "reading")
+
+    def reading_active(self):
+        """True while text is being read aloud."""
+        return self.reading.active
+
+    def ocr_in_progress(self):
+        """True while a "read this" request is capturing / recognising (before reading aloud)."""
+        return self._ocr_cancel is not None
+
+    def stop_reading(self, confirm=False):
+        """Stop reading aloud at once, and cancel OCR still in progress so its text is never read.
+        True if something was stopped; confirm=True then says a short "Stopped reading"."""
+        cancel = self._ocr_cancel
+        if cancel is not None:
+            cancel.set()
+        stopped = self.reading.stop() or cancel is not None
+        if stopped and confirm:
+            self._say_phrase("ocr_stopped")
+        return stopped
+
+    def preempt_for_sos(self, *_args, **_kwargs):
+        """An SOS was triggered: cancel OCR in progress (kills Tesseract) and stop reading. Never blocks."""
+        cancel = self._ocr_cancel
+        if cancel is not None:
+            cancel.set()
+        self.reading.stop()
 
     def recap(self):
         self._submit(self._do_recap, "thinking")
@@ -95,12 +140,46 @@ class Assistant:
 
     def run_command(self, command, text):
         """Dispatch a routed command; `text` is the utterance (for names / questions)."""
+        if command == "mute":
+            self.voice.mute(cue=True)
+            return
+        if command == "unmute":
+            self.voice.unmute(announce=True)
+            return
+        if command in ("volume_up", "volume_down"):
+            level = self.voice.change_volume(0.1 if command == "volume_up" else -0.1)
+            self.voice.say_text(f"Volume {round(level * 100)} percent",
+                                f"الصوت {round(level * 100)} في المية", "high")
+            return
+        if command.startswith("language_"):
+            Config.LANGUAGE = {"language_en": "en", "language_ar": "ar",
+                               "language_both": "both"}[command]
+            self.voice.say_text("Language changed", "تم تغيير اللغة", "high")
+            return
+        if command == "battery":
+            provider = getattr(self, "battery_provider", None)
+            level = provider() if provider else None
+            if level is None:
+                self.voice.say_text("Battery status is unavailable.",
+                                    "حالة البطارية غير متاحة.", "high")
+            else:
+                self.voice.say_text(f"Battery {round(level)} percent",
+                                    f"البطارية {round(level)} في المية", "high")
+            return
+        if command in READING_CONTROLS:
+            self.reading_control(command)     # instant, never "busy": not a worker job
+            return
         job, phrase_key = self._command_job(command, text)
         if job:
             self._submit(job, phrase_key)
 
     def _command_job(self, command, text):
         """(job, phrase to say first) for a routed command, or (None, None)."""
+        if command in READING_CONTROLS:
+            return (lambda: self.reading_control(command), None)
+        if command == "read":
+            mode = read_mode(text)
+            return (lambda: self._do_read(mode), "reading")
         if command in NAMED_COMMANDS and command != "known":
             _cmd, arg = match_named_command(text)
             if not arg:
@@ -115,7 +194,6 @@ class Assistant:
             return (lambda: self._do_ask(text), "thinking")
         return {
             "describe":      (self._do_describe, "looking"),
-            "read":          (self._do_read, "reading"),
             "identify":      (self._do_identify, "looking"),
             "recap":         (self._do_recap, "thinking"),
             "known":         (self._do_known_faces, None),
@@ -140,6 +218,9 @@ class Assistant:
     # ── Worker ────────────────────────────────────────
 
     def _submit(self, job, phrase_key):
+        # A new request replaces whatever is being read aloud — even when it then has to wait:
+        # reading starts inside the read job, just before that job stops counting as busy.
+        self.reading.stop()
         if self._user_pending:
             self._say_phrase("busy")
             return
@@ -173,15 +254,115 @@ class Assistant:
         frame = self._view()
         if frame is None:
             return
-        en, ar = parse_bilingual(self._chat(DESCRIBE_PROMPT + VisionLLM.lang_instruction(), frame))
+        try:
+            reply = self._chat(DESCRIBE_PROMPT + VisionLLM.lang_instruction(), frame)
+        except requests.RequestException as e:
+            self._log_offline(e)
+            self._describe_offline()
+            return
+        en, ar = parse_bilingual(reply)
         self.voice.say_text(en, ar)
         self._remember("described", en or ar)
 
-    def _do_read(self):
+    def _describe_offline(self):
+        """Ollama down: what YOLO (+ depth) recognises, with rough directions and hazards.
+        Introduced as a basic description so it never passes for full scene understanding."""
+        from ..vision.scene import describe_offline
+        boxes, obstacles = self._detections()
+        self._say_phrase("offline_basic")
+        self.voice.say_text(*describe_offline(boxes, obstacles))
+
+    def _detections(self):
+        """(latest YOLO boxes, latest depth distances or None) — empty without a detector."""
+        if self.detector is None:
+            return [], None
+        get_obstacles = getattr(self.detector, "get_obstacles", None)
+        return self.detector.get_boxes(), (get_obstacles() if get_obstacles else None)
+
+    def _do_read(self, mode="text", slow=False):
+        if self.ocr is None:
+            self._do_read_llm()
+            return
+        from ..vision.ocr_service import CAMERA, CANCELLED, capture_still
+        cancel = threading.Event()
+        self._ocr_cancel = cancel
+        try:
+            result = self.ocr.read(
+                lambda: capture_still(self.streamer, self.snapshot_provider, cancel=cancel),
+                mode, cancel, on_hint=lambda key: self._say_phrase(_OCR_HINTS.get(key, "ocr_closer")))
+        finally:
+            self._ocr_cancel = None
+        print(f"[OCR] {mode}: {result.log_summary()}" + (f" error={result.error}" if result.error else ""))
+        if Config.OCR_LOG_TEXT and result.has_text:
+            print(f"[OCR] Text: {result.text!r}")
+
+        if result.error == CANCELLED:
+            return                                    # an SOS took over: say nothing
+        if result.error == CAMERA:
+            self._say_phrase("ocr_camera")
+            return
+        if result.error and not result.has_text:
+            self._say_phrase("ocr_failed")
+            return
+        if not result.has_text:
+            issues = result.quality.get("issues", [])
+            key = next((k for k in ("dark", "blurry", "glare", "tilted") if k in issues), None)
+            # After a recapture the hint was already said: end with the plain "couldn't read"
+            self._say_phrase(_OCR_HINTS[key] if key and result.attempts <= 1 else "ocr_no_text")
+            return
+
+        intro, outro = [], []
+        if result.important and (result.uncertain or {"blurry", "glare", "partial"} & set(result.warnings)):
+            intro.append("ocr_verify")
+        elif result.uncertain:
+            intro.append("ocr_unsure")
+        if "partial" in result.warnings:
+            outro.append("ocr_partial")
+        self.reading.load(result, intro, outro, slow=slow)
+        if Config.OCR_REMEMBER_TEXT:
+            self._remember("read", result.text)
+
+    def reading_control(self, command):
+        """Reading playback commands ("stop reading", "اقرأ ببطء", ...); never blocks."""
+        r = self.reading
+        if command == "read_stop":
+            self.stop_reading(confirm=True)           # spoken "stop": confirm it was heard
+        elif command == "read_pause":
+            if r.stop():
+                self._say_phrase("ocr_paused")
+        elif command == "read_resume":
+            if not r.resume():
+                self._say_phrase("ocr_end" if r.has_text() else "ocr_nothing")
+        elif command == "read_again":
+            if not r.again():
+                self._say_phrase("ocr_nothing")
+        elif command == "read_slow":
+            if not r.slower():                        # nothing read yet: read what's in front, slowly
+                self._submit(lambda: self._do_read("text", slow=True), "reading")
+        elif command == "read_next":
+            if not r.next_paragraph():
+                self._say_phrase("ocr_end" if r.has_text() else "ocr_nothing")
+        elif command == "save_text":
+            result = r.result
+            if result is not None and self.memory:
+                self.memory.add("read", result.text)
+                self._say_phrase("ocr_saved")
+            else:
+                self._say_phrase("ocr_nothing")
+
+    def _do_read_llm(self):
+        """Fallback without an OCR engine: the vision LLM reads (it may guess; no confidence)."""
         frame = self._view()
         if frame is None:
             return
-        text = self._chat(READ_PROMPT, frame, json_out=False).strip()
+        try:
+            text = self._chat(READ_PROMPT, frame, json_out=False).strip()
+        except requests.RequestException as e:
+            # No OCR engine and no LLM: say so — never guess at text
+            self._log_offline(e)
+            print("[OCR] No offline text reader: sudo apt install tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng")
+            self._say_phrase("ocr_unavailable")
+            return
         if not text or "NO_TEXT" in text:
             self.voice.say_text("I can't find any text", "مش لاقي أي كلام مكتوب")
             return
@@ -203,11 +384,34 @@ class Assistant:
             if len(known) == len(matches):
                 return
         # Unknown person (or no face found): describe them with the vision LLM
-        en, ar = parse_bilingual(self._chat(IDENTIFY_PROMPT + VisionLLM.lang_instruction(), frame))
+        try:
+            reply = self._chat(IDENTIFY_PROMPT + VisionLLM.lang_instruction(), frame)
+        except requests.RequestException as e:
+            self._log_offline(e)
+            self._identify_offline(matches)
+            return
+        en, ar = parse_bilingual(reply)
         self.voice.say_text(en, ar)
         self._remember("person", en or ar)
         if self.faces and len(known) < len(matches):
             self._say_phrase("face_hint")
+
+    def _identify_offline(self, matches):
+        """Ollama down: count the faces not recognised, with their rough position in the image.
+        Never a guessed name or a description; known names were already said."""
+        from ..vision.scene import people_without_faces, unknown_faces_text
+        unknown = [m for m in matches if not m.name]
+        if unknown:
+            self.voice.say_text(*unknown_faces_text(unknown))
+            self._say_phrase("face_hint")
+            return
+        if not self.faces:
+            self.voice.say_text("Face recognition is not installed", "التعرف على الوجوه غير مثبت")
+        people = people_without_faces(self._detections()[0])
+        if people:
+            self.voice.say_text(*people)
+        elif self.faces:
+            self._say_phrase("no_face")
 
     def _do_remember_face(self, name):
         if not self.faces:
@@ -251,6 +455,12 @@ class Assistant:
             self.sos.trigger("voice", sos_lang)
             return
 
+        # The button press already says "this is for Basira": the wake word is optional here,
+        # but must be removed so "Basira, remember this is Ahmed" routes like a voice command
+        _woke, question = split_wake_word(question)
+        if not question:
+            self._say_phrase("not_heard")
+            return
         command = route_command(question)
         print(f"[Assistant] Voice command: {command}")
         job, phrase_key = self._command_job(command, question)
@@ -375,10 +585,13 @@ class Assistant:
         en, ar = ASSISTANT_PHRASES[key]
         self.voice.say(en, ar, "high")
 
-    def _handle_offline(self, error, silent=False):
+    def _log_offline(self, error):
         if not self._warned_offline:
             print(f"[Assistant] Ollama unavailable ({error}). Install Ollama, then run: "
                   f"ollama pull {Config.VISION_MODEL}")
             self._warned_offline = True
+
+    def _handle_offline(self, error, silent=False):
+        self._log_offline(error)
         if not silent:
             self._say_phrase("offline")

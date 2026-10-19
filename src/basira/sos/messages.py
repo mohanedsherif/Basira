@@ -82,6 +82,32 @@ def format_utc(ts):
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def map_link(latitude, longitude):
+    """Opens in Google Maps (app or browser); Telegram makes the bare URL tappable."""
+    return f"https://maps.google.com/?q={latitude:.6f},{longitude:.6f}"
+
+
+def location_lines(event, lang):
+    """Where the wearer is: a map link from the phone's GPS, or why there is none."""
+    if event.get("latitude") is None or event.get("longitude") is None:
+        if event["source"] == "mobile_app":
+            return ["الموقع غير متاح: تعذر على الهاتف تحديد الموقع." if lang == "ar" else
+                    "Location unavailable: the phone could not get a location."]
+        return ["الموقع: لم يُرسل (يُرسل الموقع فقط مع طلبات المساعدة من تطبيق الهاتف)." if lang == "ar" else
+                "Location: not sent (only help requests from the phone app include a location)."]
+    link = map_link(event["latitude"], event["longitude"])
+    lines = [f"📍 الموقع: {link}" if lang == "ar" else f"📍 Location: {link}"]
+    accuracy = event.get("location_accuracy_m")
+    if accuracy is not None:
+        lines.append(f"الدقة: حوالي {round(accuracy)} متر" if lang == "ar" else f"Accuracy: about {round(accuracy)} m")
+    if event.get("location_at") is not None:
+        minutes = round((event["created_at"] - event["location_at"]) / 60)
+        if minutes >= 1:          # an older last-known fix: the wearer may have moved since
+            lines.append(f"تم تحديد الموقع قبل الطلب بـ {minutes} دقيقة." if lang == "ar" else
+                         f"Location recorded {minutes} min before the request.")
+    return lines
+
+
 def caregiver_message(event, photo_available):
     """Caption (photo) or message text (text-only fallback) for the caregiver."""
     when = format_utc(event["created_at"])
@@ -90,11 +116,13 @@ def caregiver_message(event, photo_available):
     for lang in languages(event["language"]):
         if lang == "ar":
             lines = ["🚨 استغاثة من بصيرة", "", "طلب المستخدم المساعدة. يرجى الاطمئنان عليه.", "",
+                     *location_lines(event, lang), "",
                      f"وقت الطلب: {when}", f"المصدر: {source_ar}", f"رقم الحدث: {event['id']}"]
             if not photo_available:
                 lines.append("الصورة غير متاحة: تعذر التقاط صورة حالية من الكاميرا.")
         else:
             lines = ["🚨 BASIRA SOS", "", "The user requested help. Please check on them.", "",
+                     *location_lines(event, lang), "",
                      f"Requested at: {when}", f"Source: {source_en}", f"Event ID: {event['id']}"]
             if not photo_available:
                 lines.append("Photo unavailable: the camera could not capture a current image.")

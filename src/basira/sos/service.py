@@ -47,6 +47,30 @@ NOTICE_INTERVAL = 10   # seconds between spoken "wait" / "not set up" notices
 # or one Telegram request 5 + 20 s plus a flood-control wait of at most 30 s).
 LEASE_S = 90
 RECOVERY_INTERVAL = 30  # seconds between recovery sweeps while the worker is idle
+MAX_LOCATION_AGE = 3600 # seconds; an older phone fix is not sent as the wearer's location
+
+
+def clean_location(raw):
+    """
+    The phone's GPS fix as {latitude, longitude, accuracy_m, age_s}, or None.
+    A missing or malformed location never blocks an SOS: it is dropped and the
+    alert says the location is unavailable.
+    """
+    if not isinstance(raw, dict):
+        return None
+
+    def number(key, low, high):
+        value = raw.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        value = float(value)
+        return value if math.isfinite(value) and low <= value <= high else None
+
+    lat, lon = number("latitude", -90, 90), number("longitude", -180, 180)
+    age = number("age_seconds", 0, MAX_LOCATION_AGE)
+    if lat is None or lon is None or (raw.get("age_seconds") is not None and age is None):
+        return None
+    return {"latitude": lat, "longitude": lon, "accuracy_m": number("accuracy_m", 0, 100_000), "age_s": age}
 
 
 @dataclass
@@ -103,6 +127,7 @@ def public_event(event):
         "error_code":          event["error_code"],
         "safe_error_message":  event["safe_error_message"],
         "photo_error":         event.get("photo_error"),
+        "location_available":  event.get("latitude") is not None,
     }
 
 
@@ -134,6 +159,7 @@ class SosService:
         self._thread    = None
         self._thread_lock = threading.Lock()
         self._last_notice = -math.inf
+        self._listeners = []          # called on every trigger, e.g. to stop text reading / OCR
         self.worker_id  = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
     # ── Lifecycle ─────────────────────────────────────
@@ -196,12 +222,29 @@ class SosService:
 
     # ── Trigger ───────────────────────────────────────
 
-    def trigger(self, source, language=None, request_id=None, owner=S.DEFAULT_OWNER):
-        """Accept or reject one SOS. Returns quickly; delivery continues on the worker."""
+    def add_trigger_listener(self, callback):
+        """callback(source) runs at the start of every trigger, before the cooldown check.
+        It must return quickly (e.g. set a cancel flag); its errors never affect the SOS."""
+        self._listeners.append(callback)
+
+    def _notify_listeners(self, source):
+        for callback in list(self._listeners):
+            try:
+                callback(source)
+            except Exception as e:
+                print(f"[SOS] Trigger listener failed: {type(e).__name__}")
+
+    def trigger(self, source, language=None, request_id=None, owner=S.DEFAULT_OWNER, location=None):
+        """Accept or reject one SOS. Returns quickly; delivery continues on the worker.
+        location: the phone's GPS fix (mobile app only); see clean_location()."""
         if source not in SOURCES:
             raise ValueError(f"unknown SOS source {source!r}")
+        self._notify_listeners(source)       # stop reading aloud / OCR first: the wearer asked for help
         language = language if language in LANGUAGES else Config.LANGUAGE
         language = language if language in LANGUAGES else "en"
+        cleaned = clean_location(location)
+        if location is not None and cleaned is None:
+            print(f"[SOS] Ignoring an invalid location from {source}")
 
         reason = self.unavailable_reason
         if reason:
@@ -212,7 +255,7 @@ class SosService:
 
         try:
             outcome, event, remaining = self.store.accept(
-                source, language, self.cooldown_s, owner=owner, idempotency_key=request_id)
+                source, language, self.cooldown_s, owner=owner, idempotency_key=request_id, location=cleaned)
         except Exception as e:
             print(f"[SOS] Could not record the event ({type(e).__name__}) — SOS not sent")
             self._say("failed", language)
@@ -227,7 +270,8 @@ class SosService:
         if outcome == "duplicate":
             return SosResult("duplicate", public_event(event), remaining)
 
-        print(f"[SOS] Accepted event {event['id']} from {source} ({language})")
+        print(f"[SOS] Accepted event {event['id']} from {source} ({language}"
+              f"{', with location' if cleaned else ''})")
         speech_error = self._say("ack", language)
         if speech_error:
             self.store.update(event["id"], speech_error=speech_error)

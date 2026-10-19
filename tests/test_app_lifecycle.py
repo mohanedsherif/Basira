@@ -74,11 +74,13 @@ def world(tmp_path, monkeypatch):
     session = FakeSession()
     monkeypatch.setattr(app, "VoiceEngine", lambda: fakes.setdefault("voice", FakeVoiceEngine()))
     monkeypatch.setattr(app, "make_frame_source", lambda: stream)
-    monkeypatch.setattr(app, "DetectorThread", lambda s, v: fakes.setdefault("detect", FakeDetector(s, v)))
+    monkeypatch.setattr(app, "DetectorThread",
+                        lambda s, v, obstacles=None: fakes.setdefault("detect", FakeDetector(s, v)))
     monkeypatch.setattr("basira.sos.telegram.requests.Session", lambda: session)
     monkeypatch.setattr(headless.signal, "signal", lambda *a: None)        # keep pytest's handlers
     for name, value in {"HEADLESS": True, "ASSISTANT_ENABLED": False, "OMI_ENABLED": False,
-                        "BUTTON_GPIO": None, "SOS_ENABLED": True, "MOBILE_API_ENABLED": True,
+                        "BUTTON_GPIO": None, "OBSTACLE_WARNING": False,
+                        "SOS_ENABLED": True, "MOBILE_API_ENABLED": True,
                         "MOBILE_API_HOST": "127.0.0.1", "MOBILE_API_PORT": 0,
                         "MOBILE_API_CODE_PATH": str(tmp_path / "code.txt"),
                         "SOS_DB_PATH": str(tmp_path / "sos.db")}.items():
@@ -195,3 +197,20 @@ def test_missing_credentials_leave_the_rest_of_basira_running(world, monkeypatch
     assert "Smart glasses are ready" in world["fakes"]["voice"].said         # the rest still started
     assert workers() == []
     assert "TELEGRAM_BOT_TOKEN is not set" in capsys.readouterr().out
+
+
+def test_partial_startup_failure_still_cleans_every_constructed_component(world, monkeypatch):
+    def fail_start():
+        raise RuntimeError("detector startup failed")
+
+    # The camera starts first; a failure in the next component must still stop
+    # the camera, detector, voice object, SOS store/server objects, and assistant.
+    monkeypatch.setattr(world["fakes"].setdefault(
+        "detect", FakeDetector(world["stream"], world["fakes"].setdefault("voice", FakeVoiceEngine()))),
+        "start", fail_start)
+    with pytest.raises(RuntimeError, match="detector startup failed"):
+        app.main()
+    assert world["stream"].stopped
+    assert world["fakes"]["detect"].stopped
+    assert world["fakes"]["voice"].stopped
+    assert workers() == []

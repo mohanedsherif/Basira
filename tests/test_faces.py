@@ -109,6 +109,21 @@ def test_remember_face_reports_problems():
     assert a.voice.text == [("Saved. I will remember Ahmed", "تمام، هفتكر Ahmed")]
 
 
+@pytest.mark.parametrize("heard", ["Basira, remember this is Ahmed", "remember this is Ahmed",
+                                   "بصيرة افتكر ده Ahmed"])
+def test_push_to_talk_strips_the_wake_word(heard):
+    class FakeListener:
+        def listen(self):
+            return heard, "en"
+
+    a = make_assistant(FakeFaces([]))
+    a.listener, a.sos = FakeListener(), None
+    a.voice.wait_until_idle = lambda timeout=None: True
+    a._chat = lambda *args, **kw: pytest.fail("a face command must not become an LLM question")
+    a._do_listen_and_answer()
+    assert a.faces.enrolled == ["Ahmed"]
+
+
 # ── Watcher ──
 
 class FakeDetector:

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     errorText, eventView, fetchSosEvent, fetchSosHistory, fetchSosStatus, formatCountdown, keyForTap,
-    lookupSubmission, type PendingStore, type PendingSubmission, reconcilePending, settleSubmission,
+    lookupSubmission, MAX_LOCATION_AGE_MS, toSosLocation, type PendingStore, type PendingSubmission, reconcilePending, settleSubmission,
     newIdempotencyKey, rtlText, type SosPhase, sosButtonView, sosPhase, type SosEvent,
     type SosStatus, t, triggerSos, triggerSosOnce,
 } from '../src/lib/sos.ts';
@@ -50,6 +50,25 @@ test('SOS button posts to /api/sos with language and idempotency key', async () 
     const r = await triggerSos(api.request, 'ar', 'app-key-1');
     assert.equal(r.outcome, 'accepted');
     assert.deepEqual(api.calls, [{ method: 'POST', path: '/api/sos', body: { language: 'ar', idempotency_key: 'app-key-1' }, timeoutMs: 15000 }]);
+});
+
+test('the phone location goes with the tap, and with its retry', async () => {
+    const loc = { latitude: 30.0444, longitude: 31.2357, accuracy_m: 12, age_seconds: 2 };
+    const api = fakeApi(networkError(), { status: 200, data: { outcome: 'duplicate', event_id: 'e1' } });
+    await triggerSosOnce(api.request, 'en', 'loc-key-1', Date.now, 10000, Date.now(), loc);
+    assert.deepEqual(api.calls.map((c) => c.body.location), [loc, loc]);
+});
+
+test('a GPS fix becomes an SOS location only when it is usable and recent', () => {
+    const fix = (over: object = {}, timestamp = NOW - 4200) =>
+        ({ coords: { latitude: 30.0444, longitude: 31.2357, accuracy: 15.5, ...over }, timestamp });
+    assert.deepEqual(toSosLocation(fix(), NOW),
+        { latitude: 30.0444, longitude: 31.2357, accuracy_m: 15.5, age_seconds: 4 });
+    assert.equal(toSosLocation(fix({ accuracy: null }), NOW)?.accuracy_m, null);
+    assert.equal(toSosLocation(fix({}, NOW + 5000), NOW)?.age_seconds, 0);              // phone clock ahead
+    assert.equal(toSosLocation(fix({}, NOW - MAX_LOCATION_AGE_MS - 1), NOW), null);     // too old
+    assert.equal(toSosLocation(fix({ latitude: NaN }), NOW), null);
+    assert.equal(toSosLocation(null, NOW), null);
 });
 
 test('cooldown and unavailable answers are results, not errors', async () => {
@@ -298,7 +317,7 @@ test('every English string has an Arabic translation', () => {
     for (const key of ['tab', 'ready', 'submitting', 'accepted', 'sent', 'failed', 'delivery_unknown', 'offline',
                        'history', 'historyEmpty', 'historyLoading', 'historyOffline', 'cooldownNotice',
                        'deliveryFailing', 'neverArrived', 'textOnly', 'withPhoto', 'status_delivery_unknown',
-                       'source_mobile_app'] as const) {
+                       'source_mobile_app', 'withLocation', 'noLocation', 'locationOff'] as const) {
         assert.notEqual(t('ar', key), t('en', key), key);
         assert.match(t('ar', key), /[؀-ۿ]/, key);
     }
@@ -320,6 +339,10 @@ test('history rows show time, source, status and photo/text delivery', () => {
     const text = eventView(event({ source: 'gpio_button', delivery_kind: 'text_only', photo_available: false }), 'en', fmt);
     assert.equal(text.photo, 'Text only (no photo)');
     assert.equal(text.source, 'Glasses button');
+
+    assert.equal(row.location, null);                                   // older Pi: nothing claimed
+    assert.equal(eventView(event({ location_available: true }), 'en', fmt).location, 'Location sent');
+    assert.equal(eventView(event({ location_available: false }), 'ar', fmt).location, 'بدون موقع');
 });
 
 test('failed and uncertain rows explain safely, in the right language', () => {

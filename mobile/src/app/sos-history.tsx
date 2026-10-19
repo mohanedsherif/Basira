@@ -69,6 +69,7 @@ export default function SosHistoryScreen() {
                             <Text style={[styles.time, rtl(lang)]}>{v.icon}  {v.time}</Text>
                             <Text style={[styles.line, rtl(lang)]}>{v.status} · {v.source}</Text>
                             <Text style={[styles.sub, rtl(lang)]}>{v.photo}</Text>
+                            {v.location && <Text style={[styles.sub, rtl(lang)]}>{v.location}</Text>}
                             {v.error && <Text style={[styles.sub, { color: Theme.warning }, rtl(lang)]}>{v.error}</Text>}
                         </View>
                     );

@@ -7,7 +7,7 @@ Glass Web Bluetooth photo code are ported from
 
 | Tab | What it does |
 |---|---|
-| **SOS** | One tap on **SOS / طلب مساعدة** asks Basira to send a photo and the time to the caregiver on Telegram. The tab shows whether the request is on its way, accepted by Basira, sending, accepted by Telegram, failed or uncertain, the cooldown time left, and a link to the SOS history. The Telegram token stays on the Pi. See [docs/sos.md](../docs/sos.md). |
+| **SOS** | One tap on **SOS / طلب مساعدة** asks Basira to send a photo, the time and a map link to the phone's location to the caregiver on Telegram (location needs the phone's location permission, asked when the SOS tab first opens). The tab shows whether the request is on its way, accepted by Basira, sending, accepted by Telegram, failed or uncertain, the cooldown time left, and a link to the SOS history. The Telegram token stays on the Pi. See [docs/sos.md](../docs/sos.md). |
 | **Faces** | Add a person: type a name, then take a photo, choose one from the gallery, or use what the glasses see right now. The tab also lists saved people with their photo, and lets you add more photos or delete someone. |
 | **Settings** | The Basira address and pairing code, with a connection test, and the SOS language (English / العربية). |
 | **Glasses** | Web version only, in Chrome. Connects straight to Omi Glass over Bluetooth, like the omiGlass app. Tap a photo from the glasses to save that face to Basira. |
