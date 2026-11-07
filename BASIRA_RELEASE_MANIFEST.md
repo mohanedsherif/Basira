@@ -1,6 +1,6 @@
 # Basira — Release Manifest
 
-Generated from source `aa23ef6+dirty` by `scripts/deploy/build_release.py`. `+dirty` means the preparation changes were not yet committed on top of baseline `aa23ef6`. Model checksums depend only on file contents; app checksums are regenerated on every build and verified on the Pi by `deploy_pi.sh` and `verify_pi.sh`.
+Generated from commit `c25ccfb` (`c25ccfb80d0a80e00d40266a86302b50c12649f5`, branch `pi-migration-baseline`) by `scripts/deploy/build_release.py --edition core --archive`. Core archive: `dist/basira-core-c25ccfb.tar.gz`, 135,585,836 bytes, SHA-256 `3e423d295f981def71ec4bfeb485ef544880b09697aa071ff6bd5ea60f06b608`. Inside the archive, `RELEASE_MANIFEST.json` lists the exact Python pins per OS and the SHA-256 of every file. The Full edition is not built for this deployment. Model checksums depend only on file contents; app checksums are regenerated on every build and verified on the Pi by `deploy_pi.sh` and `verify_pi.sh`.
 
 > Nothing has been transferred to the Raspberry Pi yet.
 
@@ -8,8 +8,8 @@ Generated from source `aa23ef6+dirty` by `scripts/deploy/build_release.py`. `+di
 
 | Edition | Profile | App files | App size | Model files | Model size | Python pins (Bookworm / Trixie) |
 |---|---|---|---|---|---|---|
-| core | `basira-core` | 103 | 572 KB | 10 | 140.6 MB | 47 / 47 |
-| full | `basira-full` | 103 | 572 KB | 18 | 535.8 MB | 70 / 70 + easyocr 1.7.2 (--no-deps) |
+| core | `basira-core` | 104 | 605 KB | 10 | 140.6 MB | 47 / 47 |
+| full (figures from the earlier `aa23ef6+dirty` build; not rebuilt) | `basira-full` | 103 | 572 KB | 18 | 535.8 MB | 70 / 70 + easyocr 1.7.2 (--no-deps) |
 
 ## Models
 
