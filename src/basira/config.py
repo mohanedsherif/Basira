@@ -5,7 +5,7 @@ Basira runtime configuration.
 import os
 from pathlib import Path
 
-from .env import load_environment
+from .env import PROFILES, load_environment, profile_path
 
 PROFILE = load_environment(Path(__file__).resolve().parents[2])
 
@@ -343,6 +343,12 @@ class Config:
         from .inference.model_manager import BACKEND_ALIASES
 
         problems = []
+        if not profile_path(cls.PROJECT_ROOT, cls.PROFILE).is_file():
+            # Otherwise a typo such as "basira-cor" silently runs with no profile settings at all.
+            problems.append(
+                f"BASIRA_PROFILE={cls.PROFILE!r} has no file config/profiles/{cls.PROFILE}.env "
+                f"(known: {', '.join(PROFILES)})"
+            )
         if str(cls.MODEL_BACKEND).strip().lower() not in BACKEND_ALIASES:
             problems.append(
                 f"BASIRA_MODEL_BACKEND={cls.MODEL_BACKEND!r} is not one of "

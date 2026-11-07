@@ -12,7 +12,8 @@ set -euo pipefail
 BASE="$HOME/basira"
 cd "$BASE/app"
 PY="$BASE/venv/bin/python"
-export BASIRA_PROFILE=pi BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE/models" \
+EDITION=$(cat "$BASE/edition" 2>/dev/null || echo core)
+export BASIRA_PROFILE="basira-$EDITION" BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE/models" \
        BASIRA_ENV_FILE="$BASE/.env" PYTHONPATH="$BASE/app/src"
 MODEL_DIR=$BASE/models/exported/yolo11n
 TAG=$(tr -d '\0' </proc/device-tree/model 2>/dev/null | tr ' ' '_' | tr -cd '[:alnum:]_' || echo unknown)

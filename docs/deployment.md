@@ -48,9 +48,13 @@ Run these from the repository on your PC, in Git Bash or WSL:
 # 1. Check access and see what would happen. Changes nothing.
 bash scripts/deploy/deploy_pi.sh <user>@<pi-address> --dry-run
 
-# 2. Back up, transfer, verify checksums, activate.
+# 2. Back up, transfer, verify checksums, activate. Edition core is the default;
+#    add --edition full for OCR, faces and the depth runtime.
 bash scripts/deploy/deploy_pi.sh <user>@<pi-address> --with-eval-data
 ```
+
+The two editions (`basira-core`, `basira-full`), the read-only first inspection and the full
+step-by-step plan are in `BASIRA_RASPBERRY_PI_SETUP.md` at the repository root.
 
 `--with-eval-data` also sends the 2,000 COCO evaluation images (about 330 MB), which the
 Windows-versus-Pi accuracy comparison needs. Leave it out on later deploys.
@@ -59,7 +63,8 @@ Then on the Pi:
 
 ```bash
 cd ~/basira/app
-bash scripts/deploy/setup_pi.sh --service   # apt packages, venv, dependencies, voice cache, service
+bash scripts/deploy/setup_pi.sh --edition core --service   # apt packages, venv, locked wheels, checks, service
+# First time over an older installation: add --fresh-venv (the old venv is moved aside, not deleted).
 # Log out and back in once, so new group memberships apply.
 bash scripts/deploy/verify_pi.sh            # every part of the system, PASS / FAIL / SKIP
 sudo systemctl start basira
@@ -166,7 +171,9 @@ Redo it if the lens, the crop or the capture aspect ratio changes.
 
 | Symptom | Check |
 |---|---|
-| `Picamera2 is not importable` | The venv must be created with `--system-site-packages`. Delete `~/basira/venv` and rerun `setup_pi.sh`. |
+| `Picamera2 is not importable` | The venv must be created with `--system-site-packages`. Rerun `setup_pi.sh --fresh-venv` (the old venv is kept as `venv.previous-<time>`). |
+| `operator torchvision::nms does not exist` | torch and torchvision do not match. Run `~/basira/venv/bin/python scripts/deploy/check_torch.py --expect-cpu`: it shows both versions and where each is loaded from. Fix with `setup_pi.sh --fresh-venv`; never install a separate "nms" package. |
+| `setup_pi.sh` refuses: apt packages `python3-torch...` | A system PyTorch would mix with the venv's. Remove it yourself (`sudo apt remove ...`) if nothing else on the Pi needs it. |
 | `numpy.dtype size changed` | NumPy in the venv differs from the system one. Rerun `setup_pi.sh`. |
 | `No CSI camera at index 0` | `rpicam-hello --list-cameras`. Reseat the ribbon with the power off. |
 | Camera busy | Another process has it, usually the service: `sudo systemctl stop basira`. |

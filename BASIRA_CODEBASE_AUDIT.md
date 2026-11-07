@@ -2,6 +2,8 @@
 
 Audit date: 7 November 2026. Machine: Windows 11 PC (x86-64, Python 3.13.7). Repository: working tree on `main`, including uncommitted changes.
 
+> **Updated the same day after the approved preparation work.** See §7 for what changed and §8 for which gaps are migration problems and which are missing development work. Findings F2, F3, F6 and F7 are resolved. F1, the absence of a Pi, still blocks every hardware result.
+
 > **Raspberry Pi status: BLOCKED.** No Pi was reachable from this PC: `raspberrypi.local`, `basira.local` and `raspberrypi` did not resolve, the ARP cache held no Raspberry Pi MAC address, and `~/.ssh` has no key or config. **Nothing in this document was executed on a Pi.** Every PASS below is a Windows result, and every Pi statement is analysis, labelled as such.
 
 ## How this audit was done
@@ -125,10 +127,10 @@ Severity: **P0** blocks a working Pi deployment · **P1** must fix before relyin
 ### F1 (P0) — No Raspberry Pi access
 Every Pi phase (inspection, transfer, install, camera, audio, performance, end-to-end) is blocked until the Pi is reachable over SSH. See §6 for exactly what I need.
 
-### F2 (P0) — The whole restructure is uncommitted
+### F2 (P0) — The whole restructure is uncommitted — **RESOLVED**: baseline commit `aa23ef6` on branch `pi-migration-baseline`, after a secret scan
 `git status`: 48 entries; the tracked diff alone is 19 files, +659 / −3,535 lines. Most of the new code (`src/basira/{api,camera,control,inference,perception,services,speech,tools}`, `tests/`, `scripts/`, `deployment/`, `mobile/` changes) is untracked. There is **no rollback point** for this codebase today. Before any transfer, commit it, or at least put it on a branch. I have not done this, because commits are your call.
 
-### F3 (P0) — Root cause of `RuntimeError: operator torchvision::nms does not exist`
+### F3 (P0) — Root cause of `RuntimeError: operator torchvision::nms does not exist` — **FIXED on the PC side** (§7); not yet run on the Pi
 What the code and packages show:
 - This error is raised **when `import torchvision` runs**: torchvision's compiled extension did not load against the torch in the same environment, then its Python side tries to register `nms` and fails. **It always means the torch and torchvision binaries do not match.** It is not a missing feature, and installing an "nms" package cannot fix it.
 - Ultralytics 8.4.84 reads torchvision's *version metadata* when it is imported (`ultralytics/utils/__init__.py:57`), so torchvision must be installed. It only *imports* torchvision for streams, videos and large batches (`engine/predictor.py:273`). Single-frame predict uses its pure-torch `TorchNMS`. Basira passes single frames, so **detection does not import torchvision** (measured: `torchvision` absent from `sys.modules` after NCNN predict).
@@ -147,12 +149,12 @@ Without (2), (1) saves nothing on disk and only some memory, since EasyOCR loads
 ### F5 (P1) — NCNN threading is sensitive to CPU contention (not conclusive)
 On this PC, `yolo11n_416_ncnn_model` medians were about 30 ms with 0, 1 or 4 threads but **214 ms with 3 threads**, and p90 latency reached 200–500 ms. The PC was at **100% CPU from other programs** (Docker, Chrome, OneDrive) during the run, so these numbers are not a valid benchmark and do not reproduce the 18 ms in `docs/audit.md`. They do show that multi-threaded NCNN degrades badly when it shares cores. On the Pi, detection shares four cores with camera capture, TTS and OCR, and the `pi` profile uses 3 threads. **The thread count must be chosen from Pi measurements under the combined load.**
 
-### F6 (P1) — Installed lock files (verified installable on paper)
+### F6 (P1) — Installed lock files (verified installable on paper) — **UPDATED**: the original locks were *not* closed. `ultralytics` requires `nvidia-ml-py` on every platform and it was not pinned, so pip would have added it unpinned. It is now pinned, and `scripts/deploy/pi_locks.py` checks closure as well (§7)
 Both `deployment/requirements-pi-bookworm.lock` and `...-trixie.lock` resolve completely for Linux aarch64, with markers evaluated for the target Python and the system NumPy pinned the way `setup_pi.sh` pins it.
 - pip's own `--platform` dry-run is **not** a valid check here: it evaluates environment markers against this PC's Python 3.13. That produced a false Bookworm NumPy conflict (`ml-dtypes ... python_version >= "3.12"`).
 - Limits: my check covers the 69 pinned packages, not undeclared transitive ones. It also assumes Bookworm ships NumPy 1.24.2 and Trixie 2.2.4. `setup_pi.sh` reads the real value on the device.
 
-### F7 (P1) — Release builder can silently omit the production model
+### F7 (P1) — Release builder can silently omit the production model — **FIXED** (§7)
 `build_release.py` stages models with `optional=True`. A missing `yolo11n_416_ncnn_model` prints `not included (absent)` and the build still succeeds. The Pi would then start on the fallback, or refuse to start. Suggest making the production model, its fallback and the Piper voices mandatory. Minor: the docstring mentions a `--with-faces-dir` option that does not exist. **Not yet changed.**
 
 ### F8 (P1) — EasyOCR on ARM uses dynamic quantization
@@ -213,6 +215,56 @@ Currency (unreliable) and emotion (no model) are off by default but can be switc
    - Should Qwen/Ollama be evaluated on the Pi at all, or stay off?
 5. **AI HAT+ 2**: is one physically fitted? Nothing in the code uses it today. I will only integrate it if it is present and the models are supported on it.
 
+---
+
+## 7. Preparation work done after the audit (approved 7 Nov 2026)
+
+Nothing below touched the Raspberry Pi.
+
+| # | Change | Files | Evidence |
+|---|---|---|---|
+| 1 | **Rollback point.** Branch `pi-migration-baseline`, commit `aa23ef6` with the whole audited tree. Before committing, the 226 new/changed files were scanned for tokens, keys, credentials and private data: no hits; the only IPs are a UI placeholder and a LAN example in a docstring | git | `git log` |
+| 2 | **F3: torch/torchvision cannot be silently mixed.** New `check_torch.py`. It reports versions and binary locations, refuses copies outside the venv, duplicate installs of different versions, and mismatched pairs (version or `+cpu`/`+cu` tag), and **calls the real `torchvision.ops.nms`**. `setup_pi.sh` now: refuses apt `python3-torch*`; refuses to run without a lock (the unpinned fallback is gone); installs with `--no-deps --only-binary=:all:`; runs `pip check` and a duplicate-OpenCV guard; stops if `check_torch.py --expect-cpu` fails. `--fresh-venv` moves an old venv aside rather than reusing its leftovers. `verify_pi.sh` runs the same check | `scripts/deploy/check_torch.py`, `setup_pi.sh`, `verify_pi.sh` | Passes on this PC (matched cu130 pair, NMS kept `[0, 2]`); `--expect-cpu` correctly fails on the PC's CUDA build. 23 tests, including sandboxed runs of `setup_pi.sh` that confirm the refusals happen before any `sudo`/`apt` call |
+| 3 | **F7: mandatory models.** `build_release.py` has an explicit model table (files, owning feature, edition, mandatory). It refuses to build if a YOLO 416/320 NCNN file or a Piper voice is missing, empty, an LFS pointer, a bad NCNN `.param` or invalid JSON. In `full`, the OCR, face and depth models are mandatory too. It writes `MODEL_MANIFEST.json` (bytes, SHA-256, feature) and a `RELEASE` file (edition, git revision); both are listed in the checksum manifests | `scripts/deploy/build_release.py`, `deploy_pi.sh --edition` | 24 tests; both editions build from this repository |
+| 4 | **Two editions.** Profiles `basira-core` and `basira-full` extend `pi` (new `BASIRA_PROFILE_EXTENDS`). An unknown profile name is now a startup error instead of silently loading nothing. Unreliable features (currency, emotion, colour, depth, metric depth fusion, scene VLM, cloud voices) are off in both; full turns on OCR and faces. **No feature code was removed** (a test checks that every perception module still exists) | `config/profiles/basira-{core,full}.env`, `src/basira/env.py`, `config.py`, `deployment/basira.service` (`__PROFILE__`) | 8 tests |
+| 5 | **Per-edition locks.** `pi_locks.py` reads the exact aarch64 wheel metadata of every pin and checks: wheel exists, Requires-Python including upper bounds, system NumPy, closure (every dependency pinned and in range, nothing unneeded). It derives the core locks from the full ones. Result: **all four locks OK**. Core: 47 pins; full: 70 | `scripts/deploy/pi_locks.py`, `deployment/requirements-pi-{bookworm,trixie}{,-core}.lock` | 26 offline tests; live check against PyPI and the PyTorch index |
+| 6 | **Read-only first inspection** for the Pi, piped over SSH; nothing is copied to the Pi | `scripts/deploy/pi_readonly_inspect.sh` | 2 tests (syntax; no state-changing commands) |
+| 6b | **Emulated ARM64 install** (Docker/QEMU Debian Trixie with the Raspberry Pi apt repo, not a Pi): the real `setup_pi.sh --edition core` installed all 47 pinned wheels with `--no-deps`; `pip check` was clean; `check_torch.py --expect-cpu` passed with **`torchvision.ops.nms` running on aarch64**. It also found `$USER` unset under `set -u` in non-login shells, now fixed | `setup_pi.sh` | `BASIRA_TEST_RESULTS.md` §3 |
+| 7 | **Leaner releases.** Not shipped any more: `yolo11n.pt` (no Pi profile loads it), `midas_v21_small_256.onnx` (duplicate of the `.tflite`), and the export helper `model_ncnn.py`. The 224 px model is now full-only, as a validation aid | `build_release.py` | core 141 MB, full 536 MB (was 605 MB for everything) |
+
+Windows test suite after the changes: **461 passed, 2 skipped, 0 failed** (was 375 passed, 2 skipped). See `BASIRA_TEST_RESULTS.md`.
+
+## 8. Migration problems vs missing development work
+
+The migration's job is to make what **exists** run correctly on the Pi. Features that were never built are **development work**. They stay graduation requirements, and none of them is hidden or counted as a migration failure.
+
+**Migration problems (get existing code running on the Pi):**
+
+| Item | State |
+|---|---|
+| torch/torchvision mismatch (`torchvision::nms`) | Prevented and detected (§7.2); confirm on the Pi |
+| Incomplete lock (`nvidia-ml-py`) | Fixed |
+| Release could ship without its detector | Fixed |
+| CSI camera, colour order, autofocus | Code exists; **needs the Pi** |
+| Audio output under systemd (PipeWire, linger) | Code exists; **needs the Pi** and a speaker |
+| NCNN thread count under real load | **Needs the Pi** (F5) |
+| OCR (EasyOCR quantization on ARM), memory | **Needs the Pi** (F8) |
+| GPIO buttons, systemd watchdog | **Needs the Pi** |
+| First real Telegram send | Needs your authorization and a consenting recipient |
+
+**Missing development work (never implemented; still required by the project description):**
+
+| Feature | What exists today | What is missing |
+|---|---|---|
+| Speech recognition / voice commands / push-to-talk | Nothing (no microphone code) | Speech-to-text engine (offline, Arabic and English), command grammar, push-to-talk input, tests |
+| Low-light / night vision | Nothing (only CLAHE inside OCR) | Low-light detection, camera exposure/gain control or enhancement, a spoken warning when the image is too dark |
+| Omi / XIAO ESP32-S3 glasses link | Generic MJPEG adapter; XIAO pins in the firmware (commented out) | XIAO build and test of the firmware, control channel (buttons, audio), pairing |
+| GPS location for SOS | SOS stores latitude/longitude if given | A source: phone GPS through the app, or a GPS module |
+| CLIP | Nothing | Not needed by any current feature; scope decision |
+| Scene description with Qwen2.5-VL | Client written, never called | Ollama on the Pi, measured (deferred by your decision until core is measured) |
+| Emotion recognition | Hook; **no model file** | A licensed model, and validation |
+| Currency recognition | Colour heuristic; **unreliable** | A trained classifier and banknote photos |
+
 ## Overall status
 
-**NOT READY.** Mandatory blockers: no Pi access (F1), no rollback point (F2), and no hardware or end-to-end test has ever run. Code and logic are in reasonable shape on Windows (375/377 tests pass, 2 skipped), and the deployment package and lock files check out on paper. Nothing has been installed or transferred.
+**NOT READY.** The remaining mandatory blocker is F1: no Pi access, so no hardware, integration or end-to-end test has ever run on the Raspberry Pi. On the PC, F2, F3 (PC side), F6 and F7 are resolved, both editions build, all four locks check out, and 461/463 Windows tests pass (2 skipped). Nothing has been installed on or transferred to the Pi. Next steps: `BASIRA_RASPBERRY_PI_SETUP.md`.

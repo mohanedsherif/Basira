@@ -2,6 +2,7 @@
 # Run on the development machine (Git Bash, WSL or Linux). Copies a verified release to the Pi.
 #
 #   bash scripts/deploy/deploy_pi.sh <user>@<host>                 # back up, transfer, verify checksums
+#   bash scripts/deploy/deploy_pi.sh <user>@<host> --edition full  # basira-full models (default: core)
 #   bash scripts/deploy/deploy_pi.sh <user>@<host> --dry-run       # check access and show what would change
 #   bash scripts/deploy/deploy_pi.sh <user>@<host> --migrate-data  # also copy approved data, see below
 #   bash scripts/deploy/deploy_pi.sh <user>@<host> --with-eval-data  # COCO evaluation images for the
@@ -16,17 +17,22 @@
 set -euo pipefail
 
 TARGET=${1:-}
-[ -n "$TARGET" ] || { sed -n '2,12p' "$0"; exit 2; }
+[ -n "$TARGET" ] || { sed -n '2,13p' "$0"; exit 2; }
 shift
-DRY_RUN=false; MIGRATE=false; EVAL_DATA=false
-for arg in "$@"; do
+DRY_RUN=false; MIGRATE=false; EVAL_DATA=false; EDITION=core
+while [ $# -gt 0 ]; do
+    arg=$1
     case "$arg" in
         --dry-run) DRY_RUN=true ;;
         --migrate-data) MIGRATE=true ;;
         --with-eval-data) EVAL_DATA=true ;;
+        --edition) EDITION=${2:-}; shift ;;
+        --edition=*) EDITION=${arg#--edition=} ;;
         *) echo "Unknown option $arg"; exit 2 ;;
     esac
+    shift
 done
+case "$EDITION" in core|full) ;; *) echo "--edition must be core or full (got '$EDITION')"; exit 2 ;; esac
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 RELEASE="$ROOT/dist/release"
@@ -53,7 +59,7 @@ remote 'set -e
     [ "$(uname -m)" = aarch64 ] || { echo "Need 64-bit Raspberry Pi OS"; exit 1; }'
 
 say "Building the release"
-"$PYTHON" "$ROOT/scripts/deploy/build_release.py" --out "$RELEASE"
+"$PYTHON" "$ROOT/scripts/deploy/build_release.py" --edition "$EDITION" --out "$RELEASE"
 
 if $DRY_RUN; then
     say "Dry run: nothing was changed. Release contents:"
@@ -169,7 +175,7 @@ fi
 say "Deployed. On the Pi:"
 cat <<EOF
     cd ~/basira/app
-    bash scripts/deploy/setup_pi.sh --service    # first time, or when requirements changed
+    bash scripts/deploy/setup_pi.sh --edition $EDITION --service   # first time, or when requirements changed
     bash scripts/deploy/verify_pi.sh
     sudo systemctl start basira
 EOF

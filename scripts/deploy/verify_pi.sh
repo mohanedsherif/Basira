@@ -12,7 +12,9 @@ PY="$BASE/venv/bin/python"
 OUT="$BASE/data/verify_$(date +%Y%m%d_%H%M%S)"
 AUDIO=true
 [ "${1:-}" = "--no-audio" ] && AUDIO=false
-export BASIRA_PROFILE=pi BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE/models" \
+# Written by setup_pi.sh; decides which optional checks apply.
+EDITION=$(cat "$BASE/edition" 2>/dev/null || echo core)
+export BASIRA_PROFILE="basira-$EDITION" BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE/models" \
        BASIRA_ENV_FILE="$BASE/.env" PYTHONPATH="$APP/src"
 mkdir -p "$OUT"
 PASSED=0 FAILED=0 SKIPPED=0
@@ -28,12 +30,17 @@ check() {   # check "name" command...
 skip() { echo "SKIP  $1"; SKIPPED=$((SKIPPED + 1)); }
 
 echo "Device: $(tr -d '\0' </proc/device-tree/model 2>/dev/null || echo unknown)"
-echo "Kernel: $(uname -srm)   Results: $OUT"
+echo "Kernel: $(uname -srm)   Edition: $EDITION ($BASIRA_PROFILE)   Results: $OUT"
 echo
 
 check "64-bit userland" test "$(uname -m)" = aarch64
 check "Virtual environment" "$PY" --version
 check "Checksums of deployed files" bash -c "cd '$APP' && sha256sum --quiet -c MANIFEST.sha256"
+check "Checksums of model files" bash -c "cd '$BASE/models' && sha256sum --quiet -c MANIFEST.sha256"
+# Versions, file locations, matched +cpu pair and a real torchvision.ops.nms call. This is the
+# check that catches "operator torchvision::nms does not exist" before the service starts.
+check "PyTorch / torchvision pair (CPU build, real NMS)" "$PY" "$APP/scripts/deploy/check_torch.py" --expect-cpu
+cat "$OUT/last.log"
 check "Python imports" "$PY" -c "import cv2, numpy, ultralytics, ncnn, pygame, requests, psutil"
 check "Picamera2 import" "$PY" -c "from picamera2 import Picamera2"
 check "Detection model present" "$PY" -c "
@@ -73,10 +80,21 @@ else
     skip "Speaker (--no-audio)"
 fi
 
-check "OCR models present" "$PY" -c "
+if [ "$EDITION" = full ]; then
+    check "OCR runtime and models present" "$PY" -c "
 import easyocr
 from basira.config import Config
 assert (Config.MODELS_DIR / 'easyocr' / 'arabic.pth').is_file()"
+    check "Depth runtime (LiteRT) and model present" "$PY" -c "
+from ai_edge_litert.interpreter import Interpreter
+from pathlib import Path; from basira.config import Config
+assert Path(Config.DEPTH_MODEL_PATH).is_file(), Config.DEPTH_MODEL_PATH"
+    check "Face models present" "$PY" -c "
+from pathlib import Path; from basira.config import Config
+for p in (Config.FACE_DETECTOR_MODEL_PATH, Config.FACE_RECOGNIZER_MODEL_PATH): assert Path(p).is_file(), p"
+else
+    skip "OCR, depth and faces (basira-core does not include them)"
+fi
 
 check "SOS database opens" "$PY" -c "
 from basira.services.sos import SosStore; from basira.config import Config

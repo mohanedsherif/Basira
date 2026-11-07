@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Run ON the Raspberry Pi, from the deployed app directory. Safe to run again.
 #
-#   bash scripts/deploy/setup_pi.sh              # packages, venv, Python dependencies, audio cache
-#   bash scripts/deploy/setup_pi.sh --service    # also install and enable the systemd service
+#   bash scripts/deploy/setup_pi.sh                        # basira-core: packages, venv, dependencies
+#   bash scripts/deploy/setup_pi.sh --edition full         # basira-full: also OCR and depth runtimes
+#   bash scripts/deploy/setup_pi.sh --edition core --service   # also install and enable systemd
+#   bash scripts/deploy/setup_pi.sh --fresh-venv           # first run over an older install
+#
+# Editions (see config/profiles/basira-*.env):
+#   core  CSI camera, YOLO detection, obstacle alerts, offline voice, API, SOS (dry run)
+#   full  core + OCR (EasyOCR), face recognition, depth runtime (off until validated)
 #
 # Layout (nothing outside ~/basira is changed except apt packages and the service file):
 #   ~/basira/app      code, replaced on every deploy
@@ -10,29 +16,67 @@
 #   ~/basira/data     faces, SOS database, audio cache: never touched by a deploy
 #   ~/basira/venv     native aarch64 Python environment
 #   ~/basira/.env     secrets and per-device settings (mode 600)
+#   ~/basira/edition  the installed edition (core or full), read by verify_pi.sh
+#
+# Package policy: only exact pins from deployment/requirements-pi-<os>[-core].lock, wheels only,
+# no dependency resolution on the Pi (--no-deps), torch/torchvision as one matched +cpu pair from
+# the PyTorch CPU index. Setup stops if the result is not consistent (pip check, check_torch.py).
 set -euo pipefail
 
 BASE="$HOME/basira"
+USER=${USER:-$(id -un)}     # unset in some non-login shells (containers, some sudo/cron contexts)
 APP="$BASE/app"
 VENV="$BASE/venv"
 INSTALL_SERVICE=false
-[ "${1:-}" = "--service" ] && INSTALL_SERVICE=true
+EDITION=core
+FRESH_VENV=false
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --service) INSTALL_SERVICE=true ;;
+        # Move an existing venv aside (never deleted) and build a clean one. Use it the first
+        # time over an older installation, whose leftover packages pip would otherwise keep.
+        --fresh-venv) FRESH_VENV=true ;;
+        --edition) EDITION=${2:-}; shift ;;
+        --edition=*) EDITION=${1#--edition=} ;;
+        *) echo "Unknown option $1"; sed -n '2,8p' "$0"; exit 2 ;;
+    esac
+    shift
+done
 
 say()  { printf '\n== %s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+case "$EDITION" in core|full) ;; *) fail "--edition must be core or full (got '$EDITION')" ;; esac
+PROFILE="basira-$EDITION"
 [ -f "$APP/requirements-pi.txt" ] || fail "run scripts/deploy/deploy_pi.sh first: $APP/requirements-pi.txt is missing"
+[ -f "$APP/config/profiles/$PROFILE.env" ] || fail "profile $APP/config/profiles/$PROFILE.env is missing"
 
-say "Checking the device"
+say "Checking the device (edition: $EDITION)"
 ARCH=$(uname -m)
 [ "$ARCH" = "aarch64" ] || fail "need 64-bit Raspberry Pi OS (uname -m says $ARCH)"
 MODEL=$(tr -d '\0' </proc/device-tree/model 2>/dev/null || echo unknown)
 echo "Device: $MODEL"
 case "$MODEL" in *"Raspberry Pi"*) ;; *) echo "WARNING: this does not report as a Raspberry Pi" ;; esac
-. /etc/os-release
+# BASIRA_OS_RELEASE: tests point this at a fake file; on the Pi it is always /etc/os-release.
+. "${BASIRA_OS_RELEASE:-/etc/os-release}"
 echo "OS: $PRETTY_NAME   Python: $(python3 --version)"
 FREE_GB=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
 [ "$FREE_GB" -ge 4 ] || fail "only ${FREE_GB} GB free; need at least 4 GB"
+SUFFIX=""; [ "$EDITION" = core ] && SUFFIX="-core"
+LOCK="$APP/deployment/requirements-pi-${VERSION_CODENAME:-none}${SUFFIX}.lock"
+# No unpinned fallback: resolving on the device is how torch and torchvision ended up mismatched.
+[ -f "$LOCK" ] || fail "no lock file for ${VERSION_CODENAME:-this OS} ($LOCK). Supported: bookworm, trixie.
+       Create one on the PC with scripts/deploy/pi_locks.py rather than installing unpinned packages."
+
+say "Checking for system PyTorch packages"
+# The venv sees system site-packages (needed for Picamera2). A torch or torchvision from apt
+# would sit next to the pip ones and can be picked up if a pip install fails half-way.
+CONFLICTS=$(dpkg-query -W -f='${Package} ${Status}\n' 'python3-torch*' 2>/dev/null | awk '/ installed$/{print $1}' || true)
+if [ -n "$CONFLICTS" ]; then
+    fail "apt packages that would mix with the venv's PyTorch are installed: $(echo $CONFLICTS)
+       Remove them first (this script will not do it for you): sudo apt remove $(echo $CONFLICTS)"
+fi
+echo "None installed."
 
 say "Installing system packages"
 sudo apt-get update -qq
@@ -43,6 +87,11 @@ sudo apt-get install -y --no-install-recommends \
 
 say "Creating the Python environment"
 # --system-site-packages exposes the apt Picamera2, libcamera and gpiozero to the venv.
+if $FRESH_VENV && [ -e "$VENV" ]; then
+    OLD="$VENV.previous-$(date +%Y%m%d_%H%M%S)"
+    mv "$VENV" "$OLD"
+    echo "Moved the existing environment to $OLD (delete it yourself once the new one works)"
+fi
 if [ ! -x "$VENV/bin/python" ]; then
     python3 -m venv --system-site-packages "$VENV"
 fi
@@ -54,23 +103,42 @@ export PIP_TIMEOUT=60 PIP_RETRIES=10 PIP_RESUME_RETRIES=20
 # Picamera2's compiled parts are built against the system NumPy; a different pip NumPy in
 # the venv breaks them with "numpy.dtype size changed". Pin the venv to the system version.
 SYSTEM_NUMPY=$(/usr/bin/python3 -c 'import numpy; print(numpy.__version__)' 2>/dev/null || true)
-CONSTRAINTS="$BASE/constraints.txt"
-: >"$CONSTRAINTS"
-[ -n "$SYSTEM_NUMPY" ] && echo "numpy==$SYSTEM_NUMPY" >>"$CONSTRAINTS"
-# OpenCV 4.12 and newer need NumPy 2, which Bookworm does not have.
-case "$SYSTEM_NUMPY" in 1.*) echo "opencv-python<4.12" >>"$CONSTRAINTS" ;; esac
-echo "Constraints: $(tr '\n' ' ' <"$CONSTRAINTS")"
-LOCK="$APP/deployment/requirements-pi-${VERSION_CODENAME:-none}.lock"
-if [ -f "$LOCK" ]; then
-    echo "Using $LOCK"
-    "$VENV/bin/python" -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
-        --constraint "$CONSTRAINTS" -r "$LOCK"
-else
-    echo "No lock file for ${VERSION_CODENAME:-this OS}; resolving requirements-pi.txt"
-    "$VENV/bin/python" -m pip install --constraint "$CONSTRAINTS" -r "$APP/requirements-pi.txt"
+[ -n "$SYSTEM_NUMPY" ] || fail "python3-numpy is not importable by the system Python (Picamera2 needs it)"
+echo "Using $LOCK with system NumPy $SYSTEM_NUMPY"
+# --no-deps: the lock is complete (checked with pi_locks.py), so pip must not add anything.
+# --only-binary: never compile on the Pi; a source build could link against the wrong torch.
+"$VENV/bin/python" -m pip install --no-deps --only-binary=:all: \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    -r "$LOCK" "numpy==$SYSTEM_NUMPY"
+if [ "$EDITION" = full ]; then
+    # EasyOCR wants opencv-python-headless, which would overwrite the main OpenCV.
+    "$VENV/bin/python" -m pip install --no-deps --only-binary=:all: "easyocr==1.7.2"
 fi
 
-"$VENV/bin/python" -m pip install --no-deps "easyocr==1.7.2"
+say "Checking the installed packages are consistent"
+"$VENV/bin/python" -m pip check >"$BASE/pip-check.txt" 2>&1 || true
+# Only problems in packages this script installed count. Known and harmless: EasyOCR's
+# opencv-python-headless (opencv-python provides cv2) and ninja (build-time only).
+"$VENV/bin/python" - "$LOCK" "$BASE/pip-check.txt" <<'PY' || fail "pip check found inconsistent packages (see $BASE/pip-check.txt)"
+import re, sys
+lock, report = sys.argv[1], sys.argv[2]
+norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+ours = {norm(l.split("==")[0]) for l in open(lock) if "==" in l and not l.startswith("#")}
+ours |= {"easyocr", "numpy"}
+ignored = re.compile(r"^easyocr \S+ requires (opencv-python-headless|ninja),")
+bad = [l for l in open(report).read().splitlines()
+       if l.split() and norm(l.split()[0]) in ours and not ignored.match(l)]
+print("\n".join(bad) or "pip check: no problems in Basira's packages")
+sys.exit(1 if bad else 0)
+PY
+# Two OpenCV distributions share the cv2 module and overwrite each other's files. EasyOCR and
+# older installs pull opencv-python-headless; Basira's lock has opencv-python only.
+EXTRA_CV=$("$VENV/bin/python" -m pip list --format=freeze 2>/dev/null \
+    | grep -iE '^opencv-(python-headless|contrib-python|contrib-python-headless)==' || true)
+[ -z "$EXTRA_CV" ] || fail "a second OpenCV is installed in $VENV: $(echo $EXTRA_CV)
+       Rerun with --fresh-venv to rebuild the environment cleanly."
+"$VENV/bin/python" "$APP/scripts/deploy/check_torch.py" --expect-cpu \
+    || fail "PyTorch and torchvision are not a working CPU pair (see above). Nothing was started."
 
 say "Preparing data directories"
 mkdir -p "$BASE/data" "$BASE/models" "$BASE/backups"
@@ -82,6 +150,7 @@ if [ ! -f "$BASE/.env" ]; then
     echo "Created $BASE/.env with a new API token. Telegram stays off until you edit it."
 fi
 chmod 600 "$BASE/.env"
+echo "$EDITION" >"$BASE/edition"
 
 say "Checking group membership"
 for group in video audio gpio render; do
@@ -92,14 +161,15 @@ for group in video audio gpio render; do
 done
 
 say "Synthesising the fixed voice phrases"
-BASIRA_PROFILE=pi BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE/models" BASIRA_ENV_FILE="$BASE/.env" \
+BASIRA_PROFILE=$PROFILE BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE/models" BASIRA_ENV_FILE="$BASE/.env" \
     PYTHONPATH="$APP/src" "$VENV/bin/python" -m basira.speech.voice --prewarm \
     || echo "WARNING: prewarm failed; phrases will be synthesised on first use"
 
 if $INSTALL_SERVICE; then
-    say "Installing the systemd service"
+    say "Installing the systemd service ($PROFILE)"
     sudo loginctl enable-linger "$USER"     # audio session without anyone logged in
     sed -e "s|__USER__|$USER|g" -e "s|__UID__|$(id -u)|g" -e "s|__HOME__|$HOME|g" \
+        -e "s|__PROFILE__|$PROFILE|g" \
         "$APP/deployment/basira.service" \
         | sudo tee /etc/systemd/system/basira.service >/dev/null
     sudo systemctl daemon-reload
@@ -107,4 +177,4 @@ if $INSTALL_SERVICE; then
     echo "Enabled. Start it with: sudo systemctl start basira"
 fi
 
-say "Done. Next: bash scripts/deploy/verify_pi.sh"
+say "Done ($PROFILE). Next: bash scripts/deploy/verify_pi.sh"

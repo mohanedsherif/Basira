@@ -1,4 +1,5 @@
-# Installed by scripts/deploy/setup_pi.sh, which replaces __USER__, __UID__ and __HOME__.
+# Installed by scripts/deploy/setup_pi.sh, which replaces __USER__, __UID__, __HOME__ and
+# __PROFILE__ (basira-core or basira-full).
 [Unit]
 Description=Basira smart glasses
 After=sound.target network.target
@@ -12,7 +13,7 @@ User=__USER__
 SupplementaryGroups=video audio gpio render
 WorkingDirectory=__HOME__/basira/app
 EnvironmentFile=-__HOME__/basira/.env
-Environment=BASIRA_PROFILE=pi
+Environment=BASIRA_PROFILE=__PROFILE__
 Environment=BASIRA_RUNTIME_DIR=__HOME__/basira/data
 Environment=BASIRA_MODELS_DIR=__HOME__/basira/models
 Environment=PYTHONPATH=__HOME__/basira/app/src

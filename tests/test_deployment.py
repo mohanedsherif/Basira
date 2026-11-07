@@ -38,6 +38,25 @@ esac
 """
 
 
+VOICE_EN = "piper/en_US-lessac-medium.onnx"
+
+
+def write_fake_models(models_root, edition, version=b"v1"):
+    """Small files that pass build_release's structural checks for every model of an edition."""
+    for model in build_release.models_for(edition):
+        for relative in model.files:
+            path = models_root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if relative.endswith(".param"):
+                path.write_bytes(build_release.NCNN_PARAM_MAGIC + b"\n" + version)
+            elif relative.endswith(".json"):
+                path.write_text('{"audio": {"sample_rate": 22050}}', encoding="utf-8")
+            elif relative.endswith(".yaml"):
+                path.write_text("names: {0: person}\n", encoding="utf-8")
+            else:
+                path.write_bytes(version * 2048)
+
+
 def executable(path, text):
     path.write_text(text, encoding="utf-8", newline="\n")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -60,8 +79,7 @@ def world(tmp_path, root):
     (project / "requirements-pi.txt").write_text("numpy\n", encoding="utf-8")
     (project / ".env.example").write_text("BASIRA_API_TOKEN=\n", encoding="utf-8")
     (project / ".env").write_text("BASIRA_TELEGRAM_BOT_TOKEN=do-not-copy-me\n", encoding="utf-8")
-    (project / "models").mkdir()
-    (project / "models" / "yolo11n.pt").write_bytes(b"weights-v1")
+    write_fake_models(project / "models", "core")
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -92,8 +110,11 @@ def test_first_deploy_installs_and_verifies(world):
     assert done.returncode == 0, done.stdout + done.stderr
     assert "All files match" in done.stdout
     assert (home / "basira/app/src/basira/app.py").read_text() == "print('v1')\n"
-    assert (home / "basira/models/yolo11n.pt").read_bytes() == b"weights-v1"
+    assert (home / "basira/models" / VOICE_EN).read_bytes() == b"v1" * 2048
     assert (home / "basira/app/MANIFEST.sha256").exists()
+    # Release metadata survives the stale-file cleanup because the manifests list it.
+    assert "edition=core" in (home / "basira/app/RELEASE").read_text()
+    assert (home / "basira/models/MODEL_MANIFEST.json").exists()
 
 
 @needs_bash
@@ -228,7 +249,7 @@ def test_scripts_use_unix_line_endings(root, name):
 
 def test_service_file_is_complete(root):
     text = (root / "deployment/basira.service").read_text(encoding="utf-8")
-    for needle in ("Type=notify", "WatchdogSec=", "Restart=on-failure", "BASIRA_PROFILE=pi",
+    for needle in ("Type=notify", "WatchdogSec=", "Restart=on-failure", "BASIRA_PROFILE=__PROFILE__",
                    "EnvironmentFile=", "__USER__", "__HOME__", "MemoryMax=", "XDG_RUNTIME_DIR=/run/user/__UID__"):
         assert needle in text
 

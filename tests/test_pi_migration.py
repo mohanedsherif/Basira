@@ -1,0 +1,497 @@
+"""Raspberry Pi migration safeguards.
+
+F3  check_torch.py proves torch and torchvision are one matched, working pair, and setup_pi.sh
+    refuses installs that could mix packages (apt torch, unpinned resolution).
+F7  build_release.py refuses a release whose mandatory YOLO or Piper files are unusable.
+    The two editions (basira-core, basira-full) and their lock files stay consistent.
+
+Everything here runs on Windows. None of it shows that anything works on a Raspberry Pi.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+from packaging.requirements import Requirement
+
+import build_release
+import check_torch
+import pi_locks
+from basira import env as basira_env
+from basira.config import Config
+from test_deployment import BASH, needs_bash, executable, posix, write_fake_models
+
+
+# ── F3: torch / torchvision pairing ───────────────────────────────────────────
+
+@pytest.mark.parametrize("torch_v,vision_v", [
+    ("2.12.1+cpu", "0.27.1+cpu"),
+    ("2.12.1", "0.27.1"),
+    ("2.5.1+cpu", "0.20.1+cpu"),
+    ("2.0.0", "0.15.2"),
+    ("2.12.1+cu130", "0.27.1+cu130"),
+])
+def test_released_pairs_are_accepted(torch_v, vision_v):
+    assert check_torch.pair_problems(torch_v, vision_v) == []
+
+
+@pytest.mark.parametrize("torch_v,vision_v,needle", [
+    ("2.12.1+cpu", "0.26.0+cpu", "does not belong"),     # torch upgraded, torchvision left behind
+    ("2.12.1+cpu", "0.27.1", "build tags differ"),       # torch from the CPU index, torchvision from PyPI
+    ("2.12.1", "0.27.1+cpu", "build tags differ"),
+    ("2.12.1+cpu", "0.27.1+cu130", "build tags differ"),
+    ("3.0.0", "0.27.1", "outside the 2.x series"),
+])
+def test_mismatched_pairs_are_refused(torch_v, vision_v, needle):
+    assert any(needle in p for p in check_torch.pair_problems(torch_v, vision_v))
+
+
+def test_split_version():
+    assert check_torch.split_version("2.12.1+cpu") == ((2, 12, 1), "cpu")
+    assert check_torch.split_version("0.27.1") == ((0, 27, 1), "")
+    assert check_torch.split_version("2.13.0rc1") == ((2, 13, 0), "")
+
+
+def fake_dist(site, name, version):
+    info = site / f"{name}-{version}.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+
+
+def test_two_installed_copies_are_both_found(tmp_path):
+    """A pip torchvision in the venv and an apt one in dist-packages: the mix behind the nms error."""
+    venv, system = tmp_path / "venv", tmp_path / "dist-packages"
+    fake_dist(venv, "torchvision", "0.27.1+cpu")
+    fake_dist(system, "torchvision", "0.21.0")
+    copies = check_torch.installed_copies("torchvision", [str(venv), str(system)])
+    assert sorted(v for v, _ in copies) == ["0.21.0", "0.27.1+cpu"]
+
+
+def test_duplicate_versions_are_a_problem(monkeypatch):
+    copies = {"torch": [("2.12.1+cpu", "/venv")],
+              "torchvision": [("0.27.1+cpu", "/venv"), ("0.21.0", "/usr/lib/python3/dist-packages")]}
+    monkeypatch.setattr(check_torch, "installed_copies", lambda name, paths=None: copies[name])
+    report = check_torch.check()
+    assert any("installed 2 times" in p for p in report["problems"])
+
+
+def test_broken_torchvision_import_is_reported(monkeypatch):
+    """What `operator torchvision::nms does not exist` looks like to the checker."""
+    monkeypatch.setattr(check_torch, "installed_copies", lambda name, paths=None: [("1", "/venv")])
+    real_import = __import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "torchvision":
+            raise RuntimeError("operator torchvision::nms does not exist")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.__import__", fake_import)
+    monkeypatch.delitem(sys.modules, "torchvision", raising=False)
+    report = check_torch.check()
+    assert any("torchvision::nms does not exist" in p for p in report["problems"])
+
+
+torch_installed = pytest.mark.skipif(
+    not all(check_torch.installed_copies(n) for n in ("torch", "torchvision")),
+    reason="torch/torchvision not installed")
+
+
+@torch_installed
+def test_this_environment_passes_and_nms_really_runs():
+    report = check_torch.check()
+    assert report["problems"] == [], report
+    assert report["nms_keep"] == [0, 2]
+
+
+@torch_installed
+def test_expect_cpu_matches_the_installed_build():
+    import torch
+    report = check_torch.check(expect_cpu=True)
+    cuda_problems = [p for p in report["problems"] if "CUDA" in p]
+    assert bool(cuda_problems) == bool(torch.version.cuda)
+
+
+@torch_installed
+def test_torch_loaded_from_outside_the_venv_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(check_torch, "in_virtualenv", lambda: True)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "some-other-venv"))
+    report = check_torch.check()
+    assert any("outside the virtual environment" in p for p in report["problems"])
+
+
+@torch_installed
+def test_cli_exit_code_and_json(root):
+    out = subprocess.run([sys.executable, str(root / "scripts/deploy/check_torch.py"), "--json"],
+                         capture_output=True, text=True, timeout=120)
+    report = json.loads(out.stdout)
+    assert out.returncode == (1 if report["problems"] else 0)
+    assert report["torch_version"] and report["torchvision_version"]
+
+
+# ── F7: mandatory models in the release ───────────────────────────────────────
+
+def make_repo(tmp_path, edition="full"):
+    repo = tmp_path / "repo"
+    (repo / "src" / "basira").mkdir(parents=True)
+    (repo / "src" / "basira" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    write_fake_models(repo / "models", edition)
+    return repo
+
+
+@pytest.mark.parametrize("edition", build_release.EDITIONS)
+def test_complete_models_build(tmp_path, edition):
+    repo = make_repo(tmp_path, edition)
+    _, count, manifest = build_release.build(tmp_path / "out", edition, root=repo)
+    assert manifest["edition"] == edition and count == len(manifest["files"])
+
+
+@pytest.mark.parametrize("relative,damage,why", [
+    ("exported/yolo11n/yolo11n_416_ncnn_model/model.ncnn.bin", "delete", "missing"),
+    ("exported/yolo11n/yolo11n_416_ncnn_model/metadata.yaml", "delete", "missing"),
+    ("exported/yolo11n/yolo11n_320_ncnn_model/model.ncnn.param", "garbage", "not an NCNN .param"),
+    ("exported/yolo11n/yolo11n_320_ncnn_model/model.ncnn.bin", "pointer", "Git LFS pointer"),
+    ("piper/en_US-lessac-medium.onnx", "delete", "missing"),
+    ("piper/ar_JO-kareem-medium.onnx", "empty", "empty"),
+    ("piper/ar_JO-kareem-medium.onnx.json", "garbage", "not valid JSON"),
+])
+@pytest.mark.parametrize("edition", build_release.EDITIONS)
+def test_unusable_mandatory_yolo_or_piper_file_stops_the_build(tmp_path, edition, relative, damage, why):
+    repo = make_repo(tmp_path, edition)
+    path = repo / "models" / relative
+    if damage == "delete":
+        path.unlink()
+    elif damage == "empty":
+        path.write_bytes(b"")
+    elif damage == "pointer":
+        path.write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:abc\n")
+    else:
+        path.write_bytes(b"\x00garbage")
+    with pytest.raises(SystemExit, match=why):
+        build_release.build(tmp_path / "out", edition, root=repo)
+    assert not (tmp_path / "out").exists()      # nothing half-built is left to deploy
+
+
+def test_full_edition_requires_its_feature_models(tmp_path):
+    repo = make_repo(tmp_path, "full")
+    (repo / "models" / "easyocr" / "arabic.pth").unlink()
+    with pytest.raises(SystemExit, match="OCR"):
+        build_release.build(tmp_path / "out", "full", root=repo)
+
+
+def test_core_edition_does_not_need_or_ship_feature_models(tmp_path):
+    repo = make_repo(tmp_path, "core")
+    build_release.build(tmp_path / "out", "core", root=repo)
+    shipped = {p.relative_to(tmp_path / "out" / "models").as_posix()
+               for p in (tmp_path / "out" / "models").rglob("*") if p.is_file()}
+    assert not any(s.startswith(("easyocr/", "face_", "midas")) for s in shipped)
+
+
+def test_optional_validation_model_may_be_absent(tmp_path, capsys):
+    repo = make_repo(tmp_path, "full")
+    for f in build_release._ncnn("yolo11n_224"):
+        (repo / "models" / f).unlink()
+    build_release.build(tmp_path / "out", "full", root=repo)
+    assert "yolo11n_224_ncnn not included" in capsys.readouterr().out
+
+
+def test_model_manifest_matches_the_shipped_files(tmp_path):
+    repo = make_repo(tmp_path, "full")
+    _, _, manifest = build_release.build(tmp_path / "out", "full", root=repo)
+    models_out = tmp_path / "out" / "models"
+    for entry in manifest["files"]:
+        assert entry["sha256"] == build_release.sha256(models_out / entry["path"])
+        assert entry["bytes"] == (models_out / entry["path"]).stat().st_size
+        assert entry["feature"]
+    listed = (models_out / "MANIFEST.sha256").read_text().splitlines()
+    assert any(line.endswith("  MODEL_MANIFEST.json") for line in listed)
+    assert any(line.endswith("  RELEASE") for line in (tmp_path / "out/app/MANIFEST.sha256").read_text().splitlines())
+
+
+@pytest.mark.parametrize("edition", build_release.EDITIONS)
+def test_this_repository_has_every_mandatory_model(root, edition):
+    _, problems, _ = build_release.check_models(root / "models", edition)
+    assert problems == []
+
+
+def test_unused_models_are_not_shipped():
+    shipped = {f for m in build_release.MODELS for f in m.files}
+    for excluded in ("yolo11n.pt", "midas_v21_small_256.onnx", "yolo26n.pt"):
+        assert excluded not in shipped
+    assert not any(f.endswith(("model_ncnn.py", ".onnx")) and "exported/" in f for f in shipped)
+
+
+def test_pi_profile_does_not_load_the_unshipped_pt_model(root):
+    pi = basira_env.parse_env_file(root / "config/profiles/pi.env")
+    shipped = {f for m in build_release.MODELS for f in m.files}
+    for key in ("BASIRA_MODEL_PATH", "BASIRA_FALLBACK_MODEL_PATH"):
+        directory = pi[key].removeprefix("models/")
+        assert f"{directory}/model.ncnn.bin" in shipped, key
+
+
+# ── lock files ────────────────────────────────────────────────────────────────
+
+TARGET = pi_locks.TARGETS["trixie"]
+
+
+@pytest.mark.parametrize("filename,ok", [
+    ("torch-2.12.1+cpu-cp313-cp313-manylinux_2_28_aarch64.whl", True),
+    ("ai_edge_litert-2.3.0-cp313-cp313-manylinux_2_27_aarch64.whl", True),
+    ("requests-2.34.2-py3-none-any.whl", True),
+    ("shapely-2.2.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", True),
+    ("x-1.0-cp312-abi3-manylinux_2_28_aarch64.whl", True),
+    ("torch-2.12.1+cpu-cp313-cp313t-manylinux_2_28_aarch64.whl", False),   # free-threaded
+    ("x-1.0-cp313-cp313-manylinux_2_45_aarch64.whl", False),                # glibc too new
+    ("x-1.0-cp313-cp313-manylinux_2_28_x86_64.whl", False),
+    ("x-1.0-cp312-cp312-manylinux_2_28_aarch64.whl", False),
+    ("x-1.0.tar.gz", False),
+])
+def test_wheel_matching(filename, ok):
+    assert pi_locks.wheel_matches(filename, TARGET) is ok
+
+
+def fake_fetch(table):
+    def fetch(name, version):
+        wheel, requires_python, deps = table[name]
+        return pi_locks.WheelInfo(wheel, requires_python, deps)
+    return fetch
+
+
+def test_a_closed_lock_passes():
+    pins = {"app": "1.0", "lib": "2.0"}
+    fetch = fake_fetch({"app": ("app.whl", ">=3.10", ["lib>=2", "numpy>=1.23"]),
+                        "lib": ("lib.whl", None, ['colorama; sys_platform == "win32"'])})
+    assert pi_locks.check_lock(pins, ["app"], TARGET, fetch) == []
+
+
+@pytest.mark.parametrize("table,needle", [
+    ({"app": ("app.whl", None, ["lib"])}, "lib is needed but not pinned"),
+    ({"app": (None, None, [])}, "no Linux aarch64 wheel"),
+    ({"app": ("app.whl", "<3.11", [])}, "Requires-Python <3.11 excludes 3.13"),      # backports-strenum 1.3.1
+    ({"app": ("app.whl", None, ["numpy>=2.3"])}, "system NumPy is 2.2.4"),
+])
+def test_lock_problems_are_found(table, needle):
+    problems = pi_locks.check_lock({"app": "1.0"}, ["app"], TARGET, fake_fetch(table))
+    assert any(needle in p for p in problems), problems
+
+
+def test_pin_outside_a_dependency_range_is_found():
+    fetch = fake_fetch({"app": ("a.whl", None, ["lib>=3"]), "lib": ("l.whl", None, [])})
+    problems = pi_locks.check_lock({"app": "1", "lib": "2.0"}, ["app"], TARGET, fetch)
+    assert any("requires lib>=3" in p for p in problems)
+
+
+def test_unneeded_pin_is_found():
+    fetch = fake_fetch({"app": ("a.whl", None, []), "extra": ("e.whl", None, [])})
+    problems = pi_locks.check_lock({"app": "1", "extra": "1"}, ["app"], TARGET, fetch)
+    assert any("not needed by any root: extra" in p for p in problems)
+
+
+def test_markers_are_evaluated_for_the_pi_not_this_pc():
+    reqs = pi_locks.active_requirements(
+        ['numpy>=1.26; python_version >= "3.12"', 'pywin32; sys_platform == "win32"',
+         'nvidia-x; platform_machine == "x86_64"', 'thing; extra == "docs"', "always"],
+        pi_locks.TARGETS["bookworm"])
+    assert [r.name for r in reqs] == ["always"]
+
+
+def test_core_lock_is_derived_from_the_full_one():
+    full = {"app": "1", "lib": "2", "ocr": "3"}
+    fetch = fake_fetch({"app": ("a.whl", None, ["lib"]), "lib": ("l.whl", None, []), "ocr": ("o.whl", None, [])})
+    original = pi_locks.CORE_ROOTS
+    try:
+        pi_locks.CORE_ROOTS = ["app"]
+        text = pi_locks.derive_core(full, ["# full header", "# ocr is pinned for a reason"], TARGET, fetch)
+    finally:
+        pi_locks.CORE_ROOTS = original
+    assert "app==1\nlib==2\n" in text and "ocr==" not in text
+    assert "ocr is pinned" not in text      # header notes about dropped packages go too
+
+
+@pytest.mark.parametrize("codename", sorted(pi_locks.TARGETS))
+def test_committed_core_lock_is_a_subset_of_the_full_lock(codename):
+    core, _ = pi_locks.read_lock(pi_locks.lock_path(codename, "core"))
+    full, _ = pi_locks.read_lock(pi_locks.lock_path(codename, "full"))
+    assert core and set(core) < set(full)
+    assert all(full[name] == version for name, version in core.items())
+    for heavy in ("scikit-image", "ai-edge-litert", "edge-tts", "shapely"):
+        assert heavy not in core and heavy in full
+
+
+@pytest.mark.parametrize("codename", sorted(pi_locks.TARGETS))
+@pytest.mark.parametrize("edition", ["core", "full"])
+def test_locks_pin_a_matched_cpu_torch_pair_and_no_numpy(codename, edition):
+    pins, _ = pi_locks.read_lock(pi_locks.lock_path(codename, edition))
+    assert pins["torch"].endswith("+cpu") and pins["torchvision"].endswith("+cpu")
+    assert check_torch.pair_problems(pins["torch"], pins["torchvision"]) == []
+    assert "numpy" not in pins
+    assert not any(name.startswith("nvidia-") and name != "nvidia-ml-py" for name in pins)
+
+
+def test_edition_roots_cover_the_requirement_files(root):
+    declared = set()
+    for name in ("requirements.txt", "requirements-pi.txt"):
+        for line in (root / name).read_text(encoding="utf-8").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line and not line.startswith(("-", "--")):
+                declared.add(pi_locks.canonicalize_name(Requirement(line).name))
+    roots = {pi_locks.canonicalize_name(r) for r in pi_locks.EDITIONS["full"]}
+    assert declared - pi_locks.SYSTEM_PACKAGES <= roots
+
+
+# ── profiles ──────────────────────────────────────────────────────────────────
+
+def project(tmp_path, profiles):
+    (tmp_path / "config" / "profiles").mkdir(parents=True)
+    for name, text in profiles.items():
+        (tmp_path / "config" / "profiles" / f"{name}.env").write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_profile_extends_its_base(tmp_path):
+    root = project(tmp_path, {"pi": "A=base\nB=base\n", "edition": "BASIRA_PROFILE_EXTENDS=pi\nB=own\n"})
+    assert basira_env.profile_values(root, "edition") == {"A": "base", "B": "own"}
+
+
+def test_profile_inheritance_loop_is_an_error(tmp_path):
+    root = project(tmp_path, {"a": "BASIRA_PROFILE_EXTENDS=b\n", "b": "BASIRA_PROFILE_EXTENDS=a\n"})
+    with pytest.raises(ValueError, match="loop"):
+        basira_env.profile_values(root, "a")
+
+
+def test_unknown_profile_fails_validation(monkeypatch):
+    monkeypatch.setattr(Config, "PROFILE", "basira-cor")
+    assert any("basira-cor" in p for p in Config.validate())
+
+
+FLAGS = ["CAMERA_BACKEND", "MODEL_PATH", "API_ENABLED", "SOS_DRY_RUN", "OCR_ENABLED", "FACE_RECOGNITION",
+         "DEPTH_ESTIMATION", "SCENE_VLM_ENABLED", "COLOR_DETECTION", "CURRENCY_DETECTION",
+         "EMOTION_DETECTION", "TTS_ALLOW_CLOUD"]
+
+
+def edition_config(root, profile):
+    code = ("import json; from basira.config import Config; "
+            f"print(json.dumps({{k: str(getattr(Config, k)) for k in {FLAGS!r}}}))")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BASIRA_")}
+    env.update(BASIRA_PROFILE=profile, PYTHONPATH=str(root / "src"), BASIRA_ENV_FILE="none")
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@pytest.mark.parametrize("profile", ["basira-core", "basira-full"])
+def test_editions_keep_the_pi_base_and_unreliable_features_off(root, profile):
+    cfg = edition_config(root, profile)
+    assert cfg["CAMERA_BACKEND"] == "picamera2"
+    assert cfg["MODEL_PATH"].replace("\\", "/").endswith("yolo11n_416_ncnn_model")
+    assert cfg["API_ENABLED"] == "True" and cfg["SOS_DRY_RUN"] == "True"
+    for unreliable in ("CURRENCY_DETECTION", "EMOTION_DETECTION", "COLOR_DETECTION",
+                       "DEPTH_ESTIMATION", "SCENE_VLM_ENABLED", "TTS_ALLOW_CLOUD"):
+        assert cfg[unreliable] == "False", unreliable
+
+
+def test_core_turns_off_what_it_does_not_install(root):
+    cfg = edition_config(root, "basira-core")
+    assert cfg["OCR_ENABLED"] == "False" and cfg["FACE_RECOGNITION"] == "False"
+
+
+def test_full_turns_on_ocr_and_faces(root):
+    cfg = edition_config(root, "basira-full")
+    assert cfg["OCR_ENABLED"] == "True" and cfg["FACE_RECOGNITION"] == "True"
+
+
+def test_every_feature_module_is_still_in_the_code(root):
+    for module in ("currency_detector", "emotion_detector", "depth_estimator", "ocr_reader",
+                   "face_recognizer", "color_detector", "scene_describer"):
+        assert (root / "src/basira/perception" / f"{module}.py").is_file(), module
+
+
+# ── setup_pi.sh guards, run for real in a sandbox ─────────────────────────────
+
+@pytest.fixture
+def pi_sandbox(tmp_path, root):
+    home = tmp_path / "home"
+    app = home / "basira" / "app"
+    (app / "config" / "profiles").mkdir(parents=True)
+    (app / "deployment").mkdir()
+    (app / "scripts" / "deploy").mkdir(parents=True)
+    (app / "requirements-pi.txt").write_text("numpy\n", encoding="utf-8")
+    for edition in ("core", "full"):
+        (app / "config" / "profiles" / f"basira-{edition}.env").write_text("X=1\n", encoding="utf-8")
+    (app / "deployment" / "requirements-pi-trixie-core.lock").write_text("torch==2.12.1+cpu\n", encoding="utf-8")
+    script = app / "scripts" / "deploy" / "setup_pi.sh"
+    script.write_bytes((root / "scripts" / "deploy" / "setup_pi.sh").read_bytes())
+    os_release = tmp_path / "os-release"
+    os_release.write_text('PRETTY_NAME="Fake Trixie"\nVERSION_CODENAME=trixie\n', encoding="utf-8")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    executable(fake_bin / "uname", '#!/usr/bin/env bash\necho aarch64\n')
+    executable(fake_bin / "dpkg-query", '#!/usr/bin/env bash\nexit 0\n')
+    log = tmp_path / "privileged.log"
+    for tool in ("sudo", "apt-get"):     # must never be reached by the refusals under test
+        executable(fake_bin / tool, f'#!/usr/bin/env bash\necho "{tool} $*" >> "{posix(log)}"\nexit 1\n')
+
+    def run(*args):
+        env = {**os.environ, "HOME": posix(home), "BASIRA_OS_RELEASE": posix(os_release)}
+        command = f'export PATH="{posix(fake_bin)}:$PATH"; hash -r; bash "{posix(script)}" {" ".join(args)}'
+        return subprocess.run([BASH, "-c", command], env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60)
+    return types.SimpleNamespace(run=run, app=app, fake_bin=fake_bin, log=log)
+
+
+@needs_bash
+def test_setup_refuses_apt_pytorch(pi_sandbox):
+    executable(pi_sandbox.fake_bin / "dpkg-query",
+               "#!/usr/bin/env bash\necho 'python3-torch install ok installed'\n"
+               "echo 'python3-torchvision install ok installed'\n")
+    done = pi_sandbox.run()
+    assert done.returncode != 0
+    assert "python3-torch python3-torchvision" in done.stderr
+    assert not pi_sandbox.log.exists()       # refused before any apt or sudo call
+
+
+@needs_bash
+def test_setup_refuses_to_install_without_a_lock(pi_sandbox):
+    done = pi_sandbox.run("--edition", "full")      # only the core lock exists in the sandbox
+    assert done.returncode != 0 and "no lock file for trixie" in done.stderr
+    assert not pi_sandbox.log.exists()
+
+
+@needs_bash
+def test_setup_rejects_an_unknown_edition(pi_sandbox):
+    done = pi_sandbox.run("--edition", "everything")
+    assert done.returncode != 0 and "must be core or full" in done.stderr
+
+
+def test_setup_installs_only_pinned_wheels_and_gates_on_the_torch_check(root):
+    text = (root / "scripts/deploy/setup_pi.sh").read_text(encoding="utf-8")
+    install = text[text.index('-m pip install --no-deps --only-binary=:all:'):]
+    assert '-r "$LOCK"' in install[:300]
+    assert "check_torch.py\" --expect-cpu" in text and "pip check" in text
+    assert '-r "$APP/requirements-pi.txt"' not in text     # the old unpinned fallback is gone
+
+
+def test_verify_runs_the_torch_check(root):
+    text = (root / "scripts/deploy/verify_pi.sh").read_text(encoding="utf-8")
+    assert "check_torch.py\" --expect-cpu" in text
+
+
+# ── read-only first inspection ────────────────────────────────────────────────
+
+@needs_bash
+def test_readonly_inspection_parses(root):
+    done = subprocess.run([BASH, "-n", "scripts/deploy/pi_readonly_inspect.sh"], cwd=root,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_readonly_inspection_changes_nothing(root):
+    text = (root / "scripts/deploy/pi_readonly_inspect.sh").read_text(encoding="utf-8")
+    code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    for forbidden in ("sudo", "apt", "pip install", "rm ", "mv ", "cp ", "mkdir", "tee ", "systemctl start",
+                      "systemctl stop", "systemctl enable", "systemctl restart", "chmod", "chown", " > ", ">>"):
+        assert forbidden not in code, forbidden
+    assert b"\r\n" not in (root / "scripts/deploy/pi_readonly_inspect.sh").read_bytes()

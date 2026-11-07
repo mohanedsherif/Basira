@@ -1,47 +1,121 @@
 """
-Build the exact file set that goes to the Raspberry Pi, with a SHA-256 manifest.
+Build the exact file set that goes to the Raspberry Pi, with SHA-256 manifests.
 
 Files come from an allow-list, so virtual environments, datasets, caches, Windows binaries,
 face data and .env can never be included by accident. A secret scan refuses the release if a
 credential-looking value shows up in anything that would be sent.
 
-    python scripts/deploy/build_release.py --out dist/release [--with-faces-dir PATH]
+    python scripts/deploy/build_release.py --out dist/release [--edition core|full]
 
-Writes <out>/app (code) and <out>/models, each with a MANIFEST.sha256.
+Writes <out>/app (code) and <out>/models, each with a MANIFEST.sha256, plus
+<out>/models/MODEL_MANIFEST.json (size, checksum and owning feature of every model file).
+
+The code is the same for both editions: every feature stays in the release, switched by the
+profile. Only the models differ. The build FAILS when a mandatory model file of the chosen
+edition is missing, empty or structurally wrong, because a Pi without its detector or voice
+cannot warn anyone.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import shutil
+import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+EDITIONS = ("core", "full")
 
 APP_INCLUDE = [
     "src", "scripts/deploy", "scripts/benchmarks", "scripts/evaluation", "tests", "config", "deployment",
     ".env.example", "requirements.txt", "requirements-pi.txt", "pyproject.toml",
     "README.md", "docs/deployment.md",
 ]
-MODEL_INCLUDE = [
-    "yolo11n.pt",                                    # fallback of last resort
-    "exported/yolo11n/yolo11n_224_ncnn_model",
-    "exported/yolo11n/yolo11n_320_ncnn_model",
-    "exported/yolo11n/yolo11n_416_ncnn_model",
-    "midas_v21_small_256.tflite",
-    "midas_v21_small_256.onnx",
-    "face_detection_yunet_2023mar.onnx",
-    "face_recognition_sface_2021dec.onnx",
-    "easyocr/craft_mlt_25k.pth",
-    "easyocr/arabic.pth",
-    "piper/en_US-lessac-medium.onnx",
-    "piper/en_US-lessac-medium.onnx.json",
-    "piper/ar_JO-kareem-medium.onnx",
-    "piper/ar_JO-kareem-medium.onnx.json",
-]
+
+
+@dataclass(frozen=True)
+class ModelEntry:
+    name: str
+    feature: str
+    editions: tuple            # editions that ship it
+    required: bool             # build fails without it (in those editions)
+    files: tuple               # paths relative to models/
+
+
+def _ncnn(stem):
+    d = f"exported/yolo11n/{stem}_ncnn_model"
+    return (f"{d}/metadata.yaml", f"{d}/model.ncnn.param", f"{d}/model.ncnn.bin")
+
+
+MODELS = (
+    ModelEntry("yolo11n_416_ncnn", "object detection (production, BASIRA_MODEL_PATH)",
+               EDITIONS, True, _ncnn("yolo11n_416")),
+    ModelEntry("yolo11n_320_ncnn", "object detection (fallback, BASIRA_FALLBACK_MODEL_PATH)",
+               EDITIONS, True, _ncnn("yolo11n_320")),
+    ModelEntry("piper_en_US_lessac", "offline English voice",
+               EDITIONS, True, ("piper/en_US-lessac-medium.onnx", "piper/en_US-lessac-medium.onnx.json")),
+    ModelEntry("piper_ar_JO_kareem", "offline Arabic voice",
+               EDITIONS, True, ("piper/ar_JO-kareem-medium.onnx", "piper/ar_JO-kareem-medium.onnx.json")),
+    ModelEntry("easyocr_craft_arabic", "OCR (text detection + Arabic/English recognition)",
+               ("full",), True, ("easyocr/craft_mlt_25k.pth", "easyocr/arabic.pth")),
+    ModelEntry("yunet_sface", "face recognition",
+               ("full",), True, ("face_detection_yunet_2023mar.onnx", "face_recognition_sface_2021dec.onnx")),
+    ModelEntry("midas_v21_small_tflite", "depth estimation (LiteRT; feature off until validated)",
+               ("full",), True, ("midas_v21_small_256.tflite",)),
+    ModelEntry("yolo11n_224_ncnn", "validation only: speed comparison in run_pi_validation.sh",
+               ("full",), False, _ncnn("yolo11n_224")),
+)
+# Deliberately not shipped: yolo11n.pt (no Pi profile loads it; the NCNN 320 model is the
+# fallback), midas_v21_small_256.onnx (duplicate of the .tflite; only needed if LiteRT fails on
+# the Pi), yolo26n (not adopted), ONNX and INT8 exports (benchmarks; INT8 rejected for accuracy),
+# model_ncnn.py (an export-time example script).
+
+NCNN_PARAM_MAGIC = b"7767517"
+
+
+def model_problem(path):
+    """Why a model file is unusable, or None. Cheap structural checks, not a model load."""
+    if not path.is_file():
+        return "missing"
+    size = path.stat().st_size
+    if size == 0:
+        return "empty"
+    if path.name.endswith(".param"):
+        with open(path, "rb") as fh:
+            if not fh.read(len(NCNN_PARAM_MAGIC)) == NCNN_PARAM_MAGIC:
+                return "not an NCNN .param file"
+    elif path.suffix == ".json":
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return "not valid JSON"
+    elif path.suffix in (".bin", ".onnx", ".pth", ".tflite") and size < 1024:
+        return f"only {size} bytes (truncated, or a Git LFS pointer)"
+    return None
+
+
+def models_for(edition):
+    return [m for m in MODELS if edition in m.editions]
+
+
+def check_models(models_root, edition):
+    """(files to ship, problems with mandatory files, notes about optional files missing)."""
+    ship, problems, notes = [], [], []
+    for model in models_for(edition):
+        bad = [(f, model_problem(models_root / f)) for f in model.files]
+        bad = [(f, why) for f, why in bad if why]
+        if not bad:
+            ship.extend(model.files)
+        elif model.required:
+            problems += [f"{f}: {why} (needed for {model.feature})" for f, why in bad]
+        else:
+            notes.append(f"{model.name} not included: " + ", ".join(f"{f} {why}" for f, why in bad))
+    return ship, problems, notes
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".ipynb_checkpoints"}
 SKIP_SUFFIXES = {".pyc", ".pyo", ".log", ".tmp", ".dll", ".exe", ".pyd"}
 
@@ -104,14 +178,66 @@ def stage(source_root, entries, target, optional=False, scan=False):
     return len(lines)
 
 
-def main():
+def git_revision(root):
+    """'<commit>' or '<commit>+dirty', so a release can be traced to the code it came from."""
+    try:
+        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True,
+                             text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True,
+                               text=True, check=True).stdout.strip()
+        return rev + ("+dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def write_model_manifest(models_out, edition, revision):
+    by_file = {f: m for m in MODELS for f in m.files}
+    entries = []
+    for line in (models_out / "MANIFEST.sha256").read_text(encoding="utf-8").splitlines():
+        digest, relative = line.split("  ", 1)
+        model = by_file[relative]
+        entries.append({"path": relative, "bytes": (models_out / relative).stat().st_size,
+                        "sha256": digest, "model": model.name, "feature": model.feature,
+                        "required": model.required})
+    manifest = {"edition": edition, "profile": f"basira-{edition}", "source_revision": revision,
+                "total_bytes": sum(e["bytes"] for e in entries), "files": entries}
+    path = models_out / "MODEL_MANIFEST.json"
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return manifest
+
+
+def build(out, edition, root=ROOT):
+    models_root = root / "models"
+    ship, problems, notes = check_models(models_root, edition)
+    if problems:
+        raise SystemExit(f"Refusing to build the {edition} release: mandatory model files are unusable:\n  "
+                         + "\n  ".join(problems))
+    for note in notes:
+        print(f"  {note}")
+    app = [e for e in APP_INCLUDE if (root / e).exists()]
+    app_count = stage(root, app, out / "app", scan=True)
+    model_count = stage(models_root, ship, out / "models")
+    manifest = write_model_manifest(out / "models", edition, git_revision(root))
+    (out / "app" / "RELEASE").write_text(
+        f"edition={edition}\nprofile=basira-{edition}\nsource_revision={manifest['source_revision']}\n",
+        encoding="utf-8", newline="\n")
+    # Listed in the checksum manifests too: deploy_pi.sh removes files a manifest does not name.
+    for directory, name in ((out / "app", "RELEASE"), (out / "models", "MODEL_MANIFEST.json")):
+        with open(directory / "MANIFEST.sha256", "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(f"{sha256(directory / name)}  {name}\n")
+    return app_count, model_count, manifest
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=str(ROOT / "dist" / "release"))
-    args = ap.parse_args()
+    ap.add_argument("--edition", choices=EDITIONS, default="core")
+    args = ap.parse_args(argv)
     out = Path(args.out)
-    app = [e for e in APP_INCLUDE if (ROOT / e).exists()]
-    print(f"app: {stage(ROOT, app, out / 'app', scan=True)} files")
-    print(f"models: {stage(ROOT / 'models', MODEL_INCLUDE, out / 'models', optional=True)} files")
+    app_count, model_count, manifest = build(out, args.edition)
+    print(f"edition: {args.edition} (profile basira-{args.edition}), source {manifest['source_revision']}")
+    print(f"app: {app_count} files")
+    print(f"models: {model_count} files, {manifest['total_bytes'] / 2**20:.0f} MB")
     size = sum(f.stat().st_size for f in out.rglob('*') if f.is_file())
     print(f"{size / 2**20:.0f} MB in {out}")
 

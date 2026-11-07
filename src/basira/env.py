@@ -8,12 +8,33 @@ Profiles (BASIRA_PROFILE):
     dev         Mode A: Windows/Linux development, webcam or ESP32 stream, optional CUDA
     simulation  Mode B: recorded images/video, no hardware, no real alerts
     pi          Mode C: Raspberry Pi production, CSI camera, headless, NCNN, offline TTS
+    basira-core Raspberry Pi, essential features only (extends pi)
+    basira-full Raspberry Pi, core plus OCR and faces (extends pi)
+
+A profile file may name a base profile with BASIRA_PROFILE_EXTENDS=<name>; the base is loaded
+first and the profile's own values win.
 """
 
 import os
 from pathlib import Path
 
-PROFILES = ("dev", "simulation", "pi")
+PROFILES = ("dev", "simulation", "pi", "basira-core", "basira-full")
+EXTENDS_KEY = "BASIRA_PROFILE_EXTENDS"
+
+
+def profile_path(project_root, profile):
+    return Path(project_root) / "config" / "profiles" / f"{profile}.env"
+
+
+def profile_values(project_root, profile, _chain=()):
+    """Values of a profile file merged over its base profiles. Unknown profiles give {}."""
+    values = parse_env_file(profile_path(project_root, profile))
+    base = values.pop(EXTENDS_KEY, "").strip().lower()
+    if base:
+        if base in _chain or base == profile:
+            raise ValueError(f"profile inheritance loop: {' -> '.join((*_chain, profile, base))}")
+        values = {**profile_values(project_root, base, (*_chain, profile)), **values}
+    return values
 
 
 def parse_env_file(path):
@@ -55,7 +76,7 @@ def load_environment(project_root):
         profile = "pi" if _running_on_pi() else "dev"
     profile = profile.strip().lower()
 
-    merged = {**parse_env_file(root / "config" / "profiles" / f"{profile}.env"), **dotenv}
+    merged = {**profile_values(root, profile), **dotenv}
     for key, value in merged.items():
         os.environ.setdefault(key, value)
     os.environ["BASIRA_PROFILE"] = profile
