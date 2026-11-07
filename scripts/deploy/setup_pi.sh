@@ -98,6 +98,9 @@ fi
 # Slow or dropping Wi-Fi: wait longer and resume large wheels (torch, OpenCV) instead of failing.
 # Downloads that finished stay in pip's cache, so rerunning this script continues.
 export PIP_TIMEOUT=60 PIP_RETRIES=10 PIP_RESUME_RETRIES=20
+# Ignore pip configuration files: Raspberry Pi OS's /etc/pip.conf adds piwheels as an extra
+# index, and a user pip.conf could add others. Only PyPI and the PyTorch CPU index are used.
+export PIP_CONFIG_FILE=/dev/null
 "$VENV/bin/python" -m pip install --quiet --upgrade pip
 
 # Picamera2's compiled parts are built against the system NumPy; a different pip NumPy in

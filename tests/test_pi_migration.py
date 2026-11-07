@@ -495,3 +495,173 @@ def test_readonly_inspection_changes_nothing(root):
                       "systemctl stop", "systemctl enable", "systemctl restart", "chmod", "chown", " > ", ">>"):
         assert forbidden not in code, forbidden
     assert b"\r\n" not in (root / "scripts/deploy/pi_readonly_inspect.sh").read_bytes()
+
+
+def test_core_never_speaks_distances(root):
+    code = "from basira.config import Config; print(Config.DISTANCE_MODE)"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BASIRA_")}
+    env.update(BASIRA_PROFILE="basira-core", PYTHONPATH=str(root / "src"), BASIRA_ENV_FILE="none")
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == "off", out.stderr
+
+
+def test_inspection_masks_secrets_and_never_prints_env_files(root):
+    text = (root / "scripts/deploy/pi_readonly_inspect.sh").read_text(encoding="utf-8")
+    code = "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+    assert "mask <" in text                                  # pip.conf is shown only through mask()
+    for leak in ('cat "$HOME/basira/.env"', "cat ~/basira/.env", "printenv", "history", ".ssh/", "-o args"):
+        assert leak not in code, leak
+
+
+def test_setup_ignores_pip_configuration_files(root):
+    text = (root / "scripts/deploy/setup_pi.sh").read_text(encoding="utf-8")
+    assert "export PIP_CONFIG_FILE=/dev/null" in text
+
+
+# ── release archive and install_release.sh (Windows-friendly route, no SSH keys) ──
+
+def git_repo(tmp_path, edition="core", version=b"v1"):
+    """A committed miniature project, so build_release sees a clean revision."""
+    repo = tmp_path / f"repo-{version.decode()}"
+    (repo / "src" / "basira").mkdir(parents=True)
+    (repo / "src" / "basira" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "deployment").mkdir()
+    (repo / "deployment" / "requirements-pi-trixie-core.lock").write_text("torch==2.12.1+cpu\n", encoding="utf-8")
+    (repo / "deployment" / "requirements-pi-trixie.lock").write_text("torch==2.12.1+cpu\neasyocr==1\n",
+                                                                      encoding="utf-8")
+    (repo / "scripts" / "deploy").mkdir(parents=True)
+    (repo / "scripts" / "deploy" / "install_release.sh").write_bytes(
+        (Path(__file__).resolve().parents[1] / "scripts/deploy/install_release.sh").read_bytes())
+    write_fake_models(repo / "models", edition, version=version)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]):
+        subprocess.run(git + args, cwd=repo, check=True, capture_output=True)
+    return repo
+
+
+def build_archive(tmp_path, repo, edition="core"):
+    out = tmp_path / f"dist-{repo.name}" / "release"
+    build_release.build(out, edition, root=repo)
+    return build_release.write_archive(out, edition, root=repo)
+
+
+def test_archive_refuses_uncommitted_code(tmp_path):
+    repo = git_repo(tmp_path)
+    (repo / "src" / "basira" / "app.py").write_text("x = 2\n", encoding="utf-8")
+    out = tmp_path / "dist" / "release"
+    build_release.build(out, "core", root=repo)
+    with pytest.raises(SystemExit, match="commit the code first"):
+        build_release.write_archive(out, "core", root=repo)
+
+
+def test_archive_records_commit_pins_and_checksums(tmp_path):
+    import hashlib
+    import tarfile
+    repo = git_repo(tmp_path)
+    archive, digest, manifest = build_archive(tmp_path, repo)
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert manifest["source_commit"] == commit and "dirty" not in manifest["source_revision"]
+    assert archive.name == f"basira-core-{manifest['source_revision']}.tar.gz"
+    assert commit.startswith(manifest["source_revision"])
+    assert manifest["python_packages"] == {"trixie": {"torch": "2.12.1+cpu"}}     # core lock only
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+    assert (archive.parent / f"{archive.name}.sha256").read_text() == f"{digest}  {archive.name}\n"
+    with tarfile.open(archive) as tar:
+        names = tar.getnames()
+    top = archive.name[:-len(".tar.gz")]
+    assert f"{top}/RELEASE_MANIFEST.json" in names
+    assert f"{top}/app/scripts/deploy/install_release.sh" in names
+    assert all(n.startswith(top + "/") for n in names)
+    shipped = {n[len(f"{top}/models/"):] for n in names if n.startswith(f"{top}/models/")}
+    assert {f["path"] for f in manifest["model_files"]} <= shipped
+
+
+@pytest.fixture
+def pi_home(tmp_path):
+    """Fake Pi tools for install_release.sh; run(script, *args) runs it with HOME in the sandbox."""
+    home = tmp_path / "pihome"
+    home.mkdir()
+    fake_bin = tmp_path / "pibin"
+    fake_bin.mkdir()
+    executable(fake_bin / "uname", "#!/usr/bin/env bash\necho aarch64\n")
+    executable(fake_bin / "python3", "#!/usr/bin/env bash\necho 3.13\n")
+    executable(fake_bin / "dpkg-query", "#!/usr/bin/env bash\nexit 0\n")
+    executable(fake_bin / "systemctl", '#!/usr/bin/env bash\n[ -f "$HOME/service-active" ]\n')
+    executable(fake_bin / "df", "#!/usr/bin/env bash\necho 'Filesystem 1M-blocks Used Available Use% Mounted'\n"
+                                "echo '/dev/root 60000 10000 50000 17% /'\n")
+    os_release = tmp_path / "os-release"
+    os_release.write_text('PRETTY_NAME="Fake Trixie"\nVERSION_CODENAME=trixie\n', encoding="utf-8")
+
+    def run(script, *args):
+        env = {**os.environ, "HOME": posix(home), "BASIRA_OS_RELEASE": posix(os_release)}
+        command = f'export PATH="{posix(fake_bin)}:$PATH"; hash -r; bash "{posix(script)}" {" ".join(args)}'
+        return subprocess.run([BASH, "-c", command], env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120)
+    return types.SimpleNamespace(home=home, run=run)
+
+
+def extract(tmp_path, archive):
+    import tarfile
+    staging = tmp_path / f"staging-{archive.name}"
+    with tarfile.open(archive) as tar:
+        tar.extractall(staging, filter="data")
+    top = staging / archive.name[:-len(".tar.gz")]
+    return top, top / "app" / "scripts" / "deploy" / "install_release.sh"
+
+
+BIN_416 = "exported/yolo11n/yolo11n_416_ncnn_model/model.ncnn.bin"
+
+
+@needs_bash
+def test_install_release_check_install_upgrade_and_rollback(tmp_path, pi_home):
+    _, script1 = extract(tmp_path, build_archive(tmp_path, git_repo(tmp_path, version=b"v1"))[0])
+    base = pi_home.home / "basira"
+
+    done = pi_home.run(script1, "--check")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "first installation" in done.stdout and not base.exists()       # preflight changes nothing
+
+    done = pi_home.run(script1, "--install")
+    assert done.returncode == 0, done.stdout + done.stderr
+    first = (base / "app" / "RELEASE").read_text()
+    assert (base / "release-tool.sh").is_file() and (base / "install-history.log").is_file()
+    v1_bytes = (base / "models" / BIN_416).read_bytes()
+
+    (base / "data" / "keep.txt").write_text("user data", encoding="utf-8")
+    (base / ".env").write_text("BASIRA_API_TOKEN=abc\n", encoding="utf-8")
+    _, script2 = extract(tmp_path, build_archive(tmp_path, git_repo(tmp_path, version=b"v2"))[0])
+    done = pi_home.run(script2, "--install")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (base / "app" / "RELEASE").read_text() != first
+    assert (base / "models" / BIN_416).read_bytes() != v1_bytes
+    backups = [d for d in (base / "backups").iterdir() if d.is_dir()]
+    assert len(backups) == 1
+    assert (backups[0] / "app" / "RELEASE").read_text() == first           # old app moved, not deleted
+    assert (backups[0] / "models" / BIN_416).read_bytes() == v1_bytes        # replaced model kept
+    assert (backups[0] / "env.backup").read_text() == "BASIRA_API_TOKEN=abc\n"
+    assert (base / "data" / "keep.txt").read_text() == "user data"          # data untouched
+
+    done = pi_home.run(base / "release-tool.sh", "--rollback")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (base / "app" / "RELEASE").read_text() == first
+    assert (base / "models" / BIN_416).read_bytes() == v1_bytes
+    assert "models match the restored manifest" in done.stdout
+    assert (base / "data" / "keep.txt").read_text() == "user data"
+
+
+@needs_bash
+def test_install_release_refuses_while_the_service_runs(tmp_path, pi_home):
+    _, script = extract(tmp_path, build_archive(tmp_path, git_repo(tmp_path))[0])
+    (pi_home.home / "service-active").write_text("", encoding="utf-8")
+    done = pi_home.run(script, "--install")
+    assert done.returncode != 0 and "stop it first" in done.stdout
+    assert not (pi_home.home / "basira").exists()
+
+
+@needs_bash
+def test_install_release_refuses_a_tampered_release(tmp_path, pi_home):
+    rel, script = extract(tmp_path, build_archive(tmp_path, git_repo(tmp_path))[0])
+    (rel / "models" / "piper" / "en_US-lessac-medium.onnx").write_bytes(b"tampered" * 200)
+    done = pi_home.run(script, "--install")
+    assert done.returncode != 0 and "do not match" in done.stdout
+    assert not (pi_home.home / "basira").exists()

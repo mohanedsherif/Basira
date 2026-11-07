@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Run on the development machine (Git Bash, WSL or Linux). Copies a verified release to the Pi.
+# Needs SSH key login (BatchMode). With password-only SSH from Windows use the archive route:
+# build_release.py --archive, scp, install_release.sh on the Pi (BASIRA_PI_DEPLOYMENT_HANDOFF.md).
 #
 #   bash scripts/deploy/deploy_pi.sh <user>@<host>                 # back up, transfer, verify checksums
 #   bash scripts/deploy/deploy_pi.sh <user>@<host> --edition full  # basira-full models (default: core)
@@ -17,7 +19,7 @@
 set -euo pipefail
 
 TARGET=${1:-}
-[ -n "$TARGET" ] || { sed -n '2,13p' "$0"; exit 2; }
+[ -n "$TARGET" ] || { sed -n '2,15p' "$0"; exit 2; }
 shift
 DRY_RUN=false; MIGRATE=false; EVAL_DATA=false; EDITION=core
 while [ $# -gt 0 ]; do

@@ -5,10 +5,15 @@ Files come from an allow-list, so virtual environments, datasets, caches, Window
 face data and .env can never be included by accident. A secret scan refuses the release if a
 credential-looking value shows up in anything that would be sent.
 
-    python scripts/deploy/build_release.py --out dist/release [--edition core|full]
+    python scripts/deploy/build_release.py --out dist/release [--edition core|full] [--archive]
 
 Writes <out>/app (code) and <out>/models, each with a MANIFEST.sha256, plus
 <out>/models/MODEL_MANIFEST.json (size, checksum and owning feature of every model file).
+
+--archive also writes, next to <out>, a versioned basira-<edition>-<commit>.tar.gz, its
+.tar.gz.sha256 and a .manifest.json (commit, branch, exact Python pins per OS, every file with
+its SHA-256). It refuses uncommitted code: a release must be traceable to one commit.
+The archive is installed on the Pi with app/scripts/deploy/install_release.sh.
 
 The code is the same for both editions: every feature stays in the release, switched by the
 profile. Only the models differ. The build FAILS when a mandatory model file of the chosen
@@ -19,12 +24,14 @@ cannot warn anyone.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -190,6 +197,95 @@ def git_revision(root):
         return "unknown"
 
 
+def _git(root, *args):
+    try:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def lock_pins(root, edition):
+    """{codename: {package: version}} from the lock files setup_pi.sh installs for an edition."""
+    pins = {}
+    suffix = "-core" if edition == "core" else ""
+    for lock in sorted((root / "deployment").glob(f"requirements-pi-*{suffix}.lock")):
+        codename = lock.name[len("requirements-pi-"):-len(f"{suffix}.lock")]
+        if "-" in codename:          # requirements-pi-trixie-core.lock seen from the full edition
+            continue
+        entries = {}
+        for raw in lock.read_text(encoding="utf-8").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if "==" in line:
+                name, version = (part.strip() for part in line.split("==", 1))
+                entries[name] = version
+        pins[codename] = entries
+    return pins
+
+
+def archive_name(edition, revision):
+    return f"basira-{edition}-{revision.replace('+', '-')}"
+
+
+def write_archive(out, edition, root=ROOT, archive_dir=None, allow_dirty=False):
+    """Pack <out>/app and <out>/models into a versioned .tar.gz with a .sha256 and a manifest."""
+    revision = (out / "app" / "RELEASE").read_text(encoding="utf-8").split("source_revision=")[1].split()[0]
+    if not allow_dirty and (revision.endswith("+dirty") or revision == "unknown"):
+        raise SystemExit(f"Refusing to archive source revision {revision!r}: commit the code first, "
+                         "so the release can be traced to exactly one commit.")
+    name = archive_name(edition, revision)
+    archive_dir = Path(archive_dir) if archive_dir else out.parent
+    archive_dir.mkdir(parents=True, exist_ok=True)
+
+    def files_of(directory):
+        rows = []
+        for line in (directory / "MANIFEST.sha256").read_text(encoding="utf-8").splitlines():
+            digest, relative = line.split("  ", 1)
+            rows.append({"path": relative, "bytes": (directory / relative).stat().st_size, "sha256": digest})
+        return rows
+
+    app_files, model_files = files_of(out / "app"), files_of(out / "models")
+    manifest = {
+        "name": name,
+        "edition": edition,
+        "profile": f"basira-{edition}",
+        "source_revision": revision,
+        "source_commit": _git(root, "rev-parse", "HEAD"),
+        "branch": _git(root, "rev-parse", "--abbrev-ref", "HEAD"),
+        "built_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "target": "Raspberry Pi OS 64-bit (aarch64): trixie with Python 3.13 or bookworm with Python 3.11",
+        "python_packages": lock_pins(root, edition),
+        "python_packages_note": ("numpy is pinned on the Pi to the system python3-numpy; "
+                                 + ("easyocr==1.7.2 is added with --no-deps" if edition == "full"
+                                    else "no OCR, depth or cloud-voice packages")),
+        "app_bytes": sum(f["bytes"] for f in app_files),
+        "model_bytes": sum(f["bytes"] for f in model_files),
+        "app_files": app_files,
+        "model_files": model_files,
+    }
+    manifest_text = json.dumps(manifest, indent=2) + "\n"
+
+    def normalise(info):
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        info.mode = 0o755 if info.isdir() or info.name.endswith(".sh") else 0o644
+        return info
+
+    archive = archive_dir / f"{name}.tar.gz"
+    with tarfile.open(archive, "w:gz", format=tarfile.PAX_FORMAT) as tar:
+        for part in ("app", "models"):
+            names = ["MANIFEST.sha256"] + [r["path"] for r in (app_files if part == "app" else model_files)]
+            for relative in sorted(set(names)):
+                tar.add(out / part / relative, arcname=f"{name}/{part}/{relative}", filter=normalise)
+        manifest_path = archive_dir / f"{name}.manifest.json"
+        manifest_path.write_text(manifest_text, encoding="utf-8", newline="\n")
+        tar.add(manifest_path, arcname=f"{name}/RELEASE_MANIFEST.json", filter=normalise)
+    digest = sha256(archive)
+    (archive_dir / f"{name}.tar.gz.sha256").write_text(f"{digest}  {name}.tar.gz\n", encoding="utf-8",
+                                                        newline="\n")
+    return archive, digest, manifest
+
+
 def write_model_manifest(models_out, edition, revision):
     by_file = {f: m for m in MODELS for f in m.files}
     entries = []
@@ -219,7 +315,8 @@ def build(out, edition, root=ROOT):
     model_count = stage(models_root, ship, out / "models")
     manifest = write_model_manifest(out / "models", edition, git_revision(root))
     (out / "app" / "RELEASE").write_text(
-        f"edition={edition}\nprofile=basira-{edition}\nsource_revision={manifest['source_revision']}\n",
+        f"edition={edition}\nprofile=basira-{edition}\nsource_revision={manifest['source_revision']}\n"
+        f"source_commit={_git(root, 'rev-parse', 'HEAD')}\n",
         encoding="utf-8", newline="\n")
     # Listed in the checksum manifests too: deploy_pi.sh removes files a manifest does not name.
     for directory, name in ((out / "app", "RELEASE"), (out / "models", "MODEL_MANIFEST.json")):
@@ -232,6 +329,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=str(ROOT / "dist" / "release"))
     ap.add_argument("--edition", choices=EDITIONS, default="core")
+    ap.add_argument("--archive", action="store_true", help="also write a versioned .tar.gz for the Pi")
+    ap.add_argument("--archive-dir", help="where the archive goes (default: the parent of --out)")
     args = ap.parse_args(argv)
     out = Path(args.out)
     app_count, model_count, manifest = build(out, args.edition)
@@ -240,6 +339,10 @@ def main(argv=None):
     print(f"models: {model_count} files, {manifest['total_bytes'] / 2**20:.0f} MB")
     size = sum(f.stat().st_size for f in out.rglob('*') if f.is_file())
     print(f"{size / 2**20:.0f} MB in {out}")
+    if args.archive:
+        archive, digest, _ = write_archive(out, args.edition, archive_dir=args.archive_dir)
+        print(f"archive: {archive} ({archive.stat().st_size / 2**20:.0f} MB)")
+        print(f"sha256:  {digest}")
 
 
 if __name__ == "__main__":

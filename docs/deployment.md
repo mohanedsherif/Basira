@@ -92,7 +92,10 @@ bash ~/basira/app/scripts/deploy/run_pi_validation.sh
 | Script | Runs on | Purpose |
 |---|---|---|
 | `scripts/deploy/build_release.py` | PC | Copies an allow-list of files, writes SHA-256 manifests, refuses to continue if it finds a secret |
-| `scripts/deploy/deploy_pi.sh` | PC | SSH check, verified backup, transfer, checksum verification, activation |
+| `scripts/deploy/deploy_pi.sh` | PC | SSH check, verified backup, transfer, checksum verification, activation (needs SSH keys) |
+| `build_release.py --archive` | PC | Versioned `basira-<edition>-<commit>.tar.gz` + `.sha256` + manifest; refuses uncommitted code |
+| `scripts/deploy/install_release.sh` | Pi | Password-SSH route: `--check` preflight, `--install` (old files moved into `~/basira/backups/<time>/`), `--rollback` via `~/basira/release-tool.sh` |
+| `scripts/deploy/pi_readonly_inspect.sh` | Pi (streamed over SSH) | Read-only report of hardware, OS, packages, camera, audio, network, conflicts |
 | `scripts/deploy/setup_pi.sh` | Pi | apt packages, venv, dependencies, data directories, `.env`, voice cache, service |
 | `scripts/deploy/verify_pi.sh` | Pi | Checks camera, model, speech, database, service, power |
 | `scripts/deploy/camera_check.py` | Pi | Captures from the CSI camera and saves a frame so you can check colours |
