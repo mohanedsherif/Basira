@@ -1,0 +1,277 @@
+"""Deployment scripts, run for real against a sandbox home directory.
+
+A fake `ssh` executes the remote commands locally with HOME set to the sandbox, so backup,
+transfer, checksum and activation logic all run. This proves the scripts' behaviour; the first
+run against a real Raspberry Pi can still find what a sandbox cannot (apt, systemd, permissions).
+"""
+
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import build_release
+
+GIT_BASH = Path(r"C:\Program Files\Git\bin\bash.exe")
+BASH = str(GIT_BASH) if GIT_BASH.exists() else shutil.which("bash")
+needs_bash = pytest.mark.skipif(BASH is None, reason="bash is not available")
+
+FAKE_SSH = r"""#!/usr/bin/env bash
+# rsync turns user@host into "-l user host", so accept options in either form.
+while [ "$1" = "-o" ] || [ "$1" = "-l" ]; do shift 2; done
+shift                                    # the host argument
+export HOME="$SANDBOX_HOME" PATH="$SANDBOX_BIN:$PATH"
+cd "$HOME"
+[ -f "$SANDBOX_FAIL_ON" ] && grep -q "$(cat "$SANDBOX_FAIL_ON")" <<<"$*" && exit 255
+exec bash -c "$*"
+"""
+FAKE_UNAME = '#!/usr/bin/env bash\n[ "$1" = "-m" ] && echo aarch64 || echo Linux\n'
+FAKE_SQLITE = r"""#!/usr/bin/env bash
+case "$2" in
+  .backup*) dest=${2#.backup }; dest=${dest//\"/}; cp "$1" "$dest" ;;
+  *integrity_check*) echo ok ;;
+esac
+"""
+
+
+def executable(path, text):
+    path.write_text(text, encoding="utf-8", newline="\n")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+def posix(path):
+    path = str(path).replace("\\", "/")
+    return f"/{path[0].lower()}{path[2:]}" if len(path) > 1 and path[1] == ":" else path
+
+
+@pytest.fixture
+def world(tmp_path, root):
+    """A tiny project next to an empty sandbox Pi."""
+    project = tmp_path / "project"
+    (project / "scripts" / "deploy").mkdir(parents=True)
+    for name in ("deploy_pi.sh", "build_release.py"):
+        shutil.copy(root / "scripts" / "deploy" / name, project / "scripts" / "deploy" / name)
+    (project / "src" / "basira").mkdir(parents=True)
+    (project / "src" / "basira" / "app.py").write_text("print('v1')\n", encoding="utf-8")
+    (project / "requirements-pi.txt").write_text("numpy\n", encoding="utf-8")
+    (project / ".env.example").write_text("BASIRA_API_TOKEN=\n", encoding="utf-8")
+    (project / ".env").write_text("BASIRA_TELEGRAM_BOT_TOKEN=do-not-copy-me\n", encoding="utf-8")
+    (project / "models").mkdir()
+    (project / "models" / "yolo11n.pt").write_bytes(b"weights-v1")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    executable(bin_dir / "ssh", FAKE_SSH)
+    remote_bin = tmp_path / "remote_bin"
+    remote_bin.mkdir()
+    executable(remote_bin / "uname", FAKE_UNAME)
+    executable(remote_bin / "sqlite3", FAKE_SQLITE)
+    home = tmp_path / "pi_home"
+    home.mkdir()
+    return project, home, tmp_path, bin_dir, remote_bin
+
+
+def deploy(world, *args):
+    project, home, tmp_path, bin_dir, remote_bin = world
+    env = {**os.environ, "SANDBOX_HOME": posix(home), "SANDBOX_BIN": posix(remote_bin),
+           "SANDBOX_FAIL_ON": posix(tmp_path / "fail_on"), "PYTHON": sys.executable.replace("\\", "/"),
+           "PYTHONIOENCODING": "utf-8"}
+    command = f'export PATH="{posix(bin_dir)}:$PATH"; hash -r; bash scripts/deploy/deploy_pi.sh pi@sandbox {" ".join(args)}'
+    return subprocess.run([BASH, "-c", command], cwd=project, env=env, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=120)
+
+
+@needs_bash
+def test_first_deploy_installs_and_verifies(world):
+    project, home, *_ = world
+    done = deploy(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "All files match" in done.stdout
+    assert (home / "basira/app/src/basira/app.py").read_text() == "print('v1')\n"
+    assert (home / "basira/models/yolo11n.pt").read_bytes() == b"weights-v1"
+    assert (home / "basira/app/MANIFEST.sha256").exists()
+
+
+@needs_bash
+def test_local_secrets_are_not_sent(world):
+    _, home, *_ = world
+    assert deploy(world).returncode == 0
+    assert not (home / "basira/app/.env").exists()
+    assert "do-not-copy-me" not in "".join(
+        p.read_text(errors="ignore") for p in home.rglob("*") if p.is_file())
+
+
+@needs_bash
+def test_dry_run_changes_nothing(world):
+    _, home, *_ = world
+    done = deploy(world, "--dry-run")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (home / "basira").exists()
+
+
+def seed_runtime_data(home):
+    (home / "basira/data/faces").mkdir(parents=True, exist_ok=True)
+    (home / "basira/data/faces/ahmed.npz").write_bytes(b"embedding")
+    (home / "basira/data/basira.sqlite3").write_bytes(b"sos history")
+    (home / "basira/.env").write_text("BASIRA_API_TOKEN=keep-me\n", encoding="utf-8")
+
+
+@needs_bash
+def test_redeploy_keeps_data_and_backs_everything_up(world):
+    project, home, *_ = world
+    assert deploy(world).returncode == 0
+    seed_runtime_data(home)
+    (project / "src/basira/app.py").write_text("print('v2')\n", encoding="utf-8")
+
+    done = deploy(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (home / "basira/app/src/basira/app.py").read_text() == "print('v2')\n"
+    assert (home / "basira/data/faces/ahmed.npz").read_bytes() == b"embedding"
+    assert (home / "basira/data/basira.sqlite3").read_bytes() == b"sos history"
+    assert (home / "basira/.env").read_text() == "BASIRA_API_TOKEN=keep-me\n"
+
+    backup = next((home / "basira/backups").iterdir())
+    assert {p.name for p in backup.iterdir()} == {"app.tar.gz", "basira.sqlite3", "faces.tar.gz", "env.backup"}
+    assert (backup / "basira.sqlite3").read_bytes() == b"sos history"
+
+
+@needs_bash
+def test_previous_release_is_kept_for_rollback(world):
+    project, home, *_ = world
+    assert deploy(world).returncode == 0
+    (project / "src/basira/app.py").write_text("print('v2')\n", encoding="utf-8")
+    assert deploy(world).returncode == 0
+    assert (home / "basira/app.previous/src/basira/app.py").read_text() == "print('v1')\n"
+
+
+@needs_bash
+def test_files_removed_locally_disappear_from_the_release(world):
+    project, home, *_ = world
+    (project / "src/basira/old.py").write_text("x = 1\n", encoding="utf-8")
+    assert deploy(world).returncode == 0
+    (project / "src/basira/old.py").unlink()
+    assert deploy(world).returncode == 0
+    assert not (home / "basira/app/src/basira/old.py").exists()
+
+
+@needs_bash
+def test_failed_checksum_leaves_the_running_release_alone(world):
+    project, home, tmp_path, *_ = world
+    assert deploy(world).returncode == 0
+    (project / "src/basira/app.py").write_text("print('v2')\n", encoding="utf-8")
+    # Corrupt the transfer: sha256sum on the Pi reports a mismatch.
+    remote_bin = tmp_path / "remote_bin"
+    executable(remote_bin / "sha256sum",
+               '#!/usr/bin/env bash\n[ "$1" = "--quiet" ] && { echo "app.py: FAILED"; exit 1; }\n'
+               'exec /usr/bin/sha256sum "$@"\n')
+    done = deploy(world)
+    assert done.returncode != 0
+    assert "Activating" not in done.stdout
+    assert (home / "basira/app/src/basira/app.py").read_text() == "print('v1')\n"
+
+
+@needs_bash
+def test_32_bit_os_is_refused(world):
+    _, home, tmp_path, *_ = world
+    executable(tmp_path / "remote_bin" / "uname", '#!/usr/bin/env bash\necho armv7l\n')
+    done = deploy(world)
+    assert done.returncode != 0 and "64-bit" in done.stdout
+    assert not (home / "basira").exists()
+
+
+@needs_bash
+def test_no_ssh_access_stops_at_once(world):
+    _, home, tmp_path, *_ = world
+    (tmp_path / "fail_on").write_text("true", encoding="utf-8")
+    done = deploy(world)
+    assert done.returncode != 0 and "ssh-copy-id" in done.stdout
+    assert not (home / "basira").exists()
+
+
+@needs_bash
+def test_data_migration_refuses_to_overwrite(world):
+    project, home, *_ = world
+    (project / ".runtime/faces").mkdir(parents=True)
+    (project / ".runtime/faces/new.npz").write_bytes(b"from pc")
+    (home / "basira/data/faces").mkdir(parents=True)
+    (home / "basira/data/faces/existing.npz").write_bytes(b"on pi")
+    done = deploy(world, "--migrate-data")
+    assert done.returncode != 0 and "Not overwriting" in done.stdout
+    assert not (home / "basira/data/faces/new.npz").exists()
+
+
+@needs_bash
+def test_data_migration_copies_into_an_empty_device(world):
+    project, home, *_ = world
+    (project / ".runtime/faces").mkdir(parents=True)
+    (project / ".runtime/faces/new.npz").write_bytes(b"from pc")
+    done = deploy(world, "--migrate-data")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (home / "basira/data/faces/new.npz").read_bytes() == b"from pc"
+
+
+@pytest.mark.parametrize("name", ["deploy_pi.sh", "setup_pi.sh", "verify_pi.sh", "run_pi_validation.sh"])
+@needs_bash
+def test_shell_syntax(root, name):
+    done = subprocess.run([BASH, "-n", f"scripts/deploy/{name}"], cwd=root, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("name", ["deploy_pi.sh", "setup_pi.sh", "verify_pi.sh"])
+def test_scripts_use_unix_line_endings(root, name):
+    assert b"\r\n" not in (root / "scripts" / "deploy" / name).read_bytes()
+
+
+def test_service_file_is_complete(root):
+    text = (root / "deployment/basira.service").read_text(encoding="utf-8")
+    for needle in ("Type=notify", "WatchdogSec=", "Restart=on-failure", "BASIRA_PROFILE=pi",
+                   "EnvironmentFile=", "__USER__", "__HOME__", "MemoryMax=", "XDG_RUNTIME_DIR=/run/user/__UID__"):
+        assert needle in text
+
+
+def test_release_allow_list_excludes_private_and_windows_files(tmp_path):
+    source = tmp_path / "src"
+    (source / "pkg" / "__pycache__").mkdir(parents=True)
+    (source / "pkg" / "a.py").write_text("x = 1\n")
+    (source / "pkg" / "__pycache__" / "a.pyc").write_bytes(b"x")
+    (source / "pkg" / "b.pyd").write_bytes(b"x")
+    (source / ".env").write_text("SECRET=1\n")
+    count = build_release.stage(source, ["pkg"], tmp_path / "out")
+    assert count == 1 and not (tmp_path / "out" / ".env").exists()
+
+
+def test_release_manifest_verifies(tmp_path):
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.txt").write_text("hello\n")
+    build_release.stage(source, ["a.txt"], tmp_path / "out")
+    line = (tmp_path / "out" / "MANIFEST.sha256").read_text()
+    assert line == f"{build_release.sha256(source / 'a.txt')}  a.txt\n"
+
+
+# Assembled at run time, so this file does not itself look like it holds a secret.
+@pytest.mark.parametrize("content", [
+    "token = " + "1234567890" + ":" + "AAExample" * 4,
+    "API" + "_KEY = '" + "abcdefgh" * 3 + "'",
+    "-----BEGIN RSA " + "PRIVATE KEY-----",
+])
+def test_release_refuses_files_containing_secrets(tmp_path, content):
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "config.py").write_text(content)
+    with pytest.raises(SystemExit, match="secrets"):
+        build_release.stage(source, ["config.py"], tmp_path / "out", scan=True)
+
+
+def test_repository_passes_its_own_secret_scan(root):
+    hits = []
+    for entry in build_release.APP_INCLUDE:
+        path = root / entry
+        if path.exists():
+            for file in build_release.walk(path):
+                hits += [f"{file}: {p}" for p in build_release.scan_for_secrets(file)]
+    assert hits == []

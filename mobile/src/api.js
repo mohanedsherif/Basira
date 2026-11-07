@@ -1,0 +1,85 @@
+// Client for the Basira local API (src/basira/api/server.py). No React Native imports, so the
+// same file runs under Node for the contract tests.
+
+export const TERMINAL_SOS_STATES = ['accepted', 'failed', 'unknown', 'dry_run', 'cancelled'];
+
+// Worded to claim only what the glasses know. "accepted" is not "delivered": Telegram took the
+// message, and nothing reports whether a person read it.
+const SOS_TEXT = {
+  pending: 'Saved on the glasses, sending now.',
+  sending: 'Sending now.',
+  retrying: 'Could not send yet. Still trying.',
+  accepted: 'Accepted by Telegram. We cannot confirm anyone has read it. Call someone if you can.',
+  failed: 'Could not be sent. Call for help another way.',
+  unknown: 'Delivery unknown: it may or may not have arrived. Call for help another way.',
+  dry_run: 'Test mode: nothing was sent to anyone.',
+  cancelled: 'Cancelled.',
+};
+
+export function describeSosStatus(status) {
+  return SOS_TEXT[status] ?? `Unknown status: ${status}`;
+}
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function normaliseBaseUrl(address) {
+  const trimmed = address.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  return /:\d+$/.test(withScheme) ? withScheme : `${withScheme}:8765`;
+}
+
+export function newRequestId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 5000 }) {
+  async function request(method, path, body) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    try {
+      response = await fetchImpl(`${baseUrl}${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      throw new ApiError(error.name === 'AbortError' ? 'The glasses did not answer in time' : 'Cannot reach the glasses', 0);
+    } finally {
+      clearTimeout(timer);
+    }
+    let payload = {};
+    try {
+      payload = await response.json();
+    } catch {
+      // An empty or non-JSON body is handled by the status check below.
+    }
+    if (!response.ok) {
+      throw new ApiError(payload.error ?? `Request failed (${response.status})`, response.status);
+    }
+    return payload;
+  }
+
+  return {
+    health: () => request('GET', '/health'),
+    status: () => request('GET', '/status'),
+    detections: () => request('GET', '/detections'),
+    command: (name) => request('POST', `/commands/${name}`),
+    settings: (values) => request('POST', '/settings', values),
+    faces: () => request('GET', '/faces'),
+    deleteFace: (id) => request('DELETE', `/faces/${encodeURIComponent(id)}`),
+    sosList: () => request('GET', '/sos'),
+    sosEvent: (id) => request('GET', `/sos/${encodeURIComponent(id)}`),
+    sosCancel: (id) => request('POST', `/sos/${encodeURIComponent(id)}/cancel`),
+    // Reuse the same requestId when retrying, so a lost reply cannot raise a second alert.
+    sos: ({ requestId, message, latitude, longitude }) =>
+      request('POST', '/sos', { request_id: requestId, message, latitude, longitude }),
+  };
+}

@@ -1,0 +1,329 @@
+"""
+camera/sources.py — Camera adapters and the factory that selects one from the configuration.
+
+    picamera2  Raspberry Pi CSI camera (libcamera stack), production
+    opencv     webcam index or video file
+    images     folder of still images (simulation)
+    synthetic  generated test pattern, needs no file or device (simulation)
+    mjpeg      ESP32-CAM stream, see camera/streamer.py
+
+All frames are BGR uint8, which is what OpenCV and Ultralytics expect. Each adapter keeps
+its device code to itself; hardware libraries are imported only when that adapter opens,
+so the rest of Basira runs anywhere.
+"""
+
+import os
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from ..config import Config
+from .frames import CameraUnavailable, FrameBuffer
+from .streamer import StreamerThread
+
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".bmp")
+
+
+class CaptureCamera(FrameBuffer):
+    """Reader thread with open/read/close hooks, reopening the device after failures.
+
+    `_read` returns a BGR frame, or None to report a failed capture. MAX_READ_FAILURES
+    failures in a row close and reopen the device. CameraUnavailable stops the thread and
+    leaves the reason in `last_error`.
+    """
+
+    MAX_READ_FAILURES = 5
+
+    def __init__(self, name):
+        super().__init__()
+        self.name     = name
+        self.finished = False      # a non-looping recording reached its end
+        self.fatal    = False
+        self._running = False
+        self._thread  = None
+
+    def start(self):
+        self._running = True
+        self._thread  = threading.Thread(target=self._run, daemon=True, name=f"camera-{self.name}")
+        self._thread.start()
+
+    def stop(self):
+        self._running = False
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=3.0)
+
+    def capture_high_resolution(self):
+        """Still for OCR. Sources without a separate still mode return the live frame."""
+        frame = self.get_frame()
+        if frame is None:
+            raise RuntimeError("No camera frame is available yet.")
+        return frame
+
+    def _open(self):
+        raise NotImplementedError
+
+    def _read(self):
+        raise NotImplementedError
+
+    def _close(self):
+        pass
+
+    def _safe_close(self):
+        try:
+            self._close()
+        except Exception as e:
+            print(f"[Camera] {self.name} close failed: {e}")
+
+    def _run(self):
+        delay = Config.CAMERA_RETRY_DELAY
+        while self._running and not self.finished:
+            try:
+                self._open()
+                print(f"[Camera] {self.name} opened")
+                delay = Config.CAMERA_RETRY_DELAY
+                self._capture_until_failure()
+            except CameraUnavailable as e:
+                self.last_error, self.fatal = str(e), True
+                print(f"[Camera] {self.name} unavailable: {e}")
+                self._running = False
+            except Exception as e:
+                self.last_error = f"{type(e).__name__}: {e}"
+                print(f"[Camera] {self.name} error: {self.last_error}")
+            finally:
+                self.connected = False
+                self._safe_close()
+            if self._running and not self.finished:
+                time.sleep(delay)
+                delay = min(delay * 2, 5.0)
+
+    def _capture_until_failure(self):
+        failures = 0
+        while self._running and not self.finished:
+            frame = self._read()
+            if frame is None:
+                if self.finished:
+                    return
+                failures += 1
+                if failures >= self.MAX_READ_FAILURES:
+                    raise RuntimeError(f"{failures} consecutive failed captures")
+                continue
+            failures = 0
+            self._publish(frame)
+
+
+class OpenCVCamera(CaptureCamera):
+    """Webcam (integer source) or video file. Files are paced at their own frame rate so
+    the pipeline sees what a live camera would deliver, including dropped frames."""
+
+    def __init__(self, source=0, width=None, height=None, fps=None, loop=True):
+        is_index = isinstance(source, int) or str(source).strip().isdigit()
+        self.source = int(source) if is_index else str(source)
+        self.is_file = not is_index
+        super().__init__("video" if self.is_file else f"webcam{self.source}")
+        self.width, self.height = width or Config.CAMERA_WIDTH, height or Config.CAMERA_HEIGHT
+        self.fps  = fps or Config.CAMERA_FPS
+        self.loop = loop
+        self._cap = None
+        self._next_frame_at = 0.0
+
+    def _open(self):
+        if self.is_file:
+            if not Path(self.source).is_file():
+                raise CameraUnavailable(f"Video file not found: {self.source}")
+            self._cap = cv2.VideoCapture(self.source)
+        else:
+            backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
+            self._cap = cv2.VideoCapture(self.source, backend)
+            self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            self._cap.set(cv2.CAP_PROP_FPS, self.fps)
+            self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        if not self._cap.isOpened():
+            raise RuntimeError(f"cv2.VideoCapture could not open {self.source!r}")
+        if self.is_file:
+            self.fps = self._cap.get(cv2.CAP_PROP_FPS) or self.fps
+        self._next_frame_at = time.monotonic()
+
+    def _read(self):
+        if self.is_file:
+            wait = self._next_frame_at - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._next_frame_at = max(self._next_frame_at + 1.0 / self.fps, time.monotonic())
+        ok, frame = self._cap.read()
+        if ok:
+            return frame
+        if self.is_file:
+            if self.loop:
+                self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, frame = self._cap.read()
+                if ok:
+                    return frame
+            self.finished = True
+        return None
+
+    def _close(self):
+        if self._cap is not None:
+            self._cap.release()
+            self._cap = None
+
+
+class ImageFolderCamera(CaptureCamera):
+    """Replays still images at a fixed rate."""
+
+    def __init__(self, path, fps=None, loop=True):
+        super().__init__("images")
+        self.path = Path(path)
+        self.fps  = fps or Config.CAMERA_FPS
+        self.loop = loop
+        self._files, self._index = [], 0
+
+    def _open(self):
+        if self.path.is_file():
+            self._files = [self.path]
+        elif self.path.is_dir():
+            self._files = sorted(p for p in self.path.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
+        if not self._files:
+            raise CameraUnavailable(f"No images found at {self.path}")
+
+    def _read(self):
+        if self._index >= len(self._files):
+            if not self.loop:
+                self.finished = True
+                return None
+            self._index = 0
+        time.sleep(1.0 / self.fps)
+        frame = cv2.imread(str(self._files[self._index]))
+        self._index += 1
+        return frame
+
+
+class SyntheticCamera(CaptureCamera):
+    """Moving test pattern for runs with no recording at all."""
+
+    def __init__(self, width=None, height=None, fps=None):
+        super().__init__("synthetic")
+        self.width, self.height = width or Config.CAMERA_WIDTH, height or Config.CAMERA_HEIGHT
+        self.fps = fps or Config.CAMERA_FPS
+        self._n = 0
+
+    def _open(self):
+        pass
+
+    def _read(self):
+        time.sleep(1.0 / self.fps)
+        self._n += 1
+        frame = np.full((self.height, self.width, 3), 60, np.uint8)
+        x = (self._n * 5) % max(1, self.width - 80)
+        cv2.rectangle(frame, (x, self.height // 3), (x + 80, self.height // 3 + 80), (0, 0, 255), -1)
+        return frame
+
+
+class Picamera2Camera(CaptureCamera):
+    """Raspberry Pi CSI camera through Picamera2 / libcamera.
+
+    Picamera2's "RGB888" format is laid out B, G, R in memory, so `capture_array` already
+    returns the BGR order OpenCV uses and no conversion is needed.
+    """
+
+    def __init__(self, width=None, height=None, fps=None, camera_num=None):
+        super().__init__("picamera2")
+        self.width, self.height = width or Config.CAMERA_WIDTH, height or Config.CAMERA_HEIGHT
+        self.fps        = fps or Config.CAMERA_FPS
+        self.camera_num = Config.CAMERA_NUM if camera_num is None else camera_num
+        self._cam       = None
+        self._device_lock = threading.Lock()   # capture vs. mode switch for OCR stills
+        self._still_config = None
+
+    def _open(self):
+        try:
+            from picamera2 import Picamera2
+        except ImportError as e:
+            raise CameraUnavailable(
+                "Picamera2 is not importable. On Raspberry Pi OS: sudo apt install python3-picamera2 "
+                f"and create the venv with --system-site-packages ({e})"
+            ) from e
+
+        cameras = Picamera2.global_camera_info()
+        if len(cameras) <= self.camera_num:
+            # A ribbon can be reseated, so keep retrying rather than treating this as fatal.
+            raise RuntimeError(f"No CSI camera at index {self.camera_num} (found {len(cameras)})")
+
+        self._cam = Picamera2(self.camera_num)
+        config = self._cam.create_video_configuration(
+            main={"size": (self.width, self.height), "format": "RGB888"},
+            controls={"FrameRate": float(self.fps)},
+            queue=False,    # always hand back the newest frame, never a queued one
+        )
+        self._cam.configure(config)
+        self._still_config = self._cam.create_still_configuration(
+            main={"size": (Config.CAMERA_STILL_WIDTH, Config.CAMERA_STILL_HEIGHT), "format": "RGB888"},
+        )
+        self._cam.start()
+        if "AfMode" in self._cam.camera_controls:
+            self._cam.set_controls({"AfMode": 2})     # continuous autofocus (Camera Module 3)
+        print(f"[Camera] CSI sensor: {cameras[self.camera_num].get('Model', 'unknown')} "
+              f"{self.width}x{self.height}@{self.fps}")
+
+    def _read(self):
+        with self._device_lock:
+            try:
+                frame = self._cam.capture_array("main", wait=Config.CAMERA_READ_TIMEOUT)
+            except TimeoutError:
+                return None
+        return self._validated(frame)
+
+    def _validated(self, frame):
+        if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
+            return None
+        return frame
+
+    def capture_high_resolution(self):
+        if self._cam is None:
+            raise RuntimeError("CSI camera is not running.")
+        with self._device_lock:
+            frame = self._cam.switch_mode_and_capture_array(self._still_config, "main")
+        if self._validated(frame) is None:
+            raise RuntimeError("CSI camera returned an invalid still image.")
+        return frame
+
+    def _close(self):
+        cam, self._cam = self._cam, None
+        if cam is None:
+            return
+        try:
+            cam.stop()
+        finally:
+            cam.close()
+
+
+def create_camera(backend=None, source=None):
+    """Build the adapter chosen by BASIRA_CAMERA_BACKEND (or the arguments)."""
+    backend = (backend or Config.CAMERA_BACKEND).strip().lower()
+    source = Config.CAMERA_SOURCE if source is None else source
+
+    if backend == "auto":
+        suffix = Path(str(source)).suffix.lower()
+        if Config.STREAM_URL:
+            backend = "mjpeg"
+        elif source and Path(str(source)).is_dir():
+            backend = "images"
+        elif suffix in IMAGE_SUFFIXES:
+            backend = "images"
+        else:
+            backend = "opencv"
+
+    if backend == "mjpeg":
+        return StreamerThread(Config.STREAM_URL)
+    if backend == "picamera2":
+        return Picamera2Camera()
+    if backend == "opencv":
+        return OpenCVCamera(source or 0, loop=Config.CAMERA_LOOP)
+    if backend == "images":
+        return ImageFolderCamera(source, loop=Config.CAMERA_LOOP)
+    if backend == "synthetic":
+        return SyntheticCamera()
+    raise ValueError(f"Unknown camera backend {backend!r}")

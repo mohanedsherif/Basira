@@ -17,3 +17,36 @@ test/smart_glasses/audio_cache/
 
 .DS_Store
 Thumbs.db
+
+# Phase 04: exported model binaries are reproducible (scripts/export_models.py);
+# keep only their JSON provenance records in git.
+models/exported/**
+!models/exported/**/
+!models/exported/**/*.json
+
+# Camera captures / calibration data may contain identifiable people: never commit.
+datasets/
+
+# Secrets and per-device settings
+.env
+
+# Deployment staging
+dist/
+
+# Runtime databases
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Large model weights: downloaded or exported, not stored in git
+models/piper/
+models/easyocr/
+models/*.onnx
+models/*.tflite
+
+# Firmware Wi-Fi details
+hardware/**/wifi_secrets.h
+
+# Tool output
+*.log
+runs/

@@ -1,0 +1,488 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StatusBar } from 'expo-status-bar';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import * as SecureStore from 'expo-secure-store';
+
+import {
+  TERMINAL_SOS_STATES,
+  createClient,
+  describeSosStatus,
+  newRequestId,
+  normaliseBaseUrl,
+} from './src/api';
+
+const POLL_MS = 2000;
+const LANGUAGES = ['en', 'ar', 'both'];
+const LANGUAGE_NAMES = { en: 'English', ar: 'Arabic', both: 'Both' };
+const LEVEL_STYLE = { danger: 'danger', high: 'warning', medium: 'warning', low: 'safe' };
+
+function ControlButton({ label, hint, onPress }) {
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      onPress={onPress}
+      style={styles.controlButton}
+    >
+      <Text style={styles.controlText}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function ConnectionForm({ address, token, onChangeAddress, onChangeToken, onConnect, error }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>Connect to the glasses</Text>
+      <TextInput
+        accessibilityLabel="Glasses address"
+        autoCapitalize="none"
+        autoCorrect={false}
+        onChangeText={onChangeAddress}
+        placeholder="Address, for example 192.168.1.20"
+        placeholderTextColor="#9eb2bf"
+        style={styles.input}
+        value={address}
+      />
+      <TextInput
+        accessibilityLabel="API token"
+        autoCapitalize="none"
+        autoCorrect={false}
+        onChangeText={onChangeToken}
+        placeholder="API token"
+        placeholderTextColor="#9eb2bf"
+        secureTextEntry
+        style={styles.input}
+        value={token}
+      />
+      {error ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text> : null}
+      <ControlButton label="Connect" onPress={onConnect} />
+    </View>
+  );
+}
+
+function Screen() {
+  const [address, setAddress] = useState('');
+  const [token, setToken] = useState('');
+  const [connection, setConnection] = useState(null);
+  const [online, setOnline] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState(null);
+  const [boxes, setBoxes] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [faces, setFaces] = useState([]);
+  const [sosEvent, setSosEvent] = useState(null);
+  const [sosBusy, setSosBusy] = useState(false);
+  const pendingRequest = useRef(null);
+
+  const client = useMemo(
+    () => (connection ? createClient(connection) : null),
+    [connection],
+  );
+
+  useEffect(() => {
+    (async () => {
+      const [savedAddress, savedToken] = await Promise.all([
+        SecureStore.getItemAsync('basira.address'),
+        SecureStore.getItemAsync('basira.token'),
+      ]);
+      if (savedAddress) setAddress(savedAddress);
+      if (savedToken) setToken(savedToken);
+      if (savedAddress && savedToken) {
+        setConnection({ baseUrl: normaliseBaseUrl(savedAddress), token: savedToken });
+      }
+    })().catch(() => setError('Could not read the saved connection.'));
+  }, []);
+
+  const connect = useCallback(async () => {
+    const baseUrl = normaliseBaseUrl(address);
+    if (!baseUrl || !token) {
+      setError('Enter the address and the API token.');
+      return;
+    }
+    try {
+      await createClient({ baseUrl, token }).status();
+      await SecureStore.setItemAsync('basira.address', address.trim());
+      await SecureStore.setItemAsync('basira.token', token);
+      setError('');
+      setConnection({ baseUrl, token });
+    } catch (e) {
+      setError(e.status === 401 ? 'The API token was rejected.' : e.message);
+    }
+  }, [address, token]);
+
+  useEffect(() => {
+    if (!client) return undefined;
+    let stopped = false;
+
+    async function poll() {
+      try {
+        const [nextStatus, nextDetections] = await Promise.all([client.status(), client.detections()]);
+        if (stopped) return;
+        setStatus(nextStatus);
+        setBoxes(nextDetections.boxes);
+        setAlerts(nextDetections.alerts);
+        setOnline(true);
+        setError('');
+      } catch (e) {
+        if (stopped) return;
+        setOnline(false);
+        setError(e.message);
+      }
+    }
+
+    poll();
+    client.faces().then((body) => !stopped && setFaces(body.faces)).catch(() => {});
+    const timer = setInterval(poll, POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [client]);
+
+  // Follow an alert until its outcome is known.
+  const sosId = sosEvent?.id;
+  const sosStatus = sosEvent?.status;
+  useEffect(() => {
+    if (!client || !sosId || TERMINAL_SOS_STATES.includes(sosStatus)) return undefined;
+    const timer = setInterval(() => {
+      client.sosEvent(sosId).then(setSosEvent).catch(() => {});
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [client, sosId, sosStatus]);
+
+  const run = useCallback(
+    (action) => action().catch((e) => setError(e.message)),
+    [],
+  );
+
+  const sendSos = useCallback(async () => {
+    if (!client) return;
+    setSosBusy(true);
+    pendingRequest.current = pendingRequest.current ?? newRequestId();
+    try {
+      const body = await client.sos({ requestId: pendingRequest.current, message: 'Sent from the mobile app' });
+      setSosEvent(body.event);
+      pendingRequest.current = null;
+    } catch (e) {
+      // The id is kept: pressing again after a lost reply joins the same alert.
+      setError(`SOS not confirmed: ${e.message}. Press again, or call for help.`);
+    } finally {
+      setSosBusy(false);
+    }
+  }, [client]);
+
+  const nextLanguage = status
+    ? LANGUAGES[(LANGUAGES.indexOf(status.language) + 1) % LANGUAGES.length]
+    : 'en';
+  const latest = alerts[alerts.length - 1];
+  const cameraOk = status?.camera?.connected;
+  const detectionOk = status?.detector?.detection_state === 'ACTIVE';
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      <StatusBar style="light" />
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.eyebrow}>Basira Mobile</Text>
+            <Text style={styles.title}>Smart glasses control</Text>
+          </View>
+          <View
+            accessibilityLabel={online ? 'Glasses connected' : 'Glasses not connected'}
+            style={[styles.statusPill, !online && styles.statusPillOff]}
+          >
+            <View style={[styles.statusDot, !online && styles.statusDotOff]} />
+            <Text style={styles.statusText}>{online ? 'Online' : 'Offline'}</Text>
+          </View>
+        </View>
+
+        {!client || (!online && error) ? (
+          <ConnectionForm
+            address={address}
+            error={error}
+            onChangeAddress={setAddress}
+            onChangeToken={setToken}
+            onConnect={connect}
+            token={token}
+          />
+        ) : null}
+
+        <View style={styles.hero}>
+          <Text style={styles.heroLabel}>Latest alert</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.heroTitle}>
+            {latest ? latest.text : 'No alerts yet'}
+          </Text>
+          {online && !cameraOk ? <Text style={styles.warningText}>Camera lost: obstacle warnings have stopped.</Text> : null}
+          {online && !detectionOk ? <Text style={styles.warningText}>Obstacle detection is not working.</Text> : null}
+          <TouchableOpacity
+            accessibilityHint="Press and hold to send an emergency alert"
+            accessibilityLabel="Send SOS alert"
+            accessibilityRole="button"
+            disabled={!client || sosBusy}
+            onLongPress={sendSos}
+            style={[styles.sosButton, (!client || sosBusy) && styles.sosButtonOff]}
+          >
+            <Text style={styles.sosText}>{sosBusy ? 'Sending...' : 'Hold to send SOS'}</Text>
+          </TouchableOpacity>
+          {status?.sos?.dry_run ? <Text style={styles.heroText}>SOS is in test mode. Nothing will be sent.</Text> : null}
+          {sosEvent ? (
+            <Text accessibilityLiveRegion="assertive" style={styles.heroText}>
+              {describeSosStatus(sosEvent.status)}
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Live detections</Text>
+          {boxes.length === 0 ? <Text style={styles.detectionDetail}>Nothing detected right now.</Text> : null}
+          {boxes.map((item, index) => (
+            <View key={`${item.label}-${index}`} style={styles.detectionRow}>
+              <View style={[styles.levelBar, styles[LEVEL_STYLE[item.priority] ?? 'safe']]} />
+              <View style={styles.detectionText}>
+                <Text style={styles.detectionLabel}>{item.name_en ?? item.label}</Text>
+                <Text style={styles.detectionDetail}>
+                  {item.dist ? `${item.dist} m, ` : ''}{item.direction}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Quick controls</Text>
+          <View style={styles.controls}>
+            <ControlButton label="Read text" onPress={() => client && run(() => client.command('read'))} />
+            <ControlButton label="Summary" onPress={() => client && run(() => client.command('summary'))} />
+          </View>
+          <View style={styles.controls}>
+            <ControlButton
+              label={status?.voice?.muted ? 'Unmute' : 'Mute'}
+              onPress={() => client && run(() => client.command('mute'))}
+            />
+            <ControlButton
+              hint={`Switches the voice to ${LANGUAGE_NAMES[nextLanguage]}`}
+              label={`Voice: ${LANGUAGE_NAMES[status?.language] ?? '-'}`}
+              onPress={() => client && run(() => client.settings({ language: nextLanguage }))}
+            />
+          </View>
+        </View>
+
+        {faces.length ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Enrolled people</Text>
+            {faces.map((face) => (
+              <View key={face} style={styles.faceRow}>
+                <Text style={styles.detectionLabel}>{face}</Text>
+                <ControlButton
+                  hint={`Forgets ${face}`}
+                  label="Remove"
+                  onPress={() => run(async () => {
+                    await client.deleteFace(face);
+                    setFaces((current) => current.filter((name) => name !== face));
+                  })}
+                />
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Screen />
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#101820',
+  },
+  content: {
+    padding: 20,
+    paddingBottom: 36,
+  },
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  eyebrow: {
+    color: '#64d8cb',
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0,
+    marginBottom: 4,
+  },
+  title: {
+    color: '#ffffff',
+    fontSize: 25,
+    fontWeight: '800',
+  },
+  statusPill: {
+    alignItems: 'center',
+    backgroundColor: '#173d3a',
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  statusPillOff: {
+    backgroundColor: '#4a2323',
+  },
+  statusDot: {
+    backgroundColor: '#46f2a7',
+    borderRadius: 5,
+    height: 10,
+    width: 10,
+  },
+  statusDotOff: {
+    backgroundColor: '#f85f5f',
+  },
+  statusText: {
+    color: '#d7fff2',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  hero: {
+    backgroundColor: '#f7f2df',
+    borderRadius: 8,
+    marginBottom: 18,
+    padding: 20,
+  },
+  heroLabel: {
+    color: '#6b6044',
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  heroTitle: {
+    color: '#1a1a1a',
+    fontSize: 26,
+    fontWeight: '900',
+    marginBottom: 12,
+  },
+  heroText: {
+    color: '#514b3c',
+    fontSize: 16,
+    lineHeight: 23,
+    marginTop: 12,
+  },
+  warningText: {
+    color: '#a51616',
+    fontSize: 16,
+    fontWeight: '800',
+    marginBottom: 12,
+  },
+  errorText: {
+    color: '#f85f5f',
+    fontSize: 15,
+    marginBottom: 10,
+  },
+  sosButton: {
+    alignItems: 'center',
+    backgroundColor: '#c92a2a',
+    borderRadius: 8,
+    paddingVertical: 18,
+  },
+  sosButtonOff: {
+    backgroundColor: '#8f6a6a',
+  },
+  sosText: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  section: {
+    marginBottom: 18,
+  },
+  sectionTitle: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 10,
+  },
+  input: {
+    backgroundColor: '#17242d',
+    borderColor: '#3d5667',
+    borderRadius: 8,
+    borderWidth: 1,
+    color: '#ffffff',
+    fontSize: 16,
+    marginBottom: 10,
+    minHeight: 48,
+    paddingHorizontal: 12,
+  },
+  detectionRow: {
+    alignItems: 'center',
+    backgroundColor: '#17242d',
+    borderRadius: 8,
+    flexDirection: 'row',
+    marginBottom: 10,
+    minHeight: 70,
+    overflow: 'hidden',
+  },
+  faceRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  levelBar: {
+    alignSelf: 'stretch',
+    width: 7,
+  },
+  safe: {
+    backgroundColor: '#46f2a7',
+  },
+  warning: {
+    backgroundColor: '#f2b84b',
+  },
+  danger: {
+    backgroundColor: '#f85f5f',
+  },
+  detectionText: {
+    flex: 1,
+    paddingHorizontal: 14,
+  },
+  detectionLabel: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 3,
+  },
+  detectionDetail: {
+    color: '#9eb2bf',
+    fontSize: 14,
+  },
+  controls: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  controlButton: {
+    alignItems: 'center',
+    backgroundColor: '#263844',
+    borderColor: '#3d5667',
+    borderRadius: 8,
+    borderWidth: 1,
+    flex: 1,
+    minHeight: 48,
+    justifyContent: 'center',
+  },
+  controlText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+});

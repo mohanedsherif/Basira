@@ -1,0 +1,218 @@
+"""
+api/server.py — Local control API for the mobile app. Standard library only.
+
+Every route except /health needs "Authorization: Bearer <BASIRA_API_TOKEN>". This is plain
+HTTP, meant for the private network between the phone and the glasses; it must not be
+exposed to the internet.
+
+    GET  /health                 liveness, no auth, reveals nothing
+    GET  /status                 camera, detector, voice and SOS state
+    GET  /detections             current boxes and recent spoken alerts
+    POST /commands/<name>        read | summary | describe | mute
+    POST /settings               {"language": ..., "confidence": ..., "voice_rate": ...}
+    POST /sos                    {"request_id", "message", "latitude", "longitude"}
+    GET  /sos                    alert list
+    GET  /sos/<id>               one alert with its full history
+    POST /sos/<id>/cancel
+    GET  /faces                  enrolled people
+    DELETE /faces/<id>           forget a person
+"""
+
+import hmac
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from ..config import Config
+
+MAX_BODY_BYTES = 64 * 1024
+FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def _number(value, name):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ApiError(400, f"{name} must be a number")
+    return float(value)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Basira"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):
+        pass        # request lines can carry ids; the app logs what matters itself
+
+    @property
+    def controller(self):
+        return self.server.controller
+
+    def _reply(self, status, body):
+        payload = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _read_json(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ApiError(400, "invalid Content-Length")
+        if length > MAX_BODY_BYTES:
+            raise ApiError(413, "body too large")
+        if length == 0:
+            return {}
+        try:
+            body = json.loads(self.rfile.read(length))
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "body must be JSON")
+        if not isinstance(body, dict):
+            raise ApiError(400, "body must be a JSON object")
+        return body
+
+    def _authorised(self):
+        expected = f"Bearer {self.server.token}".encode()
+        supplied = (self.headers.get("Authorization") or "").encode()
+        return bool(self.server.token) and hmac.compare_digest(expected, supplied)
+
+    def _dispatch(self, method):
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        try:
+            if method == "GET" and path == "/health":
+                return self._reply(200, {"ok": True})
+            if not self._authorised():
+                return self._reply(401, {"error": "unauthorized"})
+            result = self._route(method, path)
+            self._reply(200, result)
+        except ApiError as e:
+            self._reply(e.status, {"error": str(e)})
+        except Exception as e:
+            print(f"[API] {method} {path}: {type(e).__name__}: {e}")
+            self._reply(500, {"error": "internal error"})
+
+    def _route(self, method, path):
+        parts = path.strip("/").split("/")
+        if method == "GET" and path == "/status":
+            return self.controller.status()
+        if method == "GET" and path == "/detections":
+            return self.controller.detections()
+        if method == "POST" and len(parts) == 2 and parts[0] == "commands":
+            return self._command(parts[1])
+        if method == "POST" and path == "/settings":
+            return self._settings(self._read_json())
+        if parts[0] == "sos":
+            return self._sos(method, parts[1:])
+        if parts[0] == "faces":
+            return self._faces(method, parts[1:])
+        raise ApiError(404, "not found")
+
+    def _command(self, name):
+        commands = {
+            "read": self.controller.request_read,
+            "summary": self.controller.request_summary,
+            "describe": self.controller.request_description,
+        }
+        if name == "mute":
+            return {"muted": self.controller.toggle_mute()}
+        if name not in commands:
+            raise ApiError(404, "unknown command")
+        return {"accepted": commands[name]() is not False}
+
+    def _settings(self, body):
+        try:
+            if "language" in body:
+                self.controller.set_language(body["language"])
+            if "confidence" in body:
+                self.controller.set_confidence(_number(body["confidence"], "confidence"))
+            if "voice_rate" in body:
+                if not re.fullmatch(r"[+-]\d{1,2}%", str(body["voice_rate"])):
+                    raise ApiError(400, "voice_rate looks like +10%")
+                self.controller.set_voice_rate(body["voice_rate"])
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        return {"language": Config.LANGUAGE, "confidence": Config.CONFIDENCE, "voice_rate": Config.VOICE_RATE}
+
+    def _sos(self, method, rest):
+        service = self.controller.sos
+        if service is None:
+            raise ApiError(503, "SOS service is not running")
+        if method == "POST" and not rest:
+            body = self._read_json()
+            message = str(body.get("message") or "")[:500]
+            request_id = body.get("request_id")
+            event, created = self.controller.trigger_sos(
+                "mobile", message, _number(body.get("latitude"), "latitude"),
+                _number(body.get("longitude"), "longitude"),
+                str(request_id)[:64] if request_id else None)
+            return {"created": created, "event": event}
+        if method == "GET" and not rest:
+            return {"events": service.store.list(), "dry_run": service.dry_run}
+        if method == "GET" and len(rest) == 1:
+            event = service.store.get(rest[0])
+            if event is None:
+                raise ApiError(404, "no such alert")
+            return event
+        if method == "POST" and len(rest) == 2 and rest[1] == "cancel":
+            event = service.cancel(rest[0])
+            if event is None:
+                raise ApiError(409, "alert cannot be cancelled")
+            return event
+        raise ApiError(404, "not found")
+
+    def _faces(self, method, rest):
+        directory = Path(Config.FACE_DATABASE_DIR)
+        if method == "GET" and not rest:
+            return {"faces": sorted(p.stem for p in directory.glob("*.npz"))}
+        if method == "DELETE" and len(rest) == 1:
+            if not FACE_ID.fullmatch(rest[0]):
+                raise ApiError(400, "invalid face id")
+            target = directory / f"{rest[0]}.npz"
+            if not target.is_file():
+                raise ApiError(404, "no such person")
+            target.unlink()
+            self.controller.detector.reload_faces()
+            return {"deleted": rest[0]}
+        raise ApiError(404, "not found")
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
+
+class ApiServer:
+    def __init__(self, controller, host=None, port=None, token=None):
+        self._server = ThreadingHTTPServer(
+            (host or Config.API_HOST, Config.API_PORT if port is None else port), Handler)
+        self._server.daemon_threads = True
+        self._server.controller = controller
+        self._server.token = Config.API_TOKEN if token is None else token
+        self._thread = None
+
+    @property
+    def port(self):
+        return self._server.server_address[1]
+
+    def start(self):
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True, name="api")
+        self._thread.start()
+        print(f"[API] Listening on {self._server.server_address[0]}:{self.port}")
+
+    def stop(self):
+        self._server.shutdown()
+        self._server.server_close()

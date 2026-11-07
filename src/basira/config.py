@@ -2,50 +2,237 @@
 Basira runtime configuration.
 """
 
+import os
 from pathlib import Path
 
+from .env import load_environment
+
+PROFILE = load_environment(Path(__file__).resolve().parents[2])
+
+
+def _env_bool(name, default):
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name, default):
+    try:
+        return int(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name, default):
+    try:
+        return float(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_path(name, default, root):
+    """Path from env; relative paths resolve against the CWD first, then the project root."""
+    value = os.getenv(name)
+    if not value:
+        return str(default)
+    p = Path(value)
+    if not p.is_absolute() and not p.exists():
+        p = root / p
+    return str(p)
+
+
 class Config:
+    PROFILE      = PROFILE
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
-    RUNTIME_DIR  = PROJECT_ROOT / ".runtime"
+    # Runtime data (faces, SOS database, caches) and models can live outside the code
+    # directory, so a deployment can replace the code without touching them.
+    RUNTIME_DIR  = Path(_env_path("BASIRA_RUNTIME_DIR", PROJECT_ROOT / ".runtime", PROJECT_ROOT))
+    MODELS_DIR   = Path(_env_path("BASIRA_MODELS_DIR", PROJECT_ROOT / "models", PROJECT_ROOT))
+
+    # Default to fast obstacle alerts. Extra features can be re-enabled with env vars.
+    LOW_LATENCY = _env_bool("BASIRA_LOW_LATENCY", True)
+
+    # ── Camera ────────────────────────────────────────
+    # picamera2 (CSI), opencv (webcam/video), images, synthetic, mjpeg (ESP32) or auto.
+    CAMERA_BACKEND      = os.getenv("BASIRA_CAMERA_BACKEND", "auto")
+    CAMERA_SOURCE       = os.getenv("BASIRA_CAMERA_SOURCE", "")      # webcam index, video file, image folder
+    CAMERA_LOOP         = _env_bool("BASIRA_CAMERA_LOOP", True)      # replay recordings forever
+    CAMERA_WIDTH        = _env_int("BASIRA_CAMERA_WIDTH", 640)
+    CAMERA_HEIGHT       = _env_int("BASIRA_CAMERA_HEIGHT", 480)
+    CAMERA_FPS          = _env_int("BASIRA_CAMERA_FPS", 30)
+    CAMERA_NUM          = _env_int("BASIRA_CAMERA_NUM", 0)           # CSI port index
+    CAMERA_STILL_WIDTH  = _env_int("BASIRA_CAMERA_STILL_WIDTH", 2304)   # OCR stills
+    CAMERA_STILL_HEIGHT = _env_int("BASIRA_CAMERA_STILL_HEIGHT", 1296)
+    CAMERA_READ_TIMEOUT = _env_float("BASIRA_CAMERA_READ_TIMEOUT", 2.0)
+    CAMERA_RETRY_DELAY  = _env_float("BASIRA_CAMERA_RETRY_DELAY", 0.5)
+    # No new frame for this long: tell the user obstacle warnings have stopped.
+    CAMERA_STALL_SECONDS = _env_float("BASIRA_CAMERA_STALL_SECONDS", 3.0)
+    CAMERA_WARNING_REPEAT = _env_float("BASIRA_CAMERA_WARNING_REPEAT", 30.0)
+
+    # Debug window. Off on a headless Pi, where cv2.imshow would abort the process.
+    DISPLAY = _env_bool("BASIRA_DISPLAY", True)
 
     # ── ESP32-CAM ─────────────────────────────────────
-    STREAM_URL      = "http://192.168.100.35:81/stream"
-    STREAM_TIMEOUT  = 15
-    CHUNK_SIZE      = 8192
+    STREAM_URL             = os.getenv("BASIRA_STREAM_URL", "")
+    STREAM_CONNECT_TIMEOUT = _env_float("BASIRA_STREAM_CONNECT_TIMEOUT", 1.0)
+    STREAM_READ_TIMEOUT    = _env_float("BASIRA_STREAM_READ_TIMEOUT", 2.0 if LOW_LATENCY else 15.0)
+    STREAM_RETRY_DELAY     = _env_float("BASIRA_STREAM_RETRY_DELAY", 0.25 if LOW_LATENCY else 2.0)
+    FIRST_FRAME_TIMEOUT    = _env_float("BASIRA_FIRST_FRAME_TIMEOUT", 5.0)
+    CHUNK_SIZE             = _env_int("BASIRA_CHUNK_SIZE", 4096 if LOW_LATENCY else 8192)
+    AUTO_CONFIGURE_CAMERA  = _env_bool("BASIRA_AUTO_CONFIGURE_CAMERA", True)
+    CAMERA_CONTROL_URL     = os.getenv("BASIRA_CAMERA_CONTROL_URL", "")
+    CAMERA_FRAMESIZE       = _env_int("BASIRA_CAMERA_FRAMESIZE", 3 if LOW_LATENCY else 4)
+    CAMERA_JPEG_QUALITY    = _env_int("BASIRA_CAMERA_JPEG_QUALITY", 25 if LOW_LATENCY else 12)
+
+    # ── On-demand OCR ──
+    # ESP32 camera frame-size enum: 8=SVGA (800x600), 9=XGA (1024x768).
+    OCR_ENABLED            = _env_bool("BASIRA_OCR_ENABLED", True)
+    OCR_CAMERA_FRAMESIZE   = _env_int("BASIRA_OCR_CAMERA_FRAMESIZE", 8)
+    OCR_CAMERA_JPEG_QUALITY = _env_int("BASIRA_OCR_CAMERA_JPEG_QUALITY", 10)
+    OCR_CAPTURE_URL        = os.getenv("BASIRA_OCR_CAPTURE_URL", "")
+    OCR_MIN_CONFIDENCE     = _env_float("BASIRA_OCR_MIN_CONFIDENCE", 0.40)
+    OCR_TIMEOUT             = _env_float("BASIRA_OCR_TIMEOUT", 12.0)
 
     # ── YOLO ──────────────────────────────────────────
-    MODEL_PATH      = str(PROJECT_ROOT / "models" / "yolo11n.pt")
-    CONFIDENCE      = 0.50
-    INPUT_SIZE      = 256        # smaller = faster inference, still accurate for nearby objects
-    YOLO_EVERY_N    = 1          # run YOLO every frame for fastest response
-    DEVICE          = "auto"     # "auto", "cuda", or "cpu"
+    MODEL_PATH      = _env_path(
+        "BASIRA_MODEL_PATH", MODELS_DIR / "yolo11n.pt", PROJECT_ROOT,
+    )
+    # Chosen on held-out COCO images for 85%+ hazard precision. The old 0.85 stayed almost
+    # silent: at 224 px it missed about 80% of near hazards (docs/performance_report.md).
+    CONFIDENCE      = _env_float("BASIRA_CONFIDENCE", 0.40)
+    INPUT_SIZE      = _env_int("BASIRA_INPUT_SIZE", 320)
+    YOLO_EVERY_N    = _env_int("BASIRA_YOLO_EVERY_N", 4 if LOW_LATENCY else 2)
+    MAX_DETECTIONS  = _env_int("BASIRA_MAX_DETECTIONS", 20)
+    # A detection is spoken once seen in REQUIRED of the last WINDOW frames, or at once
+    # above INSTANT_CONFIDENCE.
+    ALERT_CONFIRM_WINDOW     = _env_int("BASIRA_ALERT_CONFIRM_WINDOW", 3)
+    ALERT_CONFIRM_REQUIRED   = _env_int("BASIRA_ALERT_CONFIRM_REQUIRED", 2)
+    ALERT_INSTANT_CONFIDENCE = _env_float("BASIRA_ALERT_INSTANT_CONFIDENCE", 0.70)
+    DEVICE          = os.getenv("BASIRA_DEVICE", "auto")     # "auto", "cuda", or "cpu" (PyTorch only)
+    DETECT_OBJECTS  = os.getenv("BASIRA_DETECT_OBJECTS", "").strip()
+
+    # ── Inference runtime (Phase 04) ──────────────────
+    # "auto" picks the runtime from the model path: .pt, .onnx, *_ncnn_model/, .tflite
+    MODEL_BACKEND          = os.getenv("BASIRA_MODEL_BACKEND", "auto")
+    INFERENCE_THREADS      = _env_int("BASIRA_INFERENCE_THREADS", 0)          # 0 = runtime default
+    # Minimum seconds between inferences; defaults to the legacy YOLO_EVERY_N pacing.
+    INFERENCE_INTERVAL     = _env_float("BASIRA_INFERENCE_INTERVAL", YOLO_EVERY_N * 0.033)
+    MODEL_WARMUP_RUNS      = _env_int("BASIRA_MODEL_WARMUP_RUNS", 3)
+    ENABLE_MODEL_FALLBACK  = _env_bool("BASIRA_ENABLE_MODEL_FALLBACK", True)
+    FALLBACK_MODEL_PATH    = _env_path(
+        "BASIRA_FALLBACK_MODEL_PATH", MODELS_DIR / "yolo11n.pt", PROJECT_ROOT,
+    )
+    MAX_INFERENCE_FAILURES = _env_int("BASIRA_MAX_INFERENCE_FAILURES", 5)
+    DETECTOR_HANG_SECONDS  = _env_float("BASIRA_DETECTOR_HANG_SECONDS", 20.0)  # then systemd restarts it
+    INFERENCE_TIMEOUT_MS   = _env_float("BASIRA_INFERENCE_TIMEOUT_MS", 1500)  # slower = stale result
+    # Frames older than this (seconds since decode) never trigger spoken alerts.
+    MAX_FRAME_AGE          = _env_float("BASIRA_MAX_FRAME_AGE", 1.0)
+    PERFORMANCE_LOGGING    = _env_bool("BASIRA_PERFORMANCE_LOGGING", False)
+    PERFORMANCE_LOG_INTERVAL = _env_float("BASIRA_PERFORMANCE_LOG_INTERVAL", 10.0)
+    THERMAL_SOFT_LIMIT     = _env_float("BASIRA_THERMAL_SOFT_LIMIT", 80.0)    # °C; halves inference rate above
 
     # ── Voice ─────────────────────────────────────────
     VOICE_EN        = "en-US-JennyNeural"
     VOICE_AR        = "ar-EG-SalmaNeural"
-    VOICE_RATE      = "+10%"
+    VOICE_RATE      = os.getenv("BASIRA_VOICE_RATE", "+10%")
+    # auto = offline engines in order (piper, espeak-ng, Windows SAPI). "null" stays silent.
+    TTS_ENGINE      = os.getenv("BASIRA_TTS_ENGINE", "auto")
+    TTS_ALLOW_CLOUD = _env_bool("BASIRA_TTS_ALLOW_CLOUD", False)     # edge-tts/gTTS need internet
+    PIPER_VOICE_DIR = _env_path("BASIRA_PIPER_VOICE_DIR", MODELS_DIR / "piper", PROJECT_ROOT)
+    PIPER_VOICE_EN  = os.getenv("BASIRA_PIPER_VOICE_EN", "en_US-lessac-medium")
+    PIPER_VOICE_AR  = os.getenv("BASIRA_PIPER_VOICE_AR", "ar_JO-kareem-medium")
+    AUDIO_OUTPUT    = os.getenv("BASIRA_AUDIO_OUTPUT", "pygame")     # pygame or null
+    AUDIO_RETRY_SECONDS = _env_float("BASIRA_AUDIO_RETRY_SECONDS", 5.0)
+    SPEECH_TTL      = _env_float("BASIRA_SPEECH_TTL", 2.0)           # alerts older than this are dropped
+    DANGER_TTL      = _env_float("BASIRA_DANGER_TTL", 5.0)
+    READING_TTL     = _env_float("BASIRA_READING_TTL", 300.0)        # OCR and scene text
     AUDIO_CACHE_DIR = str(RUNTIME_DIR / "audio_cache")
-    LANGUAGE        = "both"   # "en", "ar", or "both"
+    AUDIO_CACHE_MAX_FILES = _env_int("BASIRA_AUDIO_CACHE_MAX_FILES", 600 if LOW_LATENCY else 1200)
+    LANGUAGE        = os.getenv("BASIRA_LANGUAGE", "en" if LOW_LATENCY else "both")
+    PREWARM_AUDIO   = _env_bool("BASIRA_PREWARM_AUDIO", not LOW_LATENCY)
 
     # ── Danger zone ───────────────────────────────────
     DANGER_ZONE_RATIO = 0.30   # box fills 30%+ of frame = urgent alert
     DANGER_COOLDOWN   = 8
 
     # ── Color detection ───────────────────────────────
-    COLOR_DETECTION        = True
-    COLOR_DESCRIBE_OBJECTS = ["car", "person", "chair", "door", "bus", "truck"]
+    COLOR_DETECTION        = _env_bool("BASIRA_COLOR_DETECTION", not LOW_LATENCY)
+    COLOR_DESCRIBE_OBJECTS = [
+        "car", "motorcycle", "bicycle", "bus", "truck", "boat",
+        "person", "chair", "couch", "backpack", "handbag", "suitcase",
+        "umbrella", "bottle", "cup", "bowl",
+    ]
 
     # ── Emotion detection ─────────────────────────────
-    EMOTION_DETECTION  = True
-    EMOTION_COOLDOWN   = 6
-    EMOTION_MODEL_PATH = str(PROJECT_ROOT / "models" / "emotion_model.tflite")   # FER2013-based, 48x48 grayscale input
+    EMOTION_DETECTION  = _env_bool("BASIRA_EMOTION_DETECTION", False)
+    EMOTION_MODEL_PATH = str(MODELS_DIR / "emotion_model.tflite")   # FER2013-based, 48x48 grayscale input
+
+    # ── Face recognition (OpenCV YuNet + SFace) ──
+    # The ONNX weights are model data, not Python dependencies.  Download them into
+    # models/ (see README) before enabling recognition.
+    FACE_RECOGNITION = _env_bool("BASIRA_FACE_RECOGNITION", False)
+    FACE_DETECTOR_MODEL_PATH = os.getenv(
+        "BASIRA_FACE_DETECTOR_MODEL_PATH",
+        str(MODELS_DIR / "face_detection_yunet_2023mar.onnx"),
+    )
+    FACE_RECOGNIZER_MODEL_PATH = os.getenv(
+        "BASIRA_FACE_RECOGNIZER_MODEL_PATH",
+        str(MODELS_DIR / "face_recognition_sface_2021dec.onnx"),
+    )
+    FACE_DATABASE_DIR = RUNTIME_DIR / "faces"
+    FACE_MATCH_THRESHOLD = _env_float("BASIRA_FACE_MATCH_THRESHOLD", 0.363)
+    FACE_ANNOUNCEMENT_COOLDOWN = _env_float("BASIRA_FACE_ANNOUNCEMENT_COOLDOWN", 30.0)
+    FACE_MIN_SIZE = _env_int("BASIRA_FACE_MIN_SIZE", 20)
+    FACE_IDENTITY_TTL = _env_float("BASIRA_FACE_IDENTITY_TTL", 3.0)   # seconds a match stays attached
 
     # ── Currency detection ────────────────────────────
-    CURRENCY_DETECTION = True
+    CURRENCY_DETECTION = _env_bool("BASIRA_CURRENCY_DETECTION", False)
     CURRENCY_COOLDOWN  = 5
+
+    # ── Depth estimation (MiDaS v2.1 Small) ───────────
+    # Finds walls/poles/unknown obstacles in the walking path and refines YOLO distances.
+    # Runs in its own thread at most once per DEPTH_INTERVAL seconds (Pi 5 CPU: ~0.2-0.3 s/run).
+    DEPTH_ESTIMATION      = _env_bool("BASIRA_DEPTH_ESTIMATION", False)
+    DEPTH_MODEL_PATH      = os.getenv(
+        "BASIRA_DEPTH_MODEL_PATH",
+        str(MODELS_DIR / "midas_v21_small_256.tflite"),
+    )   # falls back to the .onnx with the same name if no TFLite runtime is installed
+    DEPTH_INTERVAL        = _env_float("BASIRA_DEPTH_INTERVAL", 1.0)
+    DEPTH_NEAR_THRESHOLD  = _env_float("BASIRA_DEPTH_NEAR_THRESHOLD", 0.25)  # cell 25%+ closer than its row
+    DEPTH_THREADS         = _env_int("BASIRA_DEPTH_THREADS", 2)     # leave Pi cores for YOLO
+    DEPTH_CONFIRM_RUNS    = _env_int("BASIRA_DEPTH_CONFIRM_RUNS", 2)  # consecutive hits before speaking
+    DEPTH_OBSTACLE_COOLDOWN = 4
+    DEPTH_FUSION_WEIGHT   = 0.4    # share of depth-based distance when height-based one exists
+    # MiDaS is relative and scale-shift ambiguous, and each map is normalised per frame, so
+    # turning it into metres is unvalidated. Off unless deliberately being evaluated.
+    DEPTH_METRIC_FUSION   = _env_bool("BASIRA_DEPTH_METRIC_FUSION", False)
 
     # ── Objects: label -> (priority, en_text, ar_text, cooldown) ──
     OBJECTS = {
+        "motorcycle":    ("danger", "Warning, motorcycle", "تحذير، دراجة نارية", 4),
+        "airplane":      ("low",    "Airplane",            "طائرة",              20),
+        "boat":          ("medium", "Boat",                "قارب",               15),
+        "skateboard":    ("medium", "Skateboard",          "لوح تزلج",           10),
+        "skis":          ("medium", "Skis",                "زلاجات",             12),
+        "bird":          ("low",    "Bird",                "طائر",               15),
+        "cow":           ("medium", "Cow",                 "بقرة",               12),
+        "elephant":      ("medium", "Elephant",            "فيل",                12),
+        "bear":          ("danger", "Warning, bear",       "تحذير، دب",           5),
+        "parking meter": ("low",    "Parking meter",       "عداد انتظار",        20),
+        "handbag":       ("low",    "Handbag",             "حقيبة يد",           20),
+        "frisbee":       ("low",    "Frisbee",             "قرص طائر",           20),
+        "wine glass":    ("low",    "Glass",               "كأس",                20),
+        "fork":          ("low",    "Fork",                "شوكة",               20),
+        "knife":         ("low",    "Knife",               "سكين",               20),
+        "spoon":         ("low",    "Spoon",               "ملعقة",              20),
+        "bowl":          ("low",    "Bowl",                "طبق عميق",           20),
+        "banana":        ("low",    "Banana",              "موزة",               20),
+        "apple":         ("low",    "Apple",               "تفاحة",              20),
+        "sandwich":      ("low",    "Sandwich",            "ساندويتش",           20),
+        "orange":        ("low",    "Orange",              "برتقالة",            20),
+        "hot dog":       ("low",    "Hot dog",             "هوت دوج",            20),
+        "pizza":         ("low",    "Pizza",               "بيتزا",              20),
         "person":        ("high",   "Person",             "شخص",               8),
         "car":           ("danger", "Warning, car",       "تحذير، سيارة",       4),
         "truck":         ("danger", "Warning, truck",     "تحذير، شاحنة",       4),
@@ -85,8 +272,23 @@ class Config:
     }
 
     # ── Distance estimation ────────────────────────────
-    FOCAL_LENGTH = 600
+    # Metres are spoken only with a camera calibration file (python -m basira.tools.calibrate).
+    DISTANCE_MODE    = os.getenv("BASIRA_DISTANCE_MODE", "auto")     # auto (needs calibration) or off
+    CALIBRATION_FILE = _env_path("BASIRA_CALIBRATION_FILE", RUNTIME_DIR / "camera_calibration.json", PROJECT_ROOT)
     REAL_HEIGHTS = {
+        "motorcycle": 120, "train": 350, "boat": 150,
+        "skateboard": 15, "skis": 10, "bird": 20,
+        "cat": 30, "cow": 140, "elephant": 300,
+        "bear": 150, "parking meter": 140, "bench": 90,
+        "fire hydrant": 80, "backpack": 45, "handbag": 30,
+        "suitcase": 60, "umbrella": 90, "sports ball": 22,
+        "couch": 85, "bed": 60, "toilet": 80,
+        "tv": 60, "laptop": 25, "cell phone": 15,
+        "bottle": 25, "wine glass": 18, "cup": 12,
+        "fork": 18, "knife": 20, "spoon": 18,
+        "bowl": 10, "banana": 18, "apple": 8,
+        "sandwich": 8, "orange": 8, "hot dog": 8,
+        "pizza": 5, "potted plant": 50,
         "person": 170, "car": 150,  "truck": 300,
         "bus":    320, "chair": 90, "door":  200,
         "bicycle": 110, "motorbike": 120, "horse": 160,
@@ -101,4 +303,82 @@ class Config:
         "low":    (0, 255, 0),
     }
     WINDOW_NAME = "Smart Glasses — Phase 1"
-    SHOW_FPS    = True
+
+    # ── Local control API (mobile app, buttons) ───────
+    API_ENABLED = _env_bool("BASIRA_API_ENABLED", False)
+    API_HOST    = os.getenv("BASIRA_API_HOST", "127.0.0.1")   # 0.0.0.0 to reach it from the phone
+    API_PORT    = _env_int("BASIRA_API_PORT", 8765)
+    API_TOKEN   = os.getenv("BASIRA_API_TOKEN", "")           # required on every request except /health
+
+    # ── SOS ───────────────────────────────────────────
+    # Dry run records the alert but sends nothing. Real sends need all three of: dry run
+    # off, a bot token and a chat id. Telegram's HTTP 200 proves the Bot API accepted the
+    # message, not that a person read it.
+    SOS_DRY_RUN       = _env_bool("BASIRA_SOS_DRY_RUN", True)
+    SOS_DB_PATH       = _env_path("BASIRA_SOS_DB_PATH", RUNTIME_DIR / "basira.sqlite3", PROJECT_ROOT)
+    SOS_COOLDOWN      = _env_float("BASIRA_SOS_COOLDOWN", 60.0)   # repeat presses within this join one alert
+    SOS_MAX_ATTEMPTS  = _env_int("BASIRA_SOS_MAX_ATTEMPTS", 5)
+    SOS_RETRY_BASE    = _env_float("BASIRA_SOS_RETRY_BASE", 5.0)  # seconds, doubles per attempt
+    SOS_SEND_TIMEOUT  = _env_float("BASIRA_SOS_SEND_TIMEOUT", 10.0)
+    TELEGRAM_BOT_TOKEN = os.getenv("BASIRA_TELEGRAM_BOT_TOKEN", "")
+    TELEGRAM_CHAT_ID   = os.getenv("BASIRA_TELEGRAM_CHAT_ID", "")
+
+    # ── GPIO buttons (headless control on the Pi); 0 = button not wired ──
+    GPIO_ENABLED     = _env_bool("BASIRA_GPIO_ENABLED", False)
+    GPIO_PIN_READ    = _env_int("BASIRA_GPIO_PIN_READ", 0)
+    GPIO_PIN_SUMMARY = _env_int("BASIRA_GPIO_PIN_SUMMARY", 0)
+    GPIO_PIN_MUTE    = _env_int("BASIRA_GPIO_PIN_MUTE", 0)
+    GPIO_PIN_SOS     = _env_int("BASIRA_GPIO_PIN_SOS", 0)
+    GPIO_SOS_HOLD    = _env_float("BASIRA_GPIO_SOS_HOLD", 2.0)   # hold to send, so a brush cannot trigger it
+
+    # ── On-demand scene description (local Ollama, never in the detection loop) ──
+    SCENE_VLM_ENABLED = _env_bool("BASIRA_SCENE_VLM_ENABLED", False)
+    OLLAMA_URL        = os.getenv("BASIRA_OLLAMA_URL", "http://127.0.0.1:11434")
+    OLLAMA_MODEL      = os.getenv("BASIRA_OLLAMA_MODEL", "qwen2.5vl:3b")
+    SCENE_VLM_TIMEOUT = _env_float("BASIRA_SCENE_VLM_TIMEOUT", 120.0)
+
+    @classmethod
+    def validate(cls):
+        """Return a list of configuration problems (empty when the config is usable)."""
+        from .inference.model_manager import BACKEND_ALIASES
+
+        problems = []
+        if str(cls.MODEL_BACKEND).strip().lower() not in BACKEND_ALIASES:
+            problems.append(
+                f"BASIRA_MODEL_BACKEND={cls.MODEL_BACKEND!r} is not one of "
+                "auto, pytorch, onnx, ncnn, litert"
+            )
+        if not 32 <= cls.INPUT_SIZE <= 1280 or cls.INPUT_SIZE % 32:
+            problems.append(f"BASIRA_INPUT_SIZE={cls.INPUT_SIZE} must be a multiple of 32 in 32..1280")
+        if not 0.0 < cls.CONFIDENCE < 1.0:
+            problems.append(f"BASIRA_CONFIDENCE={cls.CONFIDENCE} must be between 0 and 1")
+        if cls.INFERENCE_THREADS < 0 or cls.INFERENCE_THREADS > (os.cpu_count() or 64):
+            problems.append(
+                f"BASIRA_INFERENCE_THREADS={cls.INFERENCE_THREADS} must be 0 (auto) "
+                f"or 1..{os.cpu_count()}"
+            )
+        if cls.INFERENCE_INTERVAL < 0:
+            problems.append("BASIRA_INFERENCE_INTERVAL must be >= 0")
+        if cls.MAX_INFERENCE_FAILURES < 1:
+            problems.append("BASIRA_MAX_INFERENCE_FAILURES must be >= 1")
+        if cls.MAX_FRAME_AGE <= 0:
+            problems.append("BASIRA_MAX_FRAME_AGE must be > 0")
+        if cls.MAX_DETECTIONS < 1:
+            problems.append("BASIRA_MAX_DETECTIONS must be >= 1")
+        backend = str(cls.CAMERA_BACKEND).strip().lower()
+        if backend not in ("auto", "picamera2", "opencv", "images", "synthetic", "mjpeg"):
+            problems.append(
+                f"BASIRA_CAMERA_BACKEND={cls.CAMERA_BACKEND!r} is not one of "
+                "auto, picamera2, opencv, images, synthetic, mjpeg"
+            )
+        if backend == "mjpeg" and not cls.STREAM_URL:
+            problems.append("BASIRA_CAMERA_BACKEND=mjpeg needs BASIRA_STREAM_URL")
+        if backend == "images" and not cls.CAMERA_SOURCE:
+            problems.append("BASIRA_CAMERA_BACKEND=images needs BASIRA_CAMERA_SOURCE")
+        if cls.CAMERA_WIDTH < 32 or cls.CAMERA_HEIGHT < 32 or cls.CAMERA_FPS < 1:
+            problems.append("BASIRA_CAMERA_WIDTH/HEIGHT must be >= 32 and BASIRA_CAMERA_FPS >= 1")
+        if cls.API_ENABLED and not cls.API_TOKEN:
+            problems.append("BASIRA_API_ENABLED needs BASIRA_API_TOKEN (see .env.example)")
+        if not cls.SOS_DRY_RUN and not (cls.TELEGRAM_BOT_TOKEN and cls.TELEGRAM_CHAT_ID):
+            problems.append("BASIRA_SOS_DRY_RUN=false needs BASIRA_TELEGRAM_BOT_TOKEN and BASIRA_TELEGRAM_CHAT_ID")
+        return problems

@@ -1,0 +1,12 @@
+# Development, tests and model export (desktop or Pi).
+-r requirements.txt
+pytest
+psutil
+onnx
+onnxslim         # ONNX graph simplification during export
+onnxruntime
+ncnn
+pnnx             # PyTorch -> NCNN converter used by Ultralytics' NCNN export
+# LiteRT (.tflite) export needs Linux x86-64 or macOS (Ultralytics 8.4.84 restriction) and:
+#   litert-torch>=0.9.0 ai-edge-litert>=2.1.4 ai-edge-quantizer>=0.6.0
+# See docs/raspberry_pi_optimization.md ("Exporting LiteRT from Windows via WSL").

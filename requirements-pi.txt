@@ -1,0 +1,24 @@
+# BASIRA on Raspberry Pi 5 - 64-bit Raspberry Pi OS (Bookworm or Trixie).
+# Use scripts/deploy/setup_pi.sh rather than installing this by hand: Picamera2, libcamera and
+# gpiozero come from apt, the venv must see them (--system-site-packages), and NumPy must
+# stay on the system version or Picamera2 fails to import.
+# Install everything up front: BASIRA sets YOLO_AUTOINSTALL=false, so Ultralytics will NOT
+# pip-install a missing runtime at startup on an offline device.
+-r requirements.txt
+# Same versions as the Windows environment, so results on the two machines are comparable.
+--extra-index-url https://download.pytorch.org/whl/cpu   # CPU wheels: PyPI aarch64 torch pulls CUDA
+torch==2.12.1+cpu
+torchvision==0.27.1+cpu
+ncnn==1.0.20260526   # NCNN runtime (*_ncnn_model directories), the usual fastest CPU path on ARM
+onnxruntime==1.30.0  # ONNX Runtime CPU (.onnx)
+ai-edge-litert    # LiteRT interpreter (.tflite); also used by MiDaS depth
+pytest            # so the test suite can run on the device
+
+# EasyOCR's own dependencies. EasyOCR itself is installed by setup_pi.sh with --no-deps, because
+# it requires opencv-python-headless, which would overwrite the main OpenCV.
+python-bidi
+pyclipper
+shapely
+scikit-image
+scipy
+pyyaml

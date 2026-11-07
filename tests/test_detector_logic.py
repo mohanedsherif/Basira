@@ -1,0 +1,324 @@
+"""Detector decisions with a scripted model: what gets said, when, and what never should be."""
+
+import threading
+import time
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from basira.config import Config
+from basira.speech import phrases
+from basira.perception.alerts import TemporalConfirmer, rank_key
+from basira.perception.detector import DetectorThread
+from basira.inference.detection import Detection, InferenceResult, scale_box
+from basira.inference.model_manager import InferenceError
+from basira.perception.distance import fit_calibration
+
+W, H = 640, 480
+
+
+class FakeCamera:
+    connected = True
+    last_error = None
+
+    def __init__(self):
+        self.frame = np.zeros((H, W, 3), np.uint8)
+        self.frame_id = 0
+        self.ts = time.monotonic()
+
+    def get_latest(self, copy=True):
+        self.frame_id += 1
+        self.ts = time.monotonic()
+        return self.frame, self.frame_id, self.ts
+
+
+class FakeVoice:
+    def __init__(self):
+        self.said = []
+
+    def say(self, en, ar=None, priority="medium"):
+        self.said.append((en, ar, priority))
+
+    def texts(self):
+        return [s[0] for s in self.said]
+
+
+class FakeModels:
+    healthy = True
+    consecutive_failures = 0
+    info = None
+    names = {0: "person", 2: "car", 39: "bottle", 56: "chair"}
+    input_size = 320
+
+    def __init__(self, detections=()):
+        self.detections = list(detections)
+        self.error = None
+
+    def predict(self, image, conf=0.25, classes=None, max_det=100):
+        if self.error:
+            raise self.error
+        # Tests give boxes in frame pixels; the real model answers in input pixels.
+        kept = [replace(d, bbox_xyxy=scale_box(d.bbox_xyxy, (W, H), (self.input_size, self.input_size)))
+                for d in self.detections if d.confidence >= conf]
+        return InferenceResult(kept, image.shape[:2])
+
+
+def det(label, x1=200, y1=100, x2=300, y2=300, conf=0.9):
+    ids = {v: k for k, v in FakeModels.names.items()}
+    return Detection(ids.get(label, 99), label, conf, (x1, y1, x2, y2))
+
+
+@pytest.fixture
+def detector(monkeypatch):
+    monkeypatch.setattr(Config, "CONFIDENCE", 0.4)
+    d = DetectorThread(FakeCamera(), FakeVoice())
+    d._models = FakeModels()
+    d._calibration = None
+    d._running = True
+    d._active_objects, d._spoken_objects = d._select_active_objects()
+    return d
+
+
+def process(d, *dets, frames=1):
+    d._models.detections = list(dets)
+    for _ in range(frames):
+        d._process_frame(d.streamer.frame, 1, time.monotonic())
+
+
+def test_confident_object_is_announced(detector):
+    process(detector, det("car", 280, 100, 360, 200))
+    assert detector.voice.texts() == ["Warning, car, ahead"]
+
+
+def test_direction_uses_the_frame_thirds(detector):
+    process(detector, det("car", 10, 100, 100, 200))
+    process(detector, det("chair", 540, 100, 630, 200))
+    assert detector.voice.texts() == ["Warning, car, on your left", "Chair, on your right"]
+
+
+def test_repeat_announcement_waits_for_the_cooldown(detector):
+    process(detector, det("car", 280, 100, 360, 200), frames=5)
+    assert len(detector.voice.said) == 1
+
+
+def test_weak_single_frame_detection_stays_silent(detector):
+    process(detector, det("car", 280, 100, 360, 200, conf=0.5))
+    assert detector.voice.said == [], "one weak frame may be a false positive"
+
+
+def test_weak_detection_seen_twice_is_announced(detector):
+    process(detector, det("car", 280, 100, 360, 200, conf=0.5), frames=2)
+    assert detector.voice.texts() == ["Warning, car, ahead"]
+
+
+def test_stale_frame_never_speaks(detector, monkeypatch):
+    monkeypatch.setattr(Config, "MAX_FRAME_AGE", 0.5)
+    detector._models.detections = [det("car")]
+    detector._process_frame(detector.streamer.frame, 1, time.monotonic() - 5.0)
+    assert detector.voice.said == []
+    assert detector.get_boxes(), "still shown on the display"
+
+
+def test_danger_zone_warns_once_and_replaces_the_normal_phrase(detector):
+    process(detector, det("car", 40, 0, 600, 470), frames=3)
+    assert detector.voice.texts() == ["Danger! Car is very close, stop immediately"]
+    assert detector.voice.said[0][2] == "danger"
+
+
+def test_danger_phrase_wording_matches_the_cache(detector):
+    assert phrases.danger_phrase("car")[0] == "Danger! Car is very close, stop immediately"
+    assert "Warning" not in phrases.danger_phrase("truck")[0]
+
+
+def test_low_priority_objects_are_listed_but_not_auto_announced(detector):
+    process(detector, det("bottle", 280, 200, 320, 300))
+    assert detector.voice.said == []
+    assert detector.get_boxes()[0]["label"] == "bottle"
+
+
+def test_scene_summary_includes_everyday_objects(detector):
+    detector.request_scene_summary()
+    process(detector, det("bottle", 280, 200, 320, 300), det("car", 10, 100, 100, 200, conf=0.5))
+    summary = [t for t in detector.voice.texts() if t.startswith("I can see")][0]
+    assert "Bottle" in summary and "car" in summary
+
+
+def test_most_urgent_object_is_spoken_first(detector):
+    process(detector, det("chair", 280, 100, 360, 300), det("car", 10, 100, 100, 200), det("person", 500, 50, 630, 400))
+    assert detector.voice.texts()[0].startswith("Warning, car")
+
+
+def test_central_object_outranks_side_object_of_same_class():
+    assert rank_key("danger", 0.5, 0.1) < rank_key("danger", 0.05, 0.1)
+    assert rank_key("danger", 0.05, 0.01) < rank_key("high", 0.5, 0.9)
+
+
+def test_no_metres_without_calibration(detector):
+    process(detector, det("person", 280, 50, 360, 400))
+    assert detector.voice.texts() == ["Someone is ahead of you"]
+    assert detector.get_boxes()[0]["dist"] is None
+
+
+def test_metres_with_validated_calibration(detector):
+    samples = [(2.0, 0.60, 1.7), (3.0, 0.40, 1.7), (4.0, 0.30, 1.7)]
+    detector._calibration = fit_calibration(samples)
+    assert detector._calibration.validated
+    process(detector, det("person", 280, 96, 360, 384))       # 0.6 of the frame height
+    assert detector.voice.texts() == ["Someone is 2 meters ahead of you"]
+
+
+def test_truncated_box_gets_no_distance_even_when_calibrated(detector):
+    detector._calibration = fit_calibration([(2.0, 0.60, 1.7), (3.0, 0.40, 1.7), (4.0, 0.30, 1.7)])
+    process(detector, det("person", 280, 0, 360, 300))
+    assert detector.get_boxes()[0]["dist"] is None
+
+
+def test_depth_fusion_cannot_invent_metres(detector, monkeypatch):
+    monkeypatch.setattr(Config, "DEPTH_ESTIMATION", True)
+    detector._depth_map = np.ones((256, 256), np.float32)
+    detector._depth_ts = time.time()
+    detector._last_depth_run = time.time()
+    process(detector, det("person", 280, 50, 360, 400))
+    assert detector.get_boxes()[0]["dist"] is None
+
+
+def test_identity_is_dropped_when_stale(detector):
+    """Regression: a recognised name used to stick to that direction forever."""
+    now = time.time()
+    detector._latest_identity["person_ahead"] = ("Ahmed", "أحمد", now - 60)
+    process(detector, det("person", 280, 50, 360, 400))
+    assert detector.voice.texts() == ["Someone is ahead of you"]
+
+
+def test_fresh_identity_is_used(detector):
+    detector._latest_identity["person_ahead"] = ("Ahmed", "أحمد", time.time())
+    process(detector, det("person", 280, 50, 360, 400))
+    assert detector.voice.texts() == ["Ahmed is ahead of you"]
+
+
+def test_unsupported_labels_are_reported(detector, capsys):
+    detector._warn_unsupported_labels()
+    out = capsys.readouterr().out
+    assert "door" in out and "stairs" in out
+
+
+def test_one_bad_frame_does_not_kill_the_loop(detector):
+    """Regression: any exception here used to end the thread and every warning, silently."""
+    calls = []
+
+    def tick():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("corrupt frame")
+        detector._running = False
+
+    detector._tick = tick
+    detector._run()
+    assert len(calls) == 2
+
+
+def test_repeated_loop_failures_are_spoken(detector, monkeypatch):
+    monkeypatch.setattr(Config, "MAX_INFERENCE_FAILURES", 3)
+    count = []
+
+    def tick():
+        count.append(1)
+        if len(count) >= 6:
+            detector._running = False
+        raise ValueError("broken")
+
+    detector._tick = tick
+    detector._run()
+    assert detector.voice.texts().count(phrases.DETECTION_DOWN[0]) == 1
+
+
+def test_inference_errors_reach_the_health_check(detector):
+    calls = []
+    detector._models.error = InferenceError("runtime crashed")
+    detector._handle_unhealthy = lambda: calls.append(1)
+    process(detector, det("car"))
+    assert calls
+
+
+class SilentCamera(FakeCamera):
+    def get_latest(self, copy=True):
+        return None, -1, 0.0
+
+
+def test_lost_camera_is_announced_and_repeated(detector, monkeypatch):
+    """Regression: a dead camera used to look exactly like an empty, safe path."""
+    monkeypatch.setattr(Config, "CAMERA_STALL_SECONDS", 0.0)
+    monkeypatch.setattr(Config, "CAMERA_WARNING_REPEAT", 0.05)
+    detector.streamer = SilentCamera()
+    detector._tick()
+    detector._tick()
+    assert detector.voice.texts().count(phrases.CAMERA_DOWN[0]) == 1
+    time.sleep(0.06)
+    detector._tick()
+    assert detector.voice.texts().count(phrases.CAMERA_DOWN[0]) == 2
+    assert detector.voice.said[0][2] == "danger"
+
+
+def test_camera_recovery_is_announced(detector, monkeypatch):
+    monkeypatch.setattr(Config, "CAMERA_STALL_SECONDS", 0.0)
+    detector._check_camera(0.0)
+    monkeypatch.setattr(Config, "CAMERA_STALL_SECONDS", 3.0)
+    detector._check_camera(time.monotonic())
+    assert phrases.CAMERA_UP[0] in detector.voice.texts()
+
+
+def test_finished_recording_is_not_a_camera_failure(detector, monkeypatch):
+    monkeypatch.setattr(Config, "CAMERA_STALL_SECONDS", 0.0)
+    detector.streamer.finished = True
+    detector._check_camera(0.0)
+    assert detector.voice.said == []
+
+
+def test_hung_detector_stops_feeding_the_watchdog(detector, monkeypatch):
+    """A live thread stuck in a model call must look dead, or systemd would never restart it."""
+    detector._thread = threading.current_thread()
+    assert detector.alive
+    monkeypatch.setattr(Config, "DETECTOR_HANG_SECONDS", 0.01)
+    time.sleep(0.03)
+    assert not detector.alive
+
+
+def test_detector_thread_stops_cleanly(detector):
+    detector._thread = threading.Thread(target=detector._run, daemon=True)
+    detector._thread.start()
+    time.sleep(0.05)
+    detector.stop()
+    assert not detector._thread.is_alive()
+    assert not detector.still_running
+
+
+def test_detector_reports_thread_stuck_after_stop(detector):
+    # Stands in for a model load inside NCNN that outlasts stop()'s join; app.main() then
+    # exits with os._exit instead of finalizing the interpreter under native code.
+    release = threading.Event()
+    detector._thread = threading.Thread(target=release.wait, daemon=True)
+    detector._thread.start()
+    detector.stop()
+    assert detector.still_running
+    release.set()
+    detector._thread.join()
+    assert not detector.still_running
+
+
+def test_confirmer_needs_repeats():
+    c = TemporalConfirmer(window=3, required=2, instant_confidence=0.7)
+    assert c.update({"car": 0.5}) == set()
+    assert c.update({"car": 0.5}) == {"car"}
+
+
+def test_confirmer_forgets_old_frames():
+    c = TemporalConfirmer(window=3, required=2, instant_confidence=0.7)
+    c.update({"car": 0.5})
+    c.update({})
+    c.update({})
+    assert c.update({"car": 0.5}) == set()
+
+
+def test_confirmer_passes_confident_detections_at_once():
+    assert TemporalConfirmer().update({"car": 0.9}) == {"car"}

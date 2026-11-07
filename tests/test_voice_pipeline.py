@@ -1,0 +1,372 @@
+"""Speech: priorities, expiry, reading aloud, offline engines and audio-device failures."""
+
+import os
+import threading
+import time
+import wave
+
+import pytest
+
+from basira.config import Config
+from basira.speech import phrases, tts
+from basira.speech import voice as voice_module
+
+
+class ScriptedPlayer:
+    """Plays instantly or for `duration` seconds, honouring interruption."""
+
+    def __init__(self, duration=0.0, result="done"):
+        self.duration, self.result = duration, result
+        self.played, self.interrupted, self.ok = [], [], True
+
+    def play(self, path, should_stop):
+        self.played.append(path)
+        end = time.monotonic() + self.duration
+        while time.monotonic() < end:
+            if should_stop():
+                self.interrupted.append(path)
+                return "interrupted"
+            time.sleep(0.005)
+        return self.result
+
+    def close(self):
+        pass
+
+
+class WritingEngine:
+    name = "fake"
+
+    def __init__(self, can_speak=("en", "ar")):
+        self.can_speak, self.calls = can_speak, []
+
+    def synthesize(self, text, lang, path):
+        self.calls.append((text, lang))
+        if lang not in self.can_speak:
+            return False
+        with open(path, "wb") as fh:
+            fh.write(b"RIFF" + b"0" * 200)
+        return True
+
+
+@pytest.fixture
+def engine(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "AUDIO_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(Config, "LANGUAGE", "en")
+    monkeypatch.setattr(Config, "TTS_ENGINE", "null")
+    monkeypatch.setattr(Config, "AUDIO_OUTPUT", "null")
+    v = voice_module.VoiceEngine()
+    v._engines = [WritingEngine()]
+    v._player = ScriptedPlayer()
+    yield v
+    v.stop()
+
+
+def spoken_files(v):
+    return len(v._player.played)
+
+
+def wait_for(cond, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def test_say_never_blocks_the_caller(engine):
+    engine._player = ScriptedPlayer(duration=1.0)
+    engine.start()
+    started = time.monotonic()
+    for i in range(50):
+        engine.say(f"object {i}", None, "medium")
+    assert time.monotonic() - started < 0.2
+
+
+def test_danger_interrupts_lower_priority_playback(engine):
+    engine._player = ScriptedPlayer(duration=2.0)
+    engine.start()
+    engine.say("Chair ahead", None, "medium")
+    assert wait_for(lambda: engine._playing_priority == 2)
+    engine.say("Danger! Car is very close", None, "danger")
+    assert wait_for(lambda: len(engine._player.interrupted) == 1)
+    assert wait_for(lambda: len(engine._player.played) == 2), "the danger message must follow"
+
+
+def test_lower_priority_does_not_interrupt(engine):
+    engine._player = ScriptedPlayer(duration=0.3)
+    engine.start()
+    engine.say("Car ahead", None, "danger")
+    assert wait_for(lambda: engine._playing_priority == 0)
+    engine.say("Cup", None, "low")
+    time.sleep(0.5)
+    assert engine._player.interrupted == []
+
+
+def test_identical_message_is_not_queued_twice(engine):
+    for _ in range(5):
+        engine.say("Person ahead", None, "high")
+    assert engine._queue.qsize() == 1
+
+
+def test_alert_queue_stays_bounded_but_danger_always_gets_in(engine):
+    for i in range(10):
+        engine.say(f"medium {i}", None, "medium")
+    assert engine._queue.qsize() == voice_module.MAX_QUEUE_SIZE
+    engine.say("danger", None, "danger")
+    assert any(item.text == "danger" for _, _, item in engine._queue.queue)
+
+
+def test_expired_alert_is_dropped_not_spoken_late(engine, monkeypatch):
+    monkeypatch.setattr(Config, "SPEECH_TTL", 0.01)
+    engine.say("Car on your left", None, "high")
+    time.sleep(0.05)
+    engine.start()
+    time.sleep(0.2)
+    assert spoken_files(engine) == 0
+
+
+def test_long_text_is_read_to_the_end(engine):
+    """Regression: the queue used to expire everything after 2 s, cutting off OCR at line 3."""
+    engine._player = ScriptedPlayer(duration=0.05)
+    engine.start()
+    lines = [f"line {i}" for i in range(60)]
+    for line in lines:
+        engine.read_aloud(line)
+    assert wait_for(lambda: engine.spoken_count == 60, 10)
+    assert list(engine.spoken_log) == lines, "reading must stay in order"
+
+
+def test_alert_interrupts_reading_and_reading_resumes(engine):
+    engine._player = ScriptedPlayer(duration=0.2)
+    engine.start()
+    for line in ("first", "second"):
+        engine.read_aloud(line)
+    assert wait_for(lambda: engine._playing_priority == 2.5)
+    engine.say("Car ahead", None, "danger")
+    assert wait_for(lambda: engine.spoken_count >= 3, 5)
+    log = list(engine.spoken_log)
+    assert "Car ahead" in log and "second" in log
+    assert wait_for(lambda: list(engine.spoken_log).count("first") == 2), "the interrupted line repeats"
+
+
+def test_alerts_are_not_blocked_by_a_long_reading_queue(engine):
+    for i in range(20):
+        engine.read_aloud(f"line {i}")
+    engine.say("Chair ahead", None, "medium")
+    assert any(item.text == "Chair ahead" for _, _, item in engine._queue.queue)
+
+
+def test_arabic_goes_to_the_arabic_voice(engine, monkeypatch):
+    monkeypatch.setattr(Config, "LANGUAGE", "ar")
+    engine.start()
+    engine.say("Person", "شخص", "high")
+    assert wait_for(lambda: engine.spoken_count == 1)
+    assert engine._engines[0].calls == [("شخص", "ar")]
+
+
+def test_both_languages_speak_both(engine, monkeypatch):
+    monkeypatch.setattr(Config, "LANGUAGE", "both")
+    engine.start()
+    engine.say("Person", "شخص", "high")
+    assert wait_for(lambda: engine.spoken_count == 2)
+
+
+def test_falls_back_to_english_when_no_arabic_voice_exists(engine, monkeypatch):
+    monkeypatch.setattr(Config, "LANGUAGE", "ar")
+    engine._engines = [WritingEngine(can_speak=("en",))]
+    engine.start()
+    engine.say("Person ahead", "شخص أمامك", "danger")
+    assert wait_for(lambda: engine.spoken_count == 1), "silence is worse than the wrong language"
+    assert ("Person ahead", "en") in engine._engines[0].calls
+
+
+def test_failed_synthesis_is_reported_and_the_thread_survives(engine):
+    class Broken:
+        name = "broken"
+
+        def synthesize(self, text, lang, path):
+            raise RuntimeError("boom")
+
+    engine._engines = [Broken()]
+    engine.start()
+    engine.say("first", None, "high")
+    assert wait_for(lambda: engine.failed_count == 1)
+    engine._engines = [WritingEngine()]
+    engine.say("second", None, "high")
+    assert wait_for(lambda: engine.spoken_count == 1)
+    assert engine.status()["last_error"]
+
+
+def test_next_engine_is_used_when_the_first_cannot_speak(engine):
+    first, second = WritingEngine(can_speak=()), WritingEngine()
+    engine._engines = [first, second]
+    engine.start()
+    engine.say("hello", None, "high")
+    assert wait_for(lambda: engine.spoken_count == 1)
+    assert first.calls and second.calls
+
+
+def test_missing_audio_device_keeps_the_cache(engine):
+    """Regression: every failed play used to delete the cached audio file."""
+    engine._player = ScriptedPlayer(result="no_device")
+    engine.start()
+    engine.say(*phrases.READY, "high")
+    assert wait_for(lambda: engine.failed_count == 1)
+    assert [f for f in os.listdir(Config.AUDIO_CACHE_DIR) if f.endswith(".wav")]
+
+
+def test_corrupt_cache_file_is_removed(engine):
+    engine._player = ScriptedPlayer(result="corrupt")
+    path = os.path.join(Config.AUDIO_CACHE_DIR, "bad.wav")
+    open(path, "wb").write(b"x")
+    engine._play(path, 2)
+    assert not os.path.exists(path)
+
+
+def test_fixed_phrase_is_cached_and_dynamic_text_is_not(engine):
+    engine.start()
+    engine.say(*phrases.READY, "high")
+    assert wait_for(lambda: engine.spoken_count == 1)
+    engine.say_en_only("EXIT 12 on the sign", "high")
+    assert wait_for(lambda: engine.spoken_count == 2)
+    assert len([f for f in os.listdir(Config.AUDIO_CACHE_DIR) if f.endswith(".wav")]) == 1
+
+
+def test_second_use_of_a_phrase_needs_no_synthesis(engine):
+    engine.start()
+    engine.say(*phrases.READY, "high")
+    assert wait_for(lambda: engine.spoken_count == 1)
+    engine.say(*phrases.READY, "high")
+    assert wait_for(lambda: engine.spoken_count == 2)
+    assert len(engine._engines[0].calls) == 1
+
+
+def test_urgent_phrases_are_in_the_prewarm_set(engine, monkeypatch):
+    """Regression: 'Danger! ...' and all person phrases used to miss the cache every time."""
+    cacheable = engine._cacheable_phrases()
+    for en, _ in (phrases.danger_phrase("car"), phrases.danger_phrase("person"),
+                  phrases.person_phrase(phrases.DIRECTIONS[1]), phrases.DETECTION_DOWN, phrases.CAMERA_DOWN):
+        assert (en, Config.VOICE_EN) in cacheable
+
+
+def test_no_distance_phrases_without_calibration(engine):
+    assert not [t for t, _ in engine._cacheable_phrases() if "meters" in t]
+
+
+def test_prewarm_synthesises_each_phrase_once(engine):
+    new, total = engine.prewarm_offline()
+    assert new == total > 100
+    assert engine.prewarm_offline()[0] == 0
+
+
+def test_prune_removes_leftover_tmp_files_and_caps_the_cache(engine, monkeypatch):
+    monkeypatch.setattr(Config, "AUDIO_CACHE_MAX_FILES", 2)
+    for name in ("a.mp3", "b.wav", "c.wav", "d.mp3.tmp"):
+        open(os.path.join(Config.AUDIO_CACHE_DIR, name), "wb").write(b"x")
+    engine._prune_cache()
+    remaining = os.listdir(Config.AUDIO_CACHE_DIR)
+    assert len(remaining) == 2 and not any(n.endswith(".tmp") for n in remaining)
+
+
+def test_mute_silences_new_speech(engine):
+    engine.mute()
+    engine.say("x", None, "danger")
+    engine.read_aloud("y")
+    assert engine._queue.qsize() == 0
+    engine.unmute()
+    engine.say("x", None, "danger")
+    assert engine._queue.qsize() == 1
+
+
+def test_concurrent_callers_do_not_corrupt_state(engine):
+    engine.start()
+    workers = [threading.Thread(target=lambda n=n: [engine.say(f"w{n} {i}", None, "medium") for i in range(200)])
+               for n in range(6)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+    assert engine._thread.is_alive()
+
+
+@pytest.mark.parametrize("rate,factor", [("+10%", 1.1), ("-20%", 0.8), ("0%", 1.0), ("fast", 1.0), ("+500%", 2.0)])
+def test_rate_factor(rate, factor):
+    assert tts.rate_factor(rate) == pytest.approx(factor)
+
+
+def test_rate_is_part_of_the_cache_key(engine, monkeypatch):
+    first = engine._offline_cache_path("hello", "en")
+    monkeypatch.setattr(Config, "VOICE_RATE", "+30%")
+    assert engine._offline_cache_path("hello", "en") != first
+
+
+def test_engine_selection():
+    assert tts.build_engines("null") == []
+    assert [e.name for e in tts.build_engines("auto")] == ["piper", "espeak", "sapi"]
+    with pytest.raises(ValueError):
+        tts.build_engines("alexa")
+
+
+def test_pygame_player_reports_no_device_instead_of_raising(monkeypatch, tmp_path):
+    pygame = pytest.importorskip("pygame")
+    monkeypatch.setattr(pygame.mixer, "get_init", lambda: None)
+
+    def no_device(*a, **k):
+        raise pygame.error("ALSA: Couldn't open audio device")
+
+    monkeypatch.setattr(pygame.mixer, "init", no_device)
+    player = tts.PygamePlayer()
+    assert player.play(str(tmp_path / "a.wav"), lambda: False) == "no_device"
+    assert player.ok is False
+
+
+def test_pygame_player_retries_the_device_after_a_delay(monkeypatch, tmp_path):
+    pygame = pytest.importorskip("pygame")
+    monkeypatch.setattr(pygame.mixer, "get_init", lambda: None)
+    attempts = []
+
+    def no_device(*a, **k):
+        attempts.append(1)
+        raise pygame.error("no device")
+
+    monkeypatch.setattr(pygame.mixer, "init", no_device)
+    monkeypatch.setattr(Config, "AUDIO_RETRY_SECONDS", 0.05)
+    player = tts.PygamePlayer()
+    player.play("x", lambda: False)
+    player.play("x", lambda: False)
+    assert len(attempts) == 1, "must not hammer a missing device on every sentence"
+    time.sleep(0.08)
+    player.play("x", lambda: False)
+    assert len(attempts) == 2
+
+
+def _piper_ready(lang):
+    return tts.PiperEngine().available(lang)
+
+
+@pytest.mark.parametrize("lang,text", [("en", "Person ahead"), ("ar", "شخص أمامك")])
+def test_piper_really_synthesises(lang, text, tmp_path):
+    if not _piper_ready(lang):
+        pytest.skip("piper-tts or the voice model is not installed")
+    path = tmp_path / "out.wav"
+    assert tts.PiperEngine().synthesize(text, lang, path)
+    with wave.open(str(path)) as wav:
+        assert wav.getnframes() / wav.getframerate() > 0.3
+
+
+def test_sapi_text_cannot_inject_powershell(tmp_path):
+    if os.name != "nt":
+        pytest.skip("Windows only")
+    marker = tmp_path / "pwned.txt"
+    path = tmp_path / "out.wav"
+    evil = f"'; New-Item '{marker}'; '"
+    assert tts.SapiEngine().synthesize(evil, "en", path)
+    assert not marker.exists()
+    assert path.stat().st_size > 100
+
+
+def test_sapi_reports_a_missing_language(tmp_path):
+    if os.name != "nt":
+        pytest.skip("Windows only")
+    assert tts.SapiEngine().synthesize("x", "zz", tmp_path / "o.wav") is False

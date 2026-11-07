@@ -13,13 +13,26 @@ dependencies = [
     "opencv-python",
     "numpy",
     "requests",
-    "edge-tts",
-    "gTTS",
     "pygame",
+    "piper-tts",
+    "psutil",
 ]
+
+[project.optional-dependencies]
+ocr = ["easyocr"]
+cloud-tts = ["edge-tts", "gTTS"]
 
 [project.scripts]
 basira = "basira.app:main"
+basira-calibrate = "basira.tools.calibrate:main"
+basira-register-face = "basira.tools.register_face:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "hardware: needs a real Raspberry Pi with the CSI camera; skipped elsewhere",
+    "slow: long-running stability or memory test",
+]

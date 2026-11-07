@@ -1,39 +1,127 @@
 """
-Smart Glasses for Visually Impaired — Phase 1
+Smart Glasses for Visually Impaired
 Main entry point
 """
 
-from .core.detector import DetectorThread
-from .core.streamer import StreamerThread
-from .core.voice import VoiceEngine
-from .core.display import DisplayLoop
+import os
+import sys
+import time
+
+from .control.buttons import ButtonPanel
+from .camera.sources import create_camera
+from .control.controller import Controller
+from .perception.detector import DetectorThread
+from .control.headless import HeadlessLoop
+from .speech.voice import VoiceEngine
+from .speech import phrases
 from .config import Config
+from .inference.model_manager import ModelUnavailableError
+from .services.sos import SosService
+
+
+def display_available():
+    """A window needs both the setting and a display server; cv2.imshow aborts the whole
+    process without one, so a Pi with no monitor must take the headless path."""
+    if not Config.DISPLAY:
+        return False
+    if sys.platform.startswith("linux"):
+        return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    return True
 
 
 def main():
+    problems = Config.validate()
+    if problems:
+        print("[Config] Invalid configuration:")
+        for p in problems:
+            print(f"  - {p}")
+        raise SystemExit(2)
+
+    show_window = display_available()
     print("=" * 50)
-    print("  Smart Glasses — Phase 1 Starting...")
-    print(f"  Stream : {Config.STREAM_URL}")
+    print("  Smart Glasses — Starting...")
+    print(f"  Profile: {Config.PROFILE}  Camera: {Config.CAMERA_BACKEND} "
+          f"{Config.CAMERA_SOURCE or Config.STREAM_URL}")
+    print(f"  Model  : {Config.MODEL_PATH} (backend={Config.MODEL_BACKEND}, "
+          f"threads={Config.INFERENCE_THREADS or 'auto'})")
     print(f"  Language: {Config.LANGUAGE}")
-    print(f"  Features: Color + Emotion + Currency + Danger Zone")
+    print(f"  Input  : {Config.INPUT_SIZE}px on {Config.DEVICE}")
+    print(f"  Low latency: {'on' if Config.LOW_LATENCY else 'off'}")
+    print(f"  Mode   : {'window' if show_window else 'headless'}")
+    print(
+        "  Features: "
+        f"Color={'on' if Config.COLOR_DETECTION else 'off'} + "
+        f"Emotion={'on' if Config.EMOTION_DETECTION else 'off'} + "
+        f"Face recognition={'on' if Config.FACE_RECOGNITION else 'off'} + "
+        f"Currency={'on' if Config.CURRENCY_DETECTION else 'off'} + "
+        f"Depth={'on' if Config.DEPTH_ESTIMATION else 'off'} + "
+        "Danger Zone=on"
+    )
     print("=" * 50)
 
     voice   = VoiceEngine()
-    stream  = StreamerThread(Config.STREAM_URL)
-    detect  = DetectorThread(stream, voice)
-    display = DisplayLoop(stream, detect, voice)
+    camera  = create_camera()
+    detect  = DetectorThread(camera, voice)
+    sos     = SosService()
+    control = Controller(camera, detect, voice, sos)
+    sos._on_change = control.on_sos_change
+    buttons = ButtonPanel(control)
+    api     = None
+    exit_code = 0
 
-    stream.start()
-    detect.start()
-    voice.start()
+    try:
+        # Voice first, so a failure below can be announced rather than only printed.
+        voice.start()
+        sos.start()
+        camera.start()
+        detect.start()
+        buttons.start()
+        if Config.API_ENABLED:
+            from .api.server import ApiServer
+            api = ApiServer(control)
+            api.start()
 
-    print("Press Q to quit | S for scene summary | M to mute\n")
-    display.run()   # blocks until Q pressed
-
-    stream.stop()
-    detect.stop()
-    voice.stop()
-    print("Stopped.")
+        if show_window:
+            from .control.display import DisplayLoop
+            print("Press Q to quit | S for scene summary | M to mute\n")
+            DisplayLoop(camera, detect, voice, control).run()   # blocks until Q pressed
+        else:
+            HeadlessLoop(camera, detect, voice).run()
+    except TimeoutError as e:
+        print(f"[Startup] {e}")
+        exit_code = 1
+    except ModelUnavailableError as e:
+        print("[Startup] OBSTACLE DETECTION UNAVAILABLE — not starting.")
+        for err in e.errors:
+            print(f"  - {err}")
+        voice.say(*phrases.DETECTION_DOWN, "danger")
+        time.sleep(4.0)      # let the warning finish before the process goes away
+        exit_code = 1
+    except RuntimeError as e:
+        print(f"[Startup] {e}")
+        voice.say(*phrases.CAMERA_DOWN, "danger")
+        time.sleep(4.0)
+        exit_code = 1
+    finally:
+        if api:
+            api.stop()
+        buttons.stop()
+        detect.stop()
+        camera.stop()
+        control.close()
+        sos.stop()
+        voice.stop()
+        print("Stopped.")
+    if detect.still_running:
+        # The detector is still inside NCNN/torch native code (a model load or inference).
+        # Interpreter shutdown under it aborts with "terminate called without an active
+        # exception", which systemd records as a crash. Everything above is already closed.
+        print("[Shutdown] Detector still busy in native code; exiting without interpreter cleanup.")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(exit_code)
+    if exit_code:
+        raise SystemExit(exit_code)
 
 
 if __name__ == "__main__":

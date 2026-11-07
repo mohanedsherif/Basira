@@ -1,0 +1,554 @@
+{
+  "host": "NOT A RASPBERRY PI (Windows AMD64)",
+  "gpu": false,
+  "load_seconds": 3.868769299999258,
+  "rss_added_mb": 1333.890625,
+  "summary": {
+    "en/with_prepare/0": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.547568799999984
+    },
+    "en/with_prepare/5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.5549602666669671
+    },
+    "en/with_prepare/-5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.5319193999991209
+    },
+    "en/with_prepare/degraded": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.2455965000002228
+    },
+    "en/raw/0": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.534707033332476
+    },
+    "en/raw/5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.43698953333356866
+    },
+    "en/raw/-5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.4554366333347086
+    },
+    "en/raw/degraded": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.2482021333338101
+    },
+    "ar/with_prepare/0": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.45316926666722185
+    },
+    "ar/with_prepare/5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.4605011666662904
+    },
+    "ar/with_prepare/-5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.44708253333313525
+    },
+    "ar/with_prepare/degraded": {
+      "mean_cer": 0.027777777777777776,
+      "mean_seconds": 0.16585093333317977
+    },
+    "ar/raw/0": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.4566868000001705
+    },
+    "ar/raw/5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.47787853333284147
+    },
+    "ar/raw/-5": {
+      "mean_cer": 0.0,
+      "mean_seconds": 0.4560854666663848
+    },
+    "ar/raw/degraded": {
+      "mean_cer": 0.027777777777777776,
+      "mean_seconds": 0.1600106333335134
+    }
+  },
+  "rows": [
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": 0,
+      "mode": "with_prepare",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.6108311000007234,
+      "cer": 0.0
+    },
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": 0,
+      "mode": "raw",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.5312393999993219,
+      "cer": 0.0
+    },
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": 5,
+      "mode": "with_prepare",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.5882345999998506,
+      "cer": 0.0
+    },
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": 5,
+      "mode": "raw",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.4439519999996264,
+      "cer": 0.0
+    },
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": -5,
+      "mode": "with_prepare",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.5304428999988886,
+      "cer": 0.0
+    },
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": -5,
+      "mode": "raw",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.46650230000159354,
+      "cer": 0.0
+    },
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": "degraded",
+      "mode": "with_prepare",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.24793099999988044,
+      "cer": 0.0
+    },
+    {
+      "file": "en_exit.png",
+      "language": "en",
+      "angle": "degraded",
+      "mode": "raw",
+      "truth": "emergency exit",
+      "read": "emergency exit",
+      "seconds": 0.22606919999998354,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": 0,
+      "mode": "with_prepare",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.4950275999999576,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": 0,
+      "mode": "raw",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.543845499998497,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": 5,
+      "mode": "with_prepare",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.5509249000006093,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": 5,
+      "mode": "raw",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.42263590000038675,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": -5,
+      "mode": "with_prepare",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.5249094999999215,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": -5,
+      "mode": "raw",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.4520062000010512,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": "degraded",
+      "mode": "with_prepare",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.23284740000053716,
+      "cer": 0.0
+    },
+    {
+      "file": "en_pharmacy.png",
+      "language": "en",
+      "angle": "degraded",
+      "mode": "raw",
+      "truth": "pharmacy open",
+      "read": "pharmacy open",
+      "seconds": 0.24351000000024214,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": 0,
+      "mode": "with_prepare",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.5368476999992708,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": 0,
+      "mode": "raw",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.5290361999996094,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": 5,
+      "mode": "with_prepare",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.5257213000004413,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": 5,
+      "mode": "raw",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.44438070000069274,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": -5,
+      "mode": "with_prepare",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.5404057999985525,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": -5,
+      "mode": "raw",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.44780140000148094,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": "degraded",
+      "mode": "with_prepare",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.25601110000025074,
+      "cer": 0.0
+    },
+    {
+      "file": "en_mixed.png",
+      "language": "en",
+      "angle": "degraded",
+      "mode": "raw",
+      "truth": "platform 2 to cairo",
+      "read": "platform 2 to cairo",
+      "seconds": 0.2750272000012046,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": 0,
+      "mode": "with_prepare",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.43403659999967203,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": 0,
+      "mode": "raw",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.4160916000000725,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": 5,
+      "mode": "with_prepare",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.44775449999906414,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": 5,
+      "mode": "raw",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.5025638999995863,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": -5,
+      "mode": "with_prepare",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.41852669999934733,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": -5,
+      "mode": "raw",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.4287664000003133,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": "degraded",
+      "mode": "with_prepare",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.14437619999989693,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_exit.png",
+      "language": "ar",
+      "angle": "degraded",
+      "mode": "raw",
+      "truth": "مخرج طوارئ",
+      "read": "مخرج طوارئ",
+      "seconds": 0.13146930000038992,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": 0,
+      "mode": "with_prepare",
+      "truth": "صيدلية مفتوح",
+      "read": "صيدلية مفتوح",
+      "seconds": 0.4790588000014395,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": 0,
+      "mode": "raw",
+      "truth": "صيدلية مفتوح",
+      "read": "صيدلية مفتوح",
+      "seconds": 0.4849369999992632,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": 5,
+      "mode": "with_prepare",
+      "truth": "صيدلية مفتوح",
+      "read": "صيدلية مفتوح",
+      "seconds": 0.4879805000000488,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": 5,
+      "mode": "raw",
+      "truth": "صيدلية مفتوح",
+      "read": "صيدلية مفتوح",
+      "seconds": 0.479672199999186,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": -5,
+      "mode": "with_prepare",
+      "truth": "صيدلية مفتوح",
+      "read": "صيدلية مفتوح",
+      "seconds": 0.4685100999995484,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": -5,
+      "mode": "raw",
+      "truth": "صيدلية مفتوح",
+      "read": "صيدلية مفتوح",
+      "seconds": 0.4678251999994245,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": "degraded",
+      "mode": "with_prepare",
+      "truth": "صيدلية مفتوح",
+      "read": "صبدلية مفتوح",
+      "seconds": 0.17855059999965306,
+      "cer": 0.08333333333333333
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "language": "ar",
+      "angle": "degraded",
+      "mode": "raw",
+      "truth": "صيدلية مفتوح",
+      "read": "صيدلبة مفتوح",
+      "seconds": 0.1963670999994065,
+      "cer": 0.08333333333333333
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": 0,
+      "mode": "with_prepare",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.44641240000055404,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": 0,
+      "mode": "raw",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.4690318000011757,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": 5,
+      "mode": "with_prepare",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.4457684999997582,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": 5,
+      "mode": "raw",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.45139949999975215,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": -5,
+      "mode": "with_prepare",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.45421080000051006,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": -5,
+      "mode": "raw",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.4716647999994166,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": "degraded",
+      "mode": "with_prepare",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.1746259999999893,
+      "cer": 0.0
+    },
+    {
+      "file": "ar_street.png",
+      "language": "ar",
+      "angle": "degraded",
+      "mode": "raw",
+      "truth": "شارع النيل",
+      "read": "شارع النيل",
+      "seconds": 0.15219550000074378,
+      "cer": 0.0
+    }
+  ]
+}

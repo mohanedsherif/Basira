@@ -1,0 +1,184 @@
+# Deploying Basira to a Raspberry Pi 5
+
+**Status: not yet run on a real Raspberry Pi.** No Pi was reachable while this was written. The
+scripts were exercised against a sandbox with a fake `ssh` (see `tests/test_deployment.py`).
+
+On 2026-11-07 `setup_pi.sh` ran end to end in emulated ARM64 Debian Bookworm (Python 3.11) and
+Trixie (Python 3.13), with the Raspberry Pi apt repository, so the apt package names, Picamera2
+import, the locked Python packages, the NCNN model, offline Arabic and English speech and a
+headless run of the whole app were all exercised on aarch64. That run found and fixed: a lock pin
+that pip refuses on Python 3.11+, about 2.5 GB of CUDA libraries pulled in by PyPI's aarch64 torch,
+and an abort at shutdown while the detector was still inside NCNN. 360 of 367 tests passed; the 7
+others assert frame rates that emulation is far too slow to reach, so they need the real Pi.
+
+Emulation says nothing about speed, temperature, the real camera or audio routing. Expect the
+first real run to find something there.
+
+## What you need
+
+- Raspberry Pi 5, 8 GB, with 64-bit Raspberry Pi OS (Bookworm or Trixie)
+- CSI camera connected, with the power off while you seat the ribbon
+- Official 5 V / 5 A power supply and an active cooler; under-voltage and throttling spoil every measurement
+- USB speaker, USB headset or Bluetooth speaker: the Pi 5 has no 3.5 mm headphone jack, and with no HDMI screen attached nothing is audible
+- SSH enabled on the Pi, and an SSH key from your PC:
+
+```bash
+ssh-keygen -t ed25519            # once, on the PC, if you have no key
+ssh-copy-id <user>@<pi-address>
+```
+
+To find the Pi: try `<hostname>.local`, or look in your router's device list.
+
+## Layout on the Pi
+
+```text
+~/basira/app        code; replaced on each deploy; app.previous is the last release
+~/basira/models     model files; app/models is a link to here
+~/basira/data       faces, SOS database, audio cache; a deploy never touches this
+~/basira/venv       native aarch64 environment, built on the Pi
+~/basira/.env       secrets and device settings, mode 600
+~/basira/backups    one folder per deploy
+```
+
+## Steps
+
+Run these from the repository on your PC, in Git Bash or WSL:
+
+```bash
+# 1. Check access and see what would happen. Changes nothing.
+bash scripts/deploy/deploy_pi.sh <user>@<pi-address> --dry-run
+
+# 2. Back up, transfer, verify checksums, activate.
+bash scripts/deploy/deploy_pi.sh <user>@<pi-address> --with-eval-data
+```
+
+`--with-eval-data` also sends the 2,000 COCO evaluation images (about 330 MB), which the
+Windows-versus-Pi accuracy comparison needs. Leave it out on later deploys.
+
+Then on the Pi:
+
+```bash
+cd ~/basira/app
+bash scripts/deploy/setup_pi.sh --service   # apt packages, venv, dependencies, voice cache, service
+# Log out and back in once, so new group memberships apply.
+bash scripts/deploy/verify_pi.sh            # every part of the system, PASS / FAIL / SKIP
+sudo systemctl start basira
+journalctl -u basira -f
+```
+
+Then check it survives a reboot:
+
+```bash
+sudo reboot
+# after it comes back:
+systemctl status basira
+bash ~/basira/app/scripts/deploy/verify_pi.sh --no-audio
+```
+
+And measure it. This takes about an hour, and its results go into `docs/performance_report.md`:
+
+```bash
+sudo systemctl stop basira
+bash ~/basira/app/scripts/deploy/run_pi_validation.sh
+```
+
+## What each script does
+
+| Script | Runs on | Purpose |
+|---|---|---|
+| `scripts/deploy/build_release.py` | PC | Copies an allow-list of files, writes SHA-256 manifests, refuses to continue if it finds a secret |
+| `scripts/deploy/deploy_pi.sh` | PC | SSH check, verified backup, transfer, checksum verification, activation |
+| `scripts/deploy/setup_pi.sh` | Pi | apt packages, venv, dependencies, data directories, `.env`, voice cache, service |
+| `scripts/deploy/verify_pi.sh` | Pi | Checks camera, model, speech, database, service, power |
+| `scripts/deploy/camera_check.py` | Pi | Captures from the CSI camera and saves a frame so you can check colours |
+| `scripts/deploy/run_pi_validation.sh` | Pi | Tests, speed, accuracy, sustained run on the real camera |
+| `deployment/basira.service` | Pi | systemd unit: restart on failure, watchdog, memory limit |
+
+## What is transferred
+
+Sent: `src`, `scripts`, `tests`, `config`, `deployment`, `.env.example`, requirements, and the
+model files listed in `scripts/deploy/build_release.py`.
+
+Never sent: `.venv`, `.env`, `datasets` (unless you ask for the evaluation images), `.runtime`,
+`mobile`, caches, logs, CUDA or Windows binaries. The `.pt` and NCNN files are portable; Python
+packages are installed natively on the Pi.
+
+Transfers use `rsync --partial` when available. Plain Git Bash has no rsync, so the script
+compares checksums and sends only what differs, which means a rerun after a dropped connection
+continues rather than starting over. Nothing goes live until every checksum matches.
+
+## Secrets
+
+`setup_pi.sh` creates `~/basira/.env` with a fresh API token. Read it with `grep API_TOKEN ~/basira/.env`
+and enter it in the mobile app. To use the app from a phone, also set `BASIRA_API_HOST=0.0.0.0`.
+The API is plain HTTP for a private network only; do not forward it through your router.
+
+SOS stays in dry-run mode, recording alerts and sending nothing, until you turn it on:
+
+1. Create a bot with @BotFather and get the chat ID of the person who should be alerted.
+2. In `~/basira/.env` set `BASIRA_TELEGRAM_BOT_TOKEN`, `BASIRA_TELEGRAM_CHAT_ID` and `BASIRA_SOS_DRY_RUN=false`.
+3. Tell that person you are testing, then trigger one alert and confirm it arrived.
+
+Telegram confirms it accepted a message, not that anyone read it. Do not rely on SOS as the only
+way of getting help.
+
+## Existing data
+
+A deploy backs up the app, the SOS database, faces and `.env` to `~/basira/backups/<time>/`.
+SQLite is copied with its backup command and integrity-checked, so a running service does not
+produce a torn copy.
+
+To copy data from the PC to a Pi that has none:
+
+```bash
+bash scripts/deploy/deploy_pi.sh <user>@<pi-address> --migrate-data
+```
+
+It refuses if the Pi already has data. Face files are biometric data: copy them only with the
+consent of the people enrolled.
+
+## Rolling back
+
+```bash
+sudo systemctl stop basira
+mv ~/basira/app ~/basira/app.bad && mv ~/basira/app.previous ~/basira/app
+sudo systemctl start basira
+```
+
+Older releases: `tar -xzf ~/basira/backups/<time>/app.tar.gz -C ~/basira`.
+
+## Distances
+
+Basira speaks direction only until you calibrate your camera. To enable metres, measure three
+distances with a tape:
+
+```bash
+sudo systemctl stop basira
+cd ~/basira/app
+BASIRA_PROFILE=pi BASIRA_RUNTIME_DIR=~/basira/data BASIRA_MODELS_DIR=~/basira/models PYTHONPATH=src \
+  ~/basira/venv/bin/python -m basira.tools.calibrate --person-height 1.70 --distances 1.5 2.5 4.0
+```
+
+If the measurements disagree by more than 15% it refuses, and Basira stays on direction only.
+Redo it if the lens, the crop or the capture aspect ratio changes.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `Picamera2 is not importable` | The venv must be created with `--system-site-packages`. Delete `~/basira/venv` and rerun `setup_pi.sh`. |
+| `numpy.dtype size changed` | NumPy in the venv differs from the system one. Rerun `setup_pi.sh`. |
+| `No CSI camera at index 0` | `rpicam-hello --list-cameras`. Reseat the ribbon with the power off. |
+| Camera busy | Another process has it, usually the service: `sudo systemctl stop basira`. |
+| Red objects look blue | Run `scripts/deploy/camera_check.py` and report it: the adapter assumes Picamera2's `RGB888` is BGR in memory. This has not been confirmed on a real sensor. |
+| No sound from the service, but it works over SSH | The service may not reach your PipeWire session. Try `SDL_AUDIODRIVER=alsa` in `~/basira/.env`, and list devices with `aplay -l`. |
+| "No audio output" in the log | Basira retries every 5 seconds, so plugging the speaker in is enough. |
+| Service restarts repeatedly | `journalctl -u basira -n 100`. The watchdog restarts it if the detector thread dies. |
+| Slow or stuttering | `vcgencmd get_throttled` should say `0x0`. Check the supply and cooler. |
+| `setup_pi.sh` stops with `incomplete-download` | Wi-Fi dropped during a large download. Run it again: finished downloads are cached and it continues. |
+| `[Shutdown] Detector still busy in native code` | Harmless. The service was stopped during a model load or a slow inference, so it exited without interpreter cleanup to avoid an abort. |
+
+## After validation
+
+Update `docs/performance_report.md` with the results. `BASIRA_INFERENCE_THREADS=3` and 416 px in
+`config/profiles/pi.env` are starting points, not measurements. Change them if the Pi numbers say so.

@@ -1,0 +1,44 @@
+// Runs the real mobile client against a real Basira API server.
+// Started by tests/test_mobile_contract.py:  node tests/contract.mjs <base url> <token>
+import assert from 'node:assert/strict';
+
+import { TERMINAL_SOS_STATES, createClient, newRequestId } from '../src/api.js';
+
+const [baseUrl, token] = process.argv.slice(2);
+const client = createClient({ baseUrl, token });
+
+assert.deepEqual(await client.health(), { ok: true });
+
+const status = await client.status();
+assert.equal(typeof status.camera.connected, 'boolean');
+assert.equal(typeof status.detector.detection_state, 'string');
+assert.equal(typeof status.language, 'string');
+assert.equal(status.sos.dry_run, true, 'contract test must only ever run in dry run');
+
+const detections = await client.detections();
+assert.ok(Array.isArray(detections.boxes) && Array.isArray(detections.alerts));
+for (const box of detections.boxes) {
+  assert.ok('label' in box && 'priority' in box && 'direction' in box && 'dist' in box);
+}
+
+assert.equal((await client.command('summary')).accepted, true);
+assert.equal(typeof (await client.command('mute')).muted, 'boolean');
+await client.command('mute');
+assert.equal((await client.settings({ language: 'ar' })).language, 'ar');
+
+const requestId = newRequestId();
+const first = await client.sos({ requestId, message: 'contract test' });
+assert.equal(first.created, true);
+assert.ok(TERMINAL_SOS_STATES.includes(first.event.status));
+const repeat = await client.sos({ requestId, message: 'contract test' });
+assert.equal(repeat.created, false);
+assert.equal(repeat.event.id, first.event.id);
+const event = await client.sosEvent(first.event.id);
+assert.ok(event.history.length >= 1);
+
+assert.ok(Array.isArray((await client.faces()).faces));
+
+const wrongToken = createClient({ baseUrl, token: 'wrong' });
+await assert.rejects(wrongToken.status(), (e) => e.status === 401);
+
+console.log('CONTRACT OK');
