@@ -96,6 +96,9 @@ bash ~/basira/app/scripts/deploy/run_pi_validation.sh
 | `build_release.py --archive` | PC | Versioned `basira-<edition>-<commit>.tar.gz` + `.sha256` + manifest; refuses uncommitted code |
 | `scripts/deploy/install_release.sh` | Pi | Password-SSH route: `--check` preflight, `--install` (old files moved into `~/basira/backups/<time>/`), `--rollback` via `~/basira/release-tool.sh` |
 | `scripts/deploy/pi_readonly_inspect.sh` | Pi (streamed over SSH) | Read-only report of hardware, OS, packages, camera, audio, network, conflicts |
+| `scripts/deploy/pi_preinstall_checks.sh` | Pi (streamed over SSH) | Read-only: Debian torch dependents, apt **simulations**, existing venvs' torch/nms, real HTTPS to each index, audio outputs |
+
+With Debian's `python3-torch` installed for other software, run `setup_pi.sh --keep-system-torch`: the venv's pinned `+cpu` pair shadows it, and `check_torch.py` proves both are imported from the venv and NMS runs.
 | `scripts/deploy/setup_pi.sh` | Pi | apt packages, venv, dependencies, data directories, `.env`, voice cache, service |
 | `scripts/deploy/verify_pi.sh` | Pi | Checks camera, model, speech, database, service, power |
 | `scripts/deploy/camera_check.py` | Pi | Captures from the CSI camera and saves a frame so you can check colours |

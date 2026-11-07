@@ -5,6 +5,7 @@
 #   bash scripts/deploy/setup_pi.sh --edition full         # basira-full: also OCR and depth runtimes
 #   bash scripts/deploy/setup_pi.sh --edition core --service   # also install and enable systemd
 #   bash scripts/deploy/setup_pi.sh --fresh-venv           # first run over an older install
+#   bash scripts/deploy/setup_pi.sh --keep-system-torch    # Debian python3-torch stays for other software
 #
 # Editions (see config/profiles/basira-*.env):
 #   core  CSI camera, YOLO detection, obstacle alerts, offline voice, API, SOS (dry run)
@@ -30,15 +31,20 @@ VENV="$BASE/venv"
 INSTALL_SERVICE=false
 EDITION=core
 FRESH_VENV=false
+KEEP_SYSTEM_TORCH=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --service) INSTALL_SERVICE=true ;;
         # Move an existing venv aside (never deleted) and build a clean one. Use it the first
         # time over an older installation, whose leftover packages pip would otherwise keep.
         --fresh-venv) FRESH_VENV=true ;;
+        # Leave Debian's python3-torch/python3-torchvision installed (other software uses them)
+        # and let the venv's pinned +cpu pair shadow them. check_torch.py then proves the venv
+        # pair is the one imported and that torchvision.ops.nms runs.
+        --keep-system-torch) KEEP_SYSTEM_TORCH=true ;;
         --edition) EDITION=${2:-}; shift ;;
         --edition=*) EDITION=${1#--edition=} ;;
-        *) echo "Unknown option $1"; sed -n '2,8p' "$0"; exit 2 ;;
+        *) echo "Unknown option $1"; sed -n '2,9p' "$0"; exit 2 ;;
     esac
     shift
 done
@@ -72,18 +78,40 @@ say "Checking for system PyTorch packages"
 # The venv sees system site-packages (needed for Picamera2). A torch or torchvision from apt
 # would sit next to the pip ones and can be picked up if a pip install fails half-way.
 CONFLICTS=$(dpkg-query -W -f='${Package} ${Status}\n' 'python3-torch*' 2>/dev/null | awk '/ installed$/{print $1}' || true)
-if [ -n "$CONFLICTS" ]; then
-    fail "apt packages that would mix with the venv's PyTorch are installed: $(echo $CONFLICTS)
-       Remove them first (this script will not do it for you): sudo apt remove $(echo $CONFLICTS)"
+if [ -z "$CONFLICTS" ]; then
+    echo "None installed."
+elif $KEEP_SYSTEM_TORCH; then
+    echo "Keeping $(echo $CONFLICTS) for other software. The venv installs its own pinned torch and"
+    echo "torchvision, which come first on the venv's path; check_torch.py verifies that below."
+else
+    fail "apt packages that could mix with the venv's PyTorch are installed: $(echo $CONFLICTS)
+       Either rerun with --keep-system-torch (they stay; the venv's pinned pair shadows them and is
+       verified), or remove them yourself if nothing else needs them. This script removes nothing."
 fi
-echo "None installed."
 
-say "Installing system packages"
-sudo apt-get update -qq
+say "Installing missing system packages"
 # Picamera2 is packaged for apt only: it must match the system libcamera.
-sudo apt-get install -y --no-install-recommends \
-    python3-venv python3-dev python3-picamera2 python3-libcamera python3-gpiozero python3-lgpio \
-    libgl1 libglib2.0-0 libsdl2-mixer-2.0-0 espeak-ng alsa-utils sqlite3 rsync
+APT_PACKAGES="python3-venv python3-dev python3-picamera2 python3-libcamera python3-gpiozero python3-lgpio
+    libgl1 libglib2.0-0 libsdl2-mixer-2.0-0 espeak-ng alsa-utils sqlite3 rsync"
+installed() {   # Trixie renamed some libraries with a t64 suffix (libglib2.0-0 -> libglib2.0-0t64)
+    local p
+    for p in "$1" "${1}t64"; do
+        dpkg-query -W -f='${db:Status-Abbrev}' "$p" 2>/dev/null | grep -q '^ii' && return 0
+    done
+    return 1
+}
+MISSING=""
+for pkg in $APT_PACKAGES; do installed "$pkg" || MISSING="$MISSING $pkg"; done
+if [ -z "$MISSING" ]; then
+    echo "All present; apt is not run."
+else
+    echo "Installing:$MISSING"
+    sudo apt-get update -qq
+    # --no-upgrade: packages that are already installed (Picamera2, libcamera, ...) keep their
+    # current, working versions. Only the missing ones are added.
+    # shellcheck disable=SC2086
+    sudo apt-get install -y --no-install-recommends --no-upgrade $MISSING
+fi
 
 say "Creating the Python environment"
 # --system-site-packages exposes the apt Picamera2, libcamera and gpiozero to the venv.

@@ -12,7 +12,9 @@ next to a torch from pip. Ultralytics only imports torchvision for streams and v
 EasyOCR always does, so a mismatch shows up as "reading text fails" on the Pi.
 
 Checks, in order:
-  1. torch and torchvision are installed exactly once each on sys.path (no shadowed copies)
+  1. torch and torchvision are installed once each on sys.path; a system copy of a different
+     version (Debian python3-torch kept for other software) is accepted only when exactly one
+     copy is inside the virtual environment, so the venv copy is the one imported
   2. both are loaded from the active virtual environment, not the system site-packages
   3. the versions are a released pair (torchvision 0.N+15 for torch 2.N) with the same build tag
   4. the metadata version equals the version the imported module reports
@@ -122,9 +124,18 @@ def check(expect_cpu=False):
         elif len(copies) > 1:
             versions = {v for v, _ in copies}
             message = f"{name} is installed {len(copies)} times: " + "; ".join(f"{v} at {l}" for v, l in copies)
-            # A shadowed system copy of the same version is harmless; different versions are
-            # exactly how a broken mix happens when an install half-fails.
-            (problems if len(versions) > 1 else warnings).append(message)
+            inside = [loc for _, loc in copies if in_virtualenv() and is_inside(loc, sys.prefix)]
+            if len(versions) == 1:
+                warnings.append(message)        # a shadowed copy of the same version is harmless
+            elif len(inside) == 1:
+                # Exactly one copy in the venv, the rest in system site-packages: the venv copy
+                # comes first on sys.path and is the one imported (checked again below, together
+                # with a real NMS call). This is Debian python3-torch kept for other software.
+                warnings.append(message + " (the venv copy shadows the system copy)")
+            else:
+                # No venv copy, or several: exactly how a broken mix happens when an install
+                # half-fails.
+                problems.append(message)
     if problems:
         return report
 

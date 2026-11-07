@@ -665,3 +665,82 @@ def test_install_release_refuses_a_tampered_release(tmp_path, pi_home):
     done = pi_home.run(script, "--install")
     assert done.returncode != 0 and "do not match" in done.stdout
     assert not (pi_home.home / "basira").exists()
+
+
+# ── Debian python3-torch kept next to the venv's pinned pair (Raspberry Pi of 2026-11-07) ──
+
+def shadowed(monkeypatch, tmp_path, copies):
+    venv = tmp_path / "venv"
+    monkeypatch.setattr(check_torch, "in_virtualenv", lambda: True)
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    table = {name: [(v, str(venv / loc) if loc.startswith("site") else loc) for v, loc in rows]
+             for name, rows in copies.items()}
+    monkeypatch.setattr(check_torch, "installed_copies", lambda name, paths=None: table[name])
+    return check_torch.check()
+
+
+def test_debian_pair_shadowed_by_the_venv_pair_is_only_a_warning(monkeypatch, tmp_path):
+    report = shadowed(monkeypatch, tmp_path, {
+        "torch": [("2.12.1+cpu", "site-packages"), ("2.6.0+debian", "/usr/lib/python3/dist-packages")],
+        "torchvision": [("0.27.1+cpu", "site-packages"), ("0.21.0", "/usr/lib/python3/dist-packages")]})
+    assert not any("installed 2 times" in p for p in report["problems"])
+    assert sum("shadows the system copy" in w for w in report["warnings"]) == 2
+    # The import itself is still checked: here torch really comes from this PC's .venv, which is
+    # outside the fake prefix, so the leak check must still fire.
+    assert any("outside the virtual environment" in p for p in report["problems"])
+
+
+def test_half_installed_venv_pair_is_still_a_problem(monkeypatch, tmp_path):
+    """Venv torch, but torchvision only from Debian: the nms-error mix."""
+    report = shadowed(monkeypatch, tmp_path, {
+        "torch": [("2.12.1+cpu", "site-packages"), ("2.6.0+debian", "/usr/lib/python3/dist-packages")],
+        "torchvision": [("0.21.0", "/usr/lib/python3/dist-packages")]})
+    assert report["problems"]
+
+
+def test_two_venv_copies_are_still_a_problem(monkeypatch, tmp_path):
+    report = shadowed(monkeypatch, tmp_path, {
+        "torch": [("2.12.1+cpu", "site-packages"), ("2.11.0+cpu", "site-packages/old")],
+        "torchvision": [("0.27.1+cpu", "site-packages")]})
+    assert any("installed 2 times" in p for p in report["problems"])
+
+
+@needs_bash
+def test_setup_keeps_system_torch_and_installs_only_missing_packages(pi_sandbox):
+    executable(pi_sandbox.fake_bin / "dpkg-query", "#!/usr/bin/env bash\ncase \"$*\" in\n"
+               "  *python3-torch*) echo 'python3-torch install ok installed'; "
+               "echo 'python3-torchvision install ok installed' ;;\n"
+               "  *espeak-ng*) exit 1 ;;\n"
+               "  *Status-Abbrev*) printf 'ii ' ;;\nesac\n")
+    executable(pi_sandbox.fake_bin / "sudo", f'#!/usr/bin/env bash\necho "sudo $*" >> "{posix(pi_sandbox.log)}"\n')
+    done = pi_sandbox.run("--edition", "core", "--keep-system-torch")
+    assert "Keeping python3-torch python3-torchvision" in done.stdout, done.stdout + done.stderr
+    calls = pi_sandbox.log.read_text().splitlines()
+    install = [c for c in calls if "apt-get install" in c]
+    assert install and "--no-upgrade" in install[0]
+    assert install[0].split()[-1] == "espeak-ng" and "picamera2" not in install[0]
+    assert not any("remove" in c or "purge" in c for c in calls)
+
+
+def test_setup_without_the_flag_names_both_choices(root):
+    text = (root / "scripts/deploy/setup_pi.sh").read_text(encoding="utf-8")
+    assert "--keep-system-torch" in text and "This script removes nothing" in text
+    assert "apt-get remove" not in text and "apt remove" not in text
+    assert "--break-system-packages" not in text
+
+
+def test_preinstall_checks_are_read_only(root):
+    path = root / "scripts/deploy/pi_preinstall_checks.sh"
+    assert subprocess.run([BASH, "-n", str(path)], capture_output=True).returncode == 0
+    text = path.read_text(encoding="utf-8")
+    assert b"\r\n" not in path.read_bytes()
+    lines = [line.split("#", 1)[0] for line in text.splitlines()]
+    code = "\n".join(line for line in lines if not line.lstrip().startswith("echo "))
+    for forbidden in ("sudo", "pip install", "rm ", "mv ", "cp ", "mkdir", "tee ", "chmod", "chown",
+                      " > ", ">>", "systemctl start", "systemctl stop", "systemctl enable", "set-timezone",
+                      "--break-system-packages", "apt install", "apt remove"):
+        assert forbidden not in code, forbidden
+    for line in code.splitlines():
+        if "apt-get " in line:
+            assert "apt-get -s " in line, line          # simulations only
+    assert "PYTHONDONTWRITEBYTECODE=1" in text

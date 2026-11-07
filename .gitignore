@@ -50,3 +50,7 @@ hardware/**/wifi_secrets.h
 # Tool output
 *.log
 runs/
+
+# Raspberry Pi inspection reports: contain hostnames, IP addresses and Wi-Fi names
+pi_inspection*.txt
+pi_preinstall*.txt

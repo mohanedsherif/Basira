@@ -127,7 +127,7 @@ esac
 [ -f "$LOCK" ] && ok "lock file $(basename "$LOCK")" || problem "no lock file for ${VERSION_CODENAME:-this OS}: $LOCK"
 APT_TORCH=$(dpkg-query -W -f='${Package} ${Status}\n' 'python3-torch*' 2>/dev/null | awk '/ installed$/{print $1}' || true)
 [ -z "$APT_TORCH" ] && ok "no apt PyTorch packages" \
-    || problem "apt PyTorch packages would mix with the venv's torch: $(echo $APT_TORCH) (setup_pi.sh will refuse)"
+    || warn "apt PyTorch packages installed: $(echo $APT_TORCH). They are left alone; run setup_pi.sh with --keep-system-torch"
 
 say "Integrity of the extracted release"
 (cd "$REL/app" && sha256sum --quiet -c MANIFEST.sha256) && ok "app: $(wc -l <"$REL/app/MANIFEST.sha256") files match" \
