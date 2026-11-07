@@ -1,21 +1,69 @@
 # Basira Core — Pre-deployment Handoff (Raspberry Pi 5)
 
-Date: 7 November 2026 · Branch `pi-migration-baseline` · Release built from commit **`c25ccfb`** (baseline `aa23ef6` preserved).
+Date: 7 November 2026 · Branch `pi-migration-baseline` · Release built from commit **`01b4d70`** (baseline `aa23ef6` preserved).
 
 > **Nothing has been transferred to or installed on the Raspberry Pi.** Every Pi-side result below is either a command for you to run or **NOT TESTED**. Deployment is not complete until the hardware acceptance tests in §9 pass.
 
-## 1. Recommendation
+## 1. Recommendation (updated after `pi_inspection.txt`)
 
-**GO for the read-only inspection now. Conditional GO for Basira Core installation**, once the inspection report confirms the four gates below. If any gate fails, it is **NO-GO**: send me the report and I adjust the lock or scripts first.
+**Conditional GO for Basira Core, keeping Debian PyTorch installed.** Install once `pi_preinstall.txt` (§1b) shows the three gates below. Voice acceptance tests (A5–A7) additionally need a real speaker (§1c).
 
-| Gate (from `pi_inspection.txt`) | Needed |
+| Gate | Result |
 |---|---|
-| G1 OS | `VERSION_CODENAME=trixie` and `Python 3.13.x` (your 3.13.5 strongly suggests Trixie; Bookworm ships 3.11) with `aarch64` / 64-bit userland |
-| G2 Disk | at least **4 GB free** in `/home` (preflight computes the exact figure, about 3.5 GB) |
-| G3 Conflicts | no `python3-torch*` Debian packages; no `~/basira` that is not ours, or one we have identified |
-| G4 Network | `pypi.org`, `download.pytorch.org`, `archive.raspberrypi.com` resolve, and `NTPSynchronized=yes` (TLS fails with a wrong clock) |
+| G1 OS | **PASS**: Debian 13.7 Trixie, Raspberry Pi reference image 2026-10-06, kernel 6.18.50 (`rpi-2712`), glibc 2.41, Python 3.13.5, aarch64, 64-bit userland |
+| G2 Disk / RAM | **PASS**: 43 GB free on `/`; 7.9 GiB RAM, 7.4 GiB available; 46 °C, `throttled=0x0`, 5.15 V |
+| G3 Conflicts | **RESOLVED by design** (§1a): Debian `python3-torch 2.6.0` / `python3-torchvision 0.21.0` stay; the venv's pinned pair shadows them and is verified. No `~/basira`; `~/yolo/venv` and `~/yolo/venv-fixed` are left untouched |
+| G4 Network | DNS **PASS**, NTP **PASS**. Real HTTPS **NOT TESTED**: §1b section 4 must show HTTP 200/206 for every index |
+| G5 apt changes | **NOT TESTED**: §1b section 2b must show only new packages (expected `espeak-ng`, `sqlite3` and their libraries), **0 upgraded, 0 removed** |
+| G6 YOLO venvs | **NOT TESTED**: §1b section 3 records what they import, as a before-picture. Basira does not change them either way |
+| Audio | **BLOCKED for voice tests**: only HDMI outputs exist and PipeWire uses "Dummy Output". Setup and camera/detection tests can run first (`verify_pi.sh --no-audio`) |
 
-Why not an unconditional GO: no Basira code has run on this Pi yet. The install path was only proven in emulated ARM64 Trixie, where it passed up to the torch/NMS gate (§5).
+NO-GO if: any index fails over HTTPS; the apt simulation upgrades or removes anything; or `check_torch.py` on the Pi reports a FAIL after setup (then nothing is started; see §10).
+
+### 1a. Debian PyTorch: keep it, shadow it in the venv
+
+| Question | Answer |
+|---|---|
+| What is installed? | `python3-torch 2.6.0+dfsg-7` and `python3-torchvision 0.21.0-3` in `/usr/lib/python3/dist-packages`. They are a matched pair (2.6 ↔ 0.21) for the system Python |
+| Who probably uses it? | Both `~/yolo/venv` and `~/yolo/venv-fixed` have `include-system-site-packages = true` and very likely import this pair; "venv-fixed" suggests it was the fix for the earlier `nms` error. §1b section 3 shows this for certain |
+| Remove it? | **No.** It would very likely break your YOLO environments, and Basira does not need it gone. If you ever decide to remove it, read the simulation in §1b section 2a first. Removal needs your explicit approval and is not part of any Basira script |
+| Can it coexist with Basira's venv? | **Yes, with verification.** In a venv, the venv's `site-packages` comes **before** `/usr/lib/python3/dist-packages` on `sys.path`. Basira's venv installs `torch 2.12.1+cpu` and `torchvision 0.27.1+cpu` itself, so both are imported from the venv. pip does not touch the system copies ("not uninstalling, outside environment"). Picamera2, libcamera, system NumPy and the GPIO libraries stay visible through `--system-site-packages`, unchanged |
+| What could still go wrong? | Only a **half** pair in the venv: venv torch 2.12 with Debian torchvision 0.21 is exactly the `torchvision::nms` failure. It is prevented and detected: pip runs with `--no-deps`; `set -e` stops setup on any failed install; `check_torch.py --expect-cpu` fails unless **both** are loaded from the venv, are a matched `+cpu` pair, and a real `torchvision.ops.nms` returns `[0, 2]`; `verify_pi.sh` repeats that every time |
+| What changed in the code (smallest change) | `setup_pi.sh --keep-system-torch`: an explicit opt-in that leaves Debian torch in place. Without the flag it still refuses, now naming both choices. `check_torch.py` accepts a different-version system copy **only** when exactly one copy is inside the venv; the import-location check and NMS call are unchanged. `install_release.sh` reports Debian torch as a warning, not a failure. apt now installs **only missing** packages, with `--no-upgrade`, so Picamera2/libcamera/OpenCV keep their working versions. Nothing uses `--break-system-packages`; no script removes packages or venvs |
+| Other overlaps | Debian `python3-opencv 4.10` (`cv2`) vs venv `opencv-python 4.13`: the venv copy wins and the setup refuses a second pip OpenCV. Debian `pygame 2.6.1` = the locked version, so pip reuses it. NumPy is deliberately the system 2.2.4 (Picamera2 is built against it). `/etc/pip.conf` (piwheels) is ignored by setup |
+
+### 1b. Run the pre-install checks (read only)
+
+CMD:
+```bat
+cd /d "C:\Users\Mohanad sherif\dev\graduationProject"
+ssh mohaned@192.168.100.193 "bash -s" < scripts\deploy\pi_preinstall_checks.sh > pi_preinstall.txt
+```
+It uses no sudo, runs apt only with `-s` (simulate), writes no files (not even Python bytecode in `~/yolo`), and discards everything it downloads. Sections: (1) who depends on Debian torch and when it was installed; (2a) **simulated** removal; (2b) **simulated** install of exactly what `setup_pi.sh` will add; (3) for each `~/yolo` venv, where torch/torchvision/ultralytics/cv2 load from and whether `nms` works; (4) real HTTPS: PyPI index, a 1 MB wheel range from files.pythonhosted.org, the PyTorch CPU index, a 5 MB range of the exact torch wheel, both apt archives, forced IPv4 and IPv6 (your Wi-Fi has no global IPv6 address while DNS answers IPv6 first, so this is worth seeing), and Python's own HTTPS as pip uses it; (5) audio cards, PipeWire sinks, USB and Bluetooth devices, HDMI connection state; (6) time zone. Send me `pi_preinstall.txt`.
+
+### 1c. Audio
+
+| Finding | Meaning |
+|---|---|
+| `aplay -l` shows only `vc4hdmi0/1` | The Pi 5 has **no 3.5 mm jack**. The only built-in outputs are HDMI, and they play only through a connected display that has speakers |
+| PipeWire default sink "Dummy Output" | No usable output now: Basira would "speak" into nothing |
+| No capture device | **Not a blocker**: Basira Core has no microphone feature (no audio-input code in `src/basira`) |
+
+**Recommended for Core: a USB audio output**, either a USB speaker or a USB-to-3.5 mm adapter with earphones. It appears as a normal ALSA/PipeWire sink, needs no driver or pairing, and has low latency. For smart glasses later, a small USB-C DAC with a bone-conduction or open-ear headset keeps the ears free. A Bluetooth headset works with PipeWire but adds ~150–300 ms latency and reconnection states; leave it until after Core is accepted. An HDMI monitor with speakers is fine for a bench test only.
+
+Validation procedure (after plugging in the USB audio device; on the Pi):
+```bash
+cat /proc/asound/cards                      # a new USB card appears
+wpctl status                                # under Sinks: the USB device; note its ID (e.g. 63)
+wpctl set-default 63                        # only if it is not already marked with '*' (your choice; user setting, reversible)
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.8
+pw-play /usr/share/sounds/alsa/Front_Center.wav     # you hear "Front center"
+```
+PASS: the voice is clear at arm's length (open-ear) or comfortable in earphones, with no crackle. After Basira is installed: `~/basira/venv/bin/python -m basira.speech.voice --say "Basira audio test"` (A5) and the Arabic test (A6). The service reaches the same PipeWire session through `XDG_RUNTIME_DIR=/run/user/1000`; `setup_pi.sh --service` enables lingering so this also works after reboot without a login (A13 checks it).
+
+### 1d. Time zone
+
+The Pi reports `Asia/Dushanbe` (UTC+5); Cairo is UTC+2. NTP is synchronized, so the clock itself is correct and HTTPS is unaffected. Only local timestamps (logs, SOS records) are 3 hours off. **Proposed, not applied:** `sudo timedatectl set-timezone Africa/Cairo`. It is reversible, and it is a system setting, so run it only if you approve. Do it before installing so the logs start consistent.
 
 ## 2. Requirement status
 
@@ -23,16 +71,16 @@ Why not an unconditional GO: no Basira code has run on this Pi yet. The install 
 |---|---|---|---|
 | 2.1 | Review uncommitted preparation changes | PASS | 13 modified + 12 new files reviewed |
 | 2.2 | Secret scan of staged files | PASS | 25 files, token/key/password patterns: no hits. The release build repeats a scan of every shipped file |
-| 2.3 | Commit to `pi-migration-baseline`, keep `aa23ef6` | PASS | `0895b15` (preparation), `c25ccfb` (archive route, inspection, tests), then docs. No force-push, nothing deleted |
+| 2.3 | Commit to `pi-migration-baseline`, keep `aa23ef6` | PASS | `0895b15` (preparation), `c25ccfb` (archive route, inspection), `01b4d70` (Debian torch coexistence, missing-only apt), plus docs commits. No force-push, nothing deleted |
 | 2.4 | Clean working tree | PASS | `git status` clean after the docs commit |
-| 2.5 | Test results recorded | PASS | **469 passed, 2 skipped, 0 failed** (Windows); `BASIRA_TEST_RESULTS.md` |
+| 2.5 | Test results recorded | PASS | **475 passed, 2 skipped, 0 failed** (Windows, at `01b4d70`); `BASIRA_TEST_RESULTS.md` |
 | 2.6 | Incomplete ARM64 reruns documented | PASS | `BASIRA_TEST_RESULTS.md` §3, E-10 |
-| 2.7 | Release rebuilt from the committed code | PASS | `basira-core-c25ccfb.tar.gz`, built from `c25ccfb` (not `+dirty`; the build refuses uncommitted code) |
+| 2.7 | Release rebuilt from the committed code | PASS | `basira-core-01b4d70.tar.gz`, built from `01b4d70` (not `+dirty`; the build refuses uncommitted code) |
 | 2.8 | Mandatory YOLO and Piper checksums | PASS | §4; all 10 core model files match `BASIRA_RELEASE_MANIFEST.md`, and each model loaded and ran on Windows |
 | 2.9 | No PC-only dependencies in the release | PASS | §6; no `.venv`, CUDA, datasets, `node_modules`, `.pt` or ONNX benchmark exports |
 | 2.10 | Manifest records commit and package versions | PASS | `RELEASE_MANIFEST.json` in the archive: full commit, branch, 47 exact pins per OS, SHA-256 of every file |
-| 3 | Read-only Pi inspection prepared | PASS (prepared) / **NOT TESTED** (run) | §7 step 1 |
-| 4 | Exact target environment validated | **BLOCKED** until the inspection report is back | §5 |
+| 3 | Read-only Pi inspection | PASS (run by you, 2026-11-07) | `pi_inspection.txt` (kept local; contains network names) |
+| 4 | Exact target environment validated | PASS for OS/Python/arch/disk/RAM/camera listing; Debian torch conflict resolved (§1a); HTTPS and apt simulation **NOT TESTED** until `pi_preinstall.txt` | §1, §5 |
 | 5 | Basira Core is minimal | PASS (on paper) | §6 |
 | 6 | No overload: no Qwen/Ollama/CUDA/datasets in Core | PASS | Core profile and locks; test T-L-20..26 |
 | 7 | Safe deployment tooling | PASS (sandbox-tested on Windows) / **NOT TESTED** on the Pi | §7, §10 |
@@ -44,7 +92,7 @@ Why not an unconditional GO: no Basira code has run on this Pi yet. The install 
 
 Port 22 on `192.168.100.193` is reachable from this PC (my commands run on it, over the same Wi-Fi as `192.168.100.201`). The Pi accepts `publickey,password` and has no key for this PC, so I cannot log in without your password, which I will not ask for. **Every Pi command below is for you to run in your own terminal.** If you later want me to run them directly, `ssh-copy-id`-style key setup is optional and up to you.
 
-## 4. Model checksums (release `basira-core-c25ccfb.tar.gz`)
+## 4. Model checksums (release `basira-core-01b4d70.tar.gz`; model files byte-identical to the functionally tested `c25ccfb` build)
 
 Verified three ways: the build checks structure (NCNN magic, JSON, no LFS pointers); the SHA-256 values below match `BASIRA_RELEASE_MANIFEST.md`; and each file was loaded **from the built release** and run on Windows.
 
@@ -122,7 +170,7 @@ Expected RAM for Core while running: about 600–900 MB of the 8 GB (estimate, t
 
 Use **CMD** for steps that redirect files with `<` or `>`: Windows PowerShell 5.1 rejects `<` and writes `>` output as UTF-16. Every path with your username is quoted. SCP destinations are the bare form `mohaned@192.168.100.193:` (your Pi home folder), so there is no remote quoting to get wrong. Each `ssh`/`scp` asks for your Pi password.
 
-### Step 1 — Read-only inspection (changes nothing; copies nothing to the Pi)
+### Step 1 — Read-only inspection (changes nothing; copies nothing to the Pi) — DONE 2026-11-07, then §1b
 
 CMD:
 ```bat
@@ -142,12 +190,12 @@ cmd /c 'ssh mohaned@192.168.100.193 "bash -s" < scripts\deploy\pi_readonly_inspe
 CMD, from the project folder:
 ```bat
 cd /d "C:\Users\Mohanad sherif\dev\graduationProject\dist"
-certutil -hashfile basira-core-c25ccfb.tar.gz SHA256
-type basira-core-c25ccfb.tar.gz.sha256
+certutil -hashfile basira-core-01b4d70.tar.gz SHA256
+type basira-core-01b4d70.tar.gz.sha256
 ssh mohaned@192.168.100.193 "df -h ~ && mkdir -p ~/basira-staging"
-scp basira-core-c25ccfb.tar.gz basira-core-c25ccfb.tar.gz.sha256 mohaned@192.168.100.193:basira-staging/
+scp basira-core-01b4d70.tar.gz basira-core-01b4d70.tar.gz.sha256 mohaned@192.168.100.193:basira-staging/
 ```
-The two hashes printed must be identical (certutil prints it without spaces, upper or lower case): `3e423d295f981def71ec4bfeb485ef544880b09697aa071ff6bd5ea60f06b608`.
+The two hashes printed must be identical (certutil prints it without spaces, upper or lower case): `957fced907cc1c28e0568ca28ea0cd19755d2abdc20a402c535696183d7dc688`.
 
 ### Step 3 — On the Pi: verify, extract, preflight (changes nothing in `~/basira`)
 
@@ -157,33 +205,37 @@ ssh mohaned@192.168.100.193
 Then, in the Pi shell:
 ```bash
 cd ~/basira-staging
-sha256sum -c basira-core-c25ccfb.tar.gz.sha256            # must print: OK
-tar -xzf basira-core-c25ccfb.tar.gz
-bash basira-core-c25ccfb/app/scripts/deploy/install_release.sh --check
+sha256sum -c basira-core-01b4d70.tar.gz.sha256            # must print: OK
+tar -xzf basira-core-01b4d70.tar.gz
+bash basira-core-01b4d70/app/scripts/deploy/install_release.sh --check
 ```
-`--check` verifies all 115 file checksums, the OS/Python pair, the lock file, apt-torch conflicts, free disk space and the service state, and lists any existing `~/basira` content it would replace. It prints `Preflight passed. Nothing was changed.` or `FAIL` lines.
+`--check` verifies all 116 file checksums, the OS/Python pair, the lock file, apt-torch conflicts, free disk space and the service state, and lists any existing `~/basira` content it would replace. It prints `Preflight passed. Nothing was changed.` or `FAIL` lines.
 
 ### Step 4 — Install the files (backs up before it replaces anything)
 
 ```bash
-bash ~/basira-staging/basira-core-c25ccfb/app/scripts/deploy/install_release.sh --install
+bash ~/basira-staging/basira-core-01b4d70/app/scripts/deploy/install_release.sh --install
 ```
 ### Step 5 — Dependencies (the only step that uses sudo/apt and the network)
 
 ```bash
 cd ~/basira/app
-bash scripts/deploy/setup_pi.sh --edition core          # add --fresh-venv only if a ~/basira/venv already existed
+bash scripts/deploy/setup_pi.sh --edition core --keep-system-torch
+# Expected: 'Keeping python3-torch python3-torchvision ...', 'Installing: espeak-ng sqlite3' (no upgrades),
+# then 47 pinned wheels, 'pip check: no problems', and check_torch.py ending with:
+#   torch 2.12.1+cpu  /home/mohaned/basira/venv/...   torchvision 0.27.1+cpu  /home/mohaned/basira/venv/...
+#   WARNING: ... (the venv copy shadows the system copy)   nms OK, kept boxes [0, 2]   RESULT: PASS
 ```
 This takes 15–40 minutes, depending on Wi-Fi. If the network drops, rerun the same command; finished downloads are kept in pip's cache.
 
 ### Step 6 — Verify, then the acceptance tests in §9
 
 ```bash
-bash scripts/deploy/verify_pi.sh
+bash scripts/deploy/verify_pi.sh              # add --no-audio until the USB speaker is connected (§1c)
 ```
 Only after `verify_pi.sh` passes and A1–A9 pass:
 ```bash
-bash scripts/deploy/setup_pi.sh --edition core --service
+bash scripts/deploy/setup_pi.sh --edition core --keep-system-torch --service
 sudo systemctl start basira
 journalctl -u basira -f
 ```
@@ -206,7 +258,10 @@ scp -r mohaned@192.168.100.193:basira/data/verify_* pi_results\
 | Thermal throttling under continuous inference | Medium without a cooler | Lower FPS, latency | A11; Active Cooler recommended |
 | Arabic voice quality/intelligibility | Medium | Unclear alerts | A6 with a native listener |
 | `torchvision::nms` returns | Low | Detector cannot start | Four guards (§5); `check_torch.py` names the cause |
-| Existing files in `~/basira` from earlier experiments | Unknown | Overwrite | Preflight lists them; install moves, never deletes |
+| Existing files in `~/basira` from earlier experiments | None (inspection) | — | Preflight lists them; install moves, never deletes |
+| Debian torch picked up by the venv | Low | `nms` error | Venv pair shadows it; `check_torch.py` refuses unless both load from the venv and NMS runs |
+| apt upgrades a working package | Removed | Camera breakage | Only missing packages, `--no-upgrade`; simulated in §1b first |
+| No speaker | Certain today | Silent alerts | USB audio (§1c) before A5–A7 |
 | API exposed on Wi-Fi | Low | Unauthorized control | Default host `127.0.0.1`; token required; set `BASIRA_API_HOST=0.0.0.0` only for the phone test |
 | Real SOS send | — | Messages to real people | Dry run only in Core; real send needs your explicit decision and a consenting recipient |
 
@@ -251,7 +306,7 @@ Do not hot-plug the CSI ribbon cable while powered: it can damage the camera or 
 
 | Symptom | Check | Fix |
 |---|---|---|
-| `operator torchvision::nms does not exist` | `~/basira/venv/bin/python ~/basira/app/scripts/deploy/check_torch.py --expect-cpu` | `setup_pi.sh --edition core --fresh-venv`; remove `python3-torch*` apt packages if listed |
+| `operator torchvision::nms does not exist` | `~/basira/venv/bin/python ~/basira/app/scripts/deploy/check_torch.py --expect-cpu` | `setup_pi.sh --edition core --keep-system-torch --fresh-venv` (the old venv is moved aside, not deleted). Do not remove Debian torch to fix this: the venv pair must be complete |
 | `numpy.dtype size changed` | `python3 -c "import numpy; print(numpy.__version__)"` versus the venv | Rerun `setup_pi.sh`; it pins the venv to the system NumPy |
 | Camera not found | `rpicam-hello --list-cameras`; ribbon orientation; `camera_auto_detect=1` in `/boot/firmware/config.txt` | Power off, reseat the cable |
 | No sound | `aplay -l`; `wpctl status`; volume | Choose the right sink; check `audio` group (log out and in after setup) |

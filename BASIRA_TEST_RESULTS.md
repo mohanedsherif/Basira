@@ -27,6 +27,7 @@ Status words: **PASS**, **FAIL**, **BLOCKED** (cannot run without something miss
 | After preparation | 459 | 2 | 0 | 181 s |
 | Final run, all preparation changes (committed as `0895b15`) | **461** | 2 | **0** | 184 s |
 | After the archive route and inspection update (`c25ccfb`) | **469** | 2 | **0** | 191 s |
+| After Debian-torch coexistence and missing-only apt (`01b4d70`) | **475** | 2 | **0** | 190 s |
 
 Skipped in both runs: `test_camera_adapters.py:255` needs Raspberry Pi hardware; `test_app_modes.py:187` needs Unix sockets (the systemd notify path).
 
@@ -67,6 +68,12 @@ Skipped in both runs: `test_camera_adapters.py:255` needs Raspberry Pi hardware;
 | T-R-04,05 | `install_release.sh` | Refuses while the service runs, and refuses a tampered model file; in both cases `~/basira` is not created | PASS |
 | T-S-01 | safety | basira-core resolves `BASIRA_DISTANCE_MODE=off` (never speaks metres) | PASS |
 | T-S-02 | setup | `setup_pi.sh` ignores pip config files (Raspberry Pi OS piwheels index) | PASS |
+| T-C-01 | coexistence | Debian torch 2.6 / torchvision 0.21 shadowed by a venv 2.12.1+cpu / 0.27.1+cpu pair: duplicates are warnings, the import-location check still runs | PASS |
+| T-C-02 | coexistence | Venv torch + Debian-only torchvision (the nms mix) is still a problem | PASS |
+| T-C-03 | coexistence | Two copies inside the venv are still a problem | PASS |
+| T-C-04 | `setup_pi.sh --keep-system-torch` in a sandbox | Keeps Debian torch; apt is asked only for the missing package, with `--no-upgrade`; no remove/purge | PASS |
+| T-C-05 | setup | Without the flag it names both choices; no `apt remove` or `--break-system-packages` anywhere | PASS |
+| T-C-06 | `pi_preinstall_checks.sh` | Parses; no sudo; apt only with `-s`; no file writes; bytecode writing off | PASS |
 
 ### 2.2 Final run
 
@@ -112,7 +119,8 @@ The models were loaded **from `dist/release/models` of the built Core release**,
 
 | ID | Test | Expected | Status | Blocker |
 |---|---|---|---|---|
-| P-01 | Read-only inspection | OS, Python, camera, audio, conflicts recorded | NOT TESTED | You run it (handoff §7 step 1) |
+| P-01 | Read-only inspection | OS, Python, camera, audio, conflicts recorded | **PASS** (2026-11-07): Pi 5 Rev 1.1, 7.9 GiB, Debian 13.7 Trixie, Python 3.13.5, IMX708 listed, 43 GB free; found Debian torch 2.6/0.21, HDMI-only audio (Dummy Output), no mic | `pi_inspection.txt` (local) |
+| P-01b | Pre-install checks (HTTPS, apt simulation, ~/yolo venvs) | All indexes HTTP 200/206; apt adds only missing packages, 0 upgrades/removals | NOT TESTED | You run `pi_preinstall_checks.sh` |
 | P-02 | `setup_pi.sh --edition core` | Completes; `check_torch.py --expect-cpu` PASS on the Pi | NOT TESTED | After GO |
 | P-03 | `verify_pi.sh` | All PASS | NOT TESTED | After P-02 |
 | P-04 | CSI camera detection and capture, colour order | Frames BGR, configured size and FPS | NOT TESTED | Pi + camera |
