@@ -15,6 +15,8 @@ from ..speech import phrases
 from ..services import sos as sos_states
 
 LANGUAGES = ("both", "en", "ar")
+# Detection threshold limits for runtime changes (API, keyboard). The default is 0.40.
+CONFIDENCE_MIN, CONFIDENCE_MAX = 0.30, 0.60
 
 
 class Controller:
@@ -49,7 +51,13 @@ class Controller:
         Config.VOICE_RATE = rate
 
     def set_confidence(self, value):
-        Config.CONFIDENCE = min(0.95, max(0.20, round(float(value), 2)))
+        """Detection threshold, kept in a range where obstacles are still reported: at 0.95
+        almost nothing passes, and the user would not know. Every change is announced."""
+        new = min(CONFIDENCE_MAX, max(CONFIDENCE_MIN, round(float(value), 2)))
+        if new != Config.CONFIDENCE:
+            Config.CONFIDENCE = new
+            percent = round(new * 100)
+            self.voice.say(f"Detection threshold {percent} percent", f"حد الكشف {percent} بالمئة", "medium")
         return Config.CONFIDENCE
 
     # ── On-demand tasks ───────────────────────────────

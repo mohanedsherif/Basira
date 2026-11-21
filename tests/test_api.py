@@ -173,7 +173,25 @@ def test_settings_validate(api, monkeypatch):
 def test_confidence_is_clamped(api, monkeypatch):
     base, s, _ = api
     monkeypatch.setattr(Config, "CONFIDENCE", 0.5)
-    assert s.post(f"{base}/settings", json={"confidence": 0.01}).json()["confidence"] == 0.2
+    assert s.post(f"{base}/settings", json={"confidence": 0.01}).json()["confidence"] == 0.3
+
+
+def test_confidence_cannot_be_raised_until_detection_goes_quiet(api, monkeypatch):
+    """BUG-014 regression: 0.95 was accepted, which silences almost every warning."""
+    base, s, controller = api
+    monkeypatch.setattr(Config, "CONFIDENCE", 0.4)
+    assert s.post(f"{base}/settings", json={"confidence": 0.95}).json()["confidence"] == 0.6
+    assert Config.CONFIDENCE == 0.6
+
+
+def test_confidence_change_is_announced(api, monkeypatch):
+    base, s, controller = api
+    monkeypatch.setattr(Config, "CONFIDENCE", 0.4)
+    s.post(f"{base}/settings", json={"confidence": 0.5})
+    assert ("Detection threshold 50 percent", "medium") in controller.voice.said
+    controller.voice.said.clear()
+    s.post(f"{base}/settings", json={"confidence": 0.5})      # unchanged: nothing to announce
+    assert controller.voice.said == []
 
 
 def test_bad_bodies(api):
