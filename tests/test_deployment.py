@@ -7,6 +7,7 @@ run against a real Raspberry Pi can still find what a sandbox cannot (apt, syste
 
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -67,6 +68,106 @@ def posix(path):
     return f"/{path[0].lower()}{path[2:]}" if len(path) > 1 and path[1] == ":" else path
 
 
+class _ProcessGroup:
+    """Everything a sandboxed script starts, so a timeout can kill all of it.
+
+    subprocess.run's timeout kills only the direct child: a script's pip, sleep or curl keeps
+    running after the test gave up. On POSIX (the Pi) the child leads a new session and the
+    whole process group is killed. On Windows, Git Bash re-spawns exec'd programs outside the
+    Windows parent tree, so `taskkill /T` misses them; a Job Object holds every descendant.
+    """
+
+    def __init__(self, kwargs):
+        self.job = None
+        if os.name != "nt":
+            kwargs["start_new_session"] = True
+            return
+        import ctypes
+        from ctypes import wintypes
+        self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_ulonglong * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        self.k32.CreateJobObjectW.restype = wintypes.HANDLE
+        self.k32.OpenProcess.restype = wintypes.HANDLE
+        self.job = self.k32.CreateJobObjectW(None, None)
+        info = Extended()
+        info.BasicLimitInformation.LimitFlags = 0x2000            # KILL_ON_JOB_CLOSE
+        if not self.k32.SetInformationJobObject(wintypes.HANDLE(self.job), 9,   # ExtendedLimitInformation
+                                                ctypes.byref(info), ctypes.sizeof(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # Start suspended so nothing can be spawned before the child is inside the job.
+        kwargs["creationflags"] = kwargs.get("creationflags", 0) | 0x4    # CREATE_SUSPENDED
+
+    def adopt(self, proc):
+        if self.job is None:
+            return
+        import ctypes
+        from ctypes import wintypes
+        # PROCESS_SET_QUOTA | PROCESS_SUSPEND_RESUME | PROCESS_TERMINATE
+        handle = wintypes.HANDLE(self.k32.OpenProcess(0x0100 | 0x0800 | 0x0001, False, proc.pid))
+        try:
+            if not self.k32.AssignProcessToJobObject(wintypes.HANDLE(self.job), handle):
+                proc.kill()
+                raise ctypes.WinError(ctypes.get_last_error())
+            ctypes.WinDLL("ntdll").NtResumeProcess(handle)
+        finally:
+            self.k32.CloseHandle(handle)
+
+    def kill(self, proc):
+        if self.job is not None:
+            from ctypes import wintypes
+            self.k32.TerminateJobObject(wintypes.HANDLE(self.job), 1)
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    def close(self):
+        if self.job is not None:
+            from ctypes import wintypes
+            self.k32.CloseHandle(wintypes.HANDLE(self.job))     # kills anything still left
+            self.job = None
+
+
+def run_group(args, *, timeout, capture_output=True, **kwargs):
+    """subprocess.run with the child in its own process group (POSIX) or job object (Windows).
+    On timeout everything it started is killed, then TimeoutExpired is raised as usual."""
+    group = _ProcessGroup(kwargs)
+    if capture_output:
+        kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
+    try:
+        with subprocess.Popen(args, **kwargs) as proc:
+            group.adopt(proc)
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                group.kill(proc)
+                try:
+                    out, err = proc.communicate(timeout=10)
+                except subprocess.TimeoutExpired:     # a survivor still holds the pipes
+                    out = err = None
+                raise subprocess.TimeoutExpired(args, timeout, out, err) from None
+        return subprocess.CompletedProcess(args, proc.returncode, out, err)
+    finally:
+        group.close()
+
+
 @pytest.fixture
 def world(tmp_path, root):
     """A tiny project next to an empty sandbox Pi."""
@@ -99,8 +200,8 @@ def deploy(world, *args):
            "SANDBOX_FAIL_ON": posix(tmp_path / "fail_on"), "PYTHON": sys.executable.replace("\\", "/"),
            "PYTHONIOENCODING": "utf-8"}
     command = f'export PATH="{posix(bin_dir)}:$PATH"; hash -r; bash scripts/deploy/deploy_pi.sh pi@sandbox {" ".join(args)}'
-    return subprocess.run([BASH, "-c", command], cwd=project, env=env, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=120)
+    return run_group([BASH, "-c", command], cwd=project, env=env,
+                     text=True, encoding="utf-8", errors="replace", timeout=120)
 
 
 @needs_bash

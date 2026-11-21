@@ -153,7 +153,10 @@ export PIP_CONFIG_FILE=/dev/null
 
 # Picamera2's compiled parts are built against the system NumPy; a different pip NumPy in
 # the venv breaks them with "numpy.dtype size changed". Pin the venv to the system version.
-SYSTEM_NUMPY=$(/usr/bin/python3 -c 'import numpy; print(numpy.__version__)' 2>/dev/null || true)
+# BASIRA_SYSTEM_PYTHON: tests point this at a fake (an absolute path cannot be faked through PATH);
+# on the Pi it is always /usr/bin/python3.
+SYSTEM_PYTHON=${BASIRA_SYSTEM_PYTHON:-/usr/bin/python3}
+SYSTEM_NUMPY=$("$SYSTEM_PYTHON" -c 'import numpy; print(numpy.__version__)' 2>/dev/null || true)
 [ -n "$SYSTEM_NUMPY" ] || fail "python3-numpy is not importable by the system Python (Picamera2 needs it)"
 echo "Using $LOCK with system NumPy $SYSTEM_NUMPY"
 # --no-deps: the lock is complete (checked with pi_locks.py), so pip must not add anything.

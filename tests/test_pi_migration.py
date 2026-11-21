@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -23,7 +24,8 @@ import check_torch
 import pi_locks
 from basira import env as basira_env
 from basira.config import Config
-from test_deployment import BASH, needs_bash, executable, posix, write_fake_models, world, deploy  # noqa: F401
+from test_deployment import (BASH, needs_bash, executable, posix, run_group,  # noqa: F401
+                             write_fake_models, world, deploy)
 
 
 # ── F3: torch / torchvision pairing ───────────────────────────────────────────
@@ -115,12 +117,66 @@ def test_expect_cpu_matches_the_installed_build():
     assert bool(cuda_problems) == bool(torch.version.cuda)
 
 
+def add_debian_torch_to_sys_path(monkeypatch, tmp_path):
+    """The Pi's layout: the venv sees system site-packages, where Debian's python3-torch lives.
+    Metadata only, appended after the venv, so the venv's real torch is still the one imported."""
+    system = tmp_path / "dist-packages"
+    fake_dist(system, "torch", "2.6.0+debian")
+    fake_dist(system, "torchvision", "0.21.0")
+    monkeypatch.setattr(sys, "path", [*sys.path, str(system)])
+    return system
+
+
+def only_the_imported_copy(monkeypatch):
+    """installed_copies() reduced to the copy each module is really imported from, so a test
+    can examine one check without the duplicate-copy check stopping it first."""
+    import torch
+    import torchvision
+    modules = {"torch": torch, "torchvision": torchvision}
+    real = check_torch.installed_copies
+
+    def imported(name, paths=None):
+        return [(v, loc) for v, loc in real(name, paths) if check_torch.is_inside(modules[name].__file__, loc)]
+    monkeypatch.setattr(check_torch, "installed_copies", imported)
+
+
 @torch_installed
-def test_torch_loaded_from_outside_the_venv_is_refused(monkeypatch, tmp_path):
+@pytest.mark.parametrize("system_copy", [False, True], ids=["dev-pc", "pi-with-debian-torch"])
+def test_torch_loaded_from_outside_the_venv_is_refused(monkeypatch, tmp_path, system_copy):
+    """Regression (Pi, 2026-11-21): on the Pi a second, Debian torch is always visible, and with
+    the fake prefix the duplicate check returned first, so the leak check under test never ran."""
+    if system_copy:
+        add_debian_torch_to_sys_path(monkeypatch, tmp_path)
+    only_the_imported_copy(monkeypatch)
     monkeypatch.setattr(check_torch, "in_virtualenv", lambda: True)
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "some-other-venv"))
     report = check_torch.check()
-    assert any("outside the virtual environment" in p for p in report["problems"])
+    assert any("outside the virtual environment" in p for p in report["problems"]), report
+    assert not any("installed 2 times" in p for p in report["problems"])
+
+
+@torch_installed
+def test_a_venv_holding_no_copy_next_to_a_system_copy_is_a_duplicate_problem(monkeypatch, tmp_path):
+    """What the old test hit on the Pi, pinned as intended behaviour: when no copy is inside the
+    active venv, two different system-visible copies are a mix, refused before importing."""
+    add_debian_torch_to_sys_path(monkeypatch, tmp_path)
+    monkeypatch.setattr(check_torch, "in_virtualenv", lambda: True)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "some-other-venv"))
+    report = check_torch.check()
+    assert any("torch is installed 2 times" in p for p in report["problems"]), report
+    assert "torch_version" not in report                   # stopped before the import
+
+
+@torch_installed
+def test_this_environment_still_passes_with_a_shadowed_system_copy(monkeypatch, tmp_path):
+    """The real check on the Pi's layout: the venv pair shadows Debian's and NMS still runs."""
+    add_debian_torch_to_sys_path(monkeypatch, tmp_path)
+    report = check_torch.check()
+    if check_torch.in_virtualenv():
+        assert report["problems"] == [], report
+        assert sum("shadows the system copy" in w for w in report["warnings"]) == 2
+    else:                                   # not in a venv: two different copies are a problem
+        assert any("installed 2 times" in p for p in report["problems"])
 
 
 @torch_installed
@@ -211,10 +267,72 @@ def test_model_manifest_matches_the_shipped_files(tmp_path):
     assert any(line.endswith("  RELEASE") for line in (tmp_path / "out/app/MANIFEST.sha256").read_text().splitlines())
 
 
+def installed_edition(app_root):
+    """The edition of an installed release (its app/RELEASE says `edition=…`), or None in a
+    development checkout, which has no RELEASE file and must hold the models of every edition."""
+    release = Path(app_root) / "RELEASE"
+    if not release.is_file():
+        return None
+    for line in release.read_text(encoding="utf-8").splitlines():
+        if line.startswith("edition="):
+            edition = line.split("=", 1)[1].strip()
+            if edition not in build_release.EDITIONS:
+                raise ValueError(f"{release}: unknown edition {edition!r}")
+            return edition
+    raise ValueError(f"{release} names no edition")      # never guess: that would hide a check
+
+
 @pytest.mark.parametrize("edition", build_release.EDITIONS)
 def test_this_repository_has_every_mandatory_model(root, edition):
+    """A development checkout checks every edition. An installed release (the Pi) holds only its
+    own edition's models (app/models -> ~/basira/models), so the other edition is skipped with
+    the reason, never passed: on 2026-11-21 [full] failed on the Core-only Pi."""
+    installed = installed_edition(root)
+    if installed is not None and edition != installed:
+        pytest.skip(f"installed release is basira-{installed}; basira-{edition} models are not shipped with it")
     _, problems, _ = build_release.check_models(root / "models", edition)
     assert problems == []
+
+
+def test_edition_detection_for_checkouts_and_releases(tmp_path):
+    assert installed_edition(tmp_path) is None                   # development checkout
+    (tmp_path / "RELEASE").write_text("edition=core\nprofile=basira-core\nsource_revision=abc\n",
+                                      encoding="utf-8")
+    assert installed_edition(tmp_path) == "core"
+    (tmp_path / "RELEASE").write_text("profile=basira-core\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="names no edition"):
+        installed_edition(tmp_path)
+    (tmp_path / "RELEASE").write_text("edition=everything\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown edition"):
+        installed_edition(tmp_path)
+
+
+def test_core_only_install_checks_core_and_skips_full(tmp_path):
+    """The Pi of 2026-11-21: an installed Core release with only Core models."""
+    app = make_repo(tmp_path, "core")
+    (app / "RELEASE").write_text("edition=core\n", encoding="utf-8")
+    test_this_repository_has_every_mandatory_model(app, "core")             # really checked
+    with pytest.raises(pytest.skip.Exception, match="basira-core; basira-full models"):
+        test_this_repository_has_every_mandatory_model(app, "full")
+    (app / "models" / "piper" / "en_US-lessac-medium.onnx").unlink()       # and a Core gap still fails
+    with pytest.raises(AssertionError):
+        test_this_repository_has_every_mandatory_model(app, "core")
+
+
+def test_a_real_release_names_its_edition(tmp_path):
+    """build_release writes the line installed_edition() reads; a format change must fail here."""
+    repo = make_repo(tmp_path, "core")
+    build_release.build(tmp_path / "out", "core", root=repo)
+    assert installed_edition(tmp_path / "out" / "app") == "core"
+
+
+def test_this_checkout_checks_every_edition(root):
+    """No coverage is lost on the development PC: both editions are really checked here."""
+    if installed_edition(root) is not None:
+        pytest.skip("running from an installed release, not a development checkout")
+    for edition in build_release.EDITIONS:
+        _, problems, _ = build_release.check_models(root / "models", edition)
+        assert problems == [], edition
 
 
 def test_unused_models_are_not_shipped():
@@ -411,14 +529,63 @@ def test_every_feature_module_is_still_in_the_code(root):
 
 # ── setup_pi.sh guards, run for real in a sandbox ─────────────────────────────
 
+SANDBOX_NUMPY = "2.2.4"
+
+# The venv's python inside the sandbox. It records every call and does nothing: no pip, no
+# downloads, no torch. A real interpreter here is what made three tests download torch on the
+# Pi (2026-11-21) until the 60 s timeout.
+STUB_VENV_PYTHON = """#!/usr/bin/env bash
+echo "venv-python $*" >> "{log}"
+[ "$1" = "-" ] && cat >/dev/null                       # heredoc script (the pip check filter)
+[ "$1" = "-c" ] && case "$2" in *secrets.token_urlsafe*) echo sandbox-token ;; esac
+exit 0
+"""
+
+# python3 on PATH: answers --version, turns `-m venv DIR` into the stub above, and trips on
+# anything else, so setup_pi.sh can never reach a real interpreter through PATH.
+FAKE_PYTHON3 = """#!/usr/bin/env bash
+echo "python3 $*" >> "{log}"
+if [ "$1" = "--version" ]; then echo "Python 3.13.5"; exit 0; fi
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+    dir="${{@: -1}}"; mkdir -p "$dir/bin"; cp "{stub}" "$dir/bin/python"; chmod +x "$dir/bin/python"; exit 0
+fi
+echo "TRIPWIRE python3 $*" >> "{log}"; exit 97
+"""
+
+# BASIRA_SYSTEM_PYTHON (setup_pi.sh's /usr/bin/python3): only the read-only NumPy query.
+FAKE_SYSTEM_PYTHON = """#!/usr/bin/env bash
+echo "system-python $*" >> "{log}"
+case "$2" in *numpy.__version__*) echo "{numpy}"; exit 0 ;; esac
+echo "TRIPWIRE system-python $*" >> "{log}"; exit 97
+"""
+
+# Anything that installs, downloads or changes the system outside sudo. setup_pi.sh never calls
+# these directly; if it ever does, the test fails instead of the Pi changing.
+TRIPWIRE_TOOLS = ("pip", "pip3", "curl", "wget", "systemctl", "loginctl", "usermod", "useradd",
+                  "apt", "dpkg", "tee", "git")
+
+# Belt and braces: even a pip that slipped past the stubs finds no index and no network.
+NO_NETWORK = {"PIP_NO_INDEX": "1", "PIP_INDEX_URL": "http://127.0.0.1:9/blocked",
+              "PIP_EXTRA_INDEX_URL": "", "PIP_FIND_LINKS": "",
+              "HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9",
+              "http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9", "NO_PROXY": ""}
+
+
+def tripwires(log):
+    return [line for line in log.read_text().splitlines() if line.startswith("TRIPWIRE")] if log.exists() else []
+
+
 @pytest.fixture
 def pi_sandbox(tmp_path, root):
+    """setup_pi.sh against a sandbox HOME. Every privileged, installing or networked step is a
+    recording fake; `run` fails the test the moment a tripwire fires."""
     home = tmp_path / "home"
     app = home / "basira" / "app"
     (app / "config" / "profiles").mkdir(parents=True)
     (app / "deployment").mkdir()
     (app / "scripts" / "deploy").mkdir(parents=True)
     (app / "requirements-pi.txt").write_text("numpy\n", encoding="utf-8")
+    (app / ".env.example").write_text("BASIRA_API_TOKEN=\n", encoding="utf-8")
     for edition in ("core", "full"):
         (app / "config" / "profiles" / f"basira-{edition}.env").write_text("X=1\n", encoding="utf-8")
     (app / "deployment" / "requirements-pi-trixie-core.lock").write_text("torch==2.12.1+cpu\n", encoding="utf-8")
@@ -428,18 +595,36 @@ def pi_sandbox(tmp_path, root):
     os_release.write_text('PRETTY_NAME="Fake Trixie"\nVERSION_CODENAME=trixie\n', encoding="utf-8")
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
+    log = tmp_path / "privileged.log"
+    lg = posix(log)
     executable(fake_bin / "uname", '#!/usr/bin/env bash\necho aarch64\n')
     executable(fake_bin / "dpkg-query", '#!/usr/bin/env bash\nexit 0\n')
-    log = tmp_path / "privileged.log"
     for tool in ("sudo", "apt-get"):     # must never be reached by the refusals under test
-        executable(fake_bin / tool, f'#!/usr/bin/env bash\necho "{tool} $*" >> "{posix(log)}"\nexit 1\n')
+        executable(fake_bin / tool, f'#!/usr/bin/env bash\necho "{tool} $*" >> "{lg}"\nexit 1\n')
+    for tool in TRIPWIRE_TOOLS:
+        executable(fake_bin / tool, f'#!/usr/bin/env bash\necho "TRIPWIRE {tool} $*" >> "{lg}"\nexit 97\n')
+    stub = tmp_path / "stub-venv-python"
+    executable(stub, STUB_VENV_PYTHON.format(log=lg))
+    executable(fake_bin / "python3", FAKE_PYTHON3.format(log=lg, stub=posix(stub)))
+    system_python = tmp_path / "system-python3"
+    executable(system_python, FAKE_SYSTEM_PYTHON.format(log=lg, numpy=SANDBOX_NUMPY))
 
     def run(*args):
-        env = {**os.environ, "HOME": posix(home), "BASIRA_OS_RELEASE": posix(os_release)}
+        env = {**os.environ, **NO_NETWORK, "HOME": posix(home), "BASIRA_OS_RELEASE": posix(os_release),
+               "BASIRA_SYSTEM_PYTHON": posix(system_python)}
         command = f'export PATH="{posix(fake_bin)}:$PATH"; hash -r; bash "{posix(script)}" {" ".join(args)}'
-        return subprocess.run([BASH, "-c", command], env=env, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=60)
-    return types.SimpleNamespace(run=run, app=app, fake_bin=fake_bin, log=log)
+        done = run_group([BASH, "-c", command], env=env, text=True, encoding="utf-8", errors="replace",
+                         timeout=60)
+        assert not tripwires(log), f"setup_pi.sh reached a real tool: {tripwires(log)}\n{done.stdout}{done.stderr}"
+        return done
+
+    def calls():
+        return log.read_text().splitlines() if log.exists() else []
+
+    def privileged():
+        return [c for c in calls() if c.startswith(("sudo ", "apt-get "))]
+    return types.SimpleNamespace(run=run, app=app, home=home, fake_bin=fake_bin, log=log, calls=calls,
+                                 privileged=privileged)
 
 
 @needs_bash
@@ -450,14 +635,14 @@ def test_setup_refuses_apt_pytorch(pi_sandbox):
     done = pi_sandbox.run()
     assert done.returncode != 0
     assert "python3-torch python3-torchvision" in done.stderr
-    assert not pi_sandbox.log.exists()       # refused before any apt or sudo call
+    assert not pi_sandbox.privileged()      # refused before any apt or sudo call
 
 
 @needs_bash
 def test_setup_refuses_to_install_without_a_lock(pi_sandbox):
     done = pi_sandbox.run("--edition", "full")      # only the core lock exists in the sandbox
     assert done.returncode != 0 and "no lock file for trixie" in done.stderr
-    assert not pi_sandbox.log.exists()
+    assert not pi_sandbox.privileged()
 
 
 @needs_bash
@@ -596,8 +781,8 @@ def pi_home(tmp_path):
     def run(script, *args, **extra_env):
         env = {**os.environ, "HOME": posix(home), "BASIRA_OS_RELEASE": posix(os_release), **extra_env}
         command = f'export PATH="{posix(fake_bin)}:$PATH"; hash -r; bash "{posix(script)}" {" ".join(args)}'
-        return subprocess.run([BASH, "-c", command], env=env, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=120)
+        return run_group([BASH, "-c", command], env=env, text=True,
+                         encoding="utf-8", errors="replace", timeout=120)
     return types.SimpleNamespace(home=home, run=run, bin=fake_bin)
 
 
@@ -716,6 +901,8 @@ def test_setup_keeps_system_torch_and_installs_only_missing_packages(pi_sandbox)
     executable(pi_sandbox.fake_bin / "sudo", f'#!/usr/bin/env bash\necho "sudo $*" >> "{posix(pi_sandbox.log)}"\n')
     fake_apt_simulation(pi_sandbox, CLEAN_SIMULATION)
     done = pi_sandbox.run("--edition", "core", "--keep-system-torch")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Done (basira-core)" in done.stdout
     assert "Keeping python3-torch python3-torchvision" in done.stdout, done.stdout + done.stderr
     calls = pi_sandbox.log.read_text().splitlines()
     install = [c for c in calls if "apt-get install" in c]
@@ -844,6 +1031,7 @@ def test_apt_gate_on_representative_debian_plans(pi_sandbox, plan, allowed, culp
     done = pi_sandbox.run("--edition", "core")
     installed = [c for c in pi_sandbox.log.read_text().splitlines() if "apt-get install" in c]
     if allowed:
+        assert done.returncode == 0, done.stdout + done.stderr
         assert installed and "--no-remove" in installed[0], done.stdout + done.stderr
         assert "The plan only adds packages" in done.stdout
     else:
@@ -861,8 +1049,68 @@ def test_apt_simulation_runs_with_untranslated_output(pi_sandbox):
     executable(pi_sandbox.fake_bin / "apt-get",
                f'#!/usr/bin/env bash\necho "apt-get $*" >> "{posix(pi_sandbox.log)}"\n'
                f'echo "LC_ALL=${{LC_ALL:-}}" > "{posix(seen)}"\ncat "{posix(sim)}"\n')
-    pi_sandbox.run("--edition", "core")
+    done = pi_sandbox.run("--edition", "core")
+    assert done.returncode == 0, done.stdout + done.stderr
     assert seen.read_text().strip() == "LC_ALL=C"
+
+
+# ── the sandbox itself: setup tests can never install, download or escalate for real ──
+
+@needs_bash
+def test_sandboxed_setup_records_every_install_step_without_running_one(pi_sandbox):
+    """Regression (Pi, 2026-11-21): three setup tests created a real venv and downloaded torch
+    with pip until the 60 s timeout. Each step must now reach a recording fake."""
+    missing_espeak(pi_sandbox)
+    fake_apt_simulation(pi_sandbox, CLEAN_SIMULATION)
+    done = pi_sandbox.run("--edition", "core")
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = pi_sandbox.calls()
+    venv = [c for c in calls if c.startswith("python3 -m venv")]
+    assert venv and "--system-site-packages" in venv[0]
+    venv_python = pi_sandbox.home / "basira" / "venv" / "bin" / "python"
+    assert venv_python.read_text().startswith("#!/usr/bin/env bash")      # the stub, not an interpreter
+    pip = [c for c in calls if c.startswith("venv-python -m pip install --no-deps")]
+    assert pip and "requirements-pi-trixie-core.lock" in pip[0] and f"numpy=={SANDBOX_NUMPY}" in pip[0]
+    assert "--only-binary=:all:" in pip[0]
+    assert any("check_torch.py --expect-cpu" in c for c in calls)        # the gate still runs
+    assert any(c.startswith("system-python -c") for c in calls)          # BASIRA_SYSTEM_PYTHON honoured
+    assert not tripwires(pi_sandbox.log)
+    privileged = [c for c in calls if c.startswith("sudo")]
+    assert all(c.split()[1] in ("apt-get", "usermod") for c in privileged), privileged
+
+
+@needs_bash
+def test_sandbox_tripwires_fire_and_block_the_network(pi_sandbox, tmp_path):
+    """The tripwires are only worth something if they really catch a call."""
+    probe = tmp_path / "probe.sh"
+    executable(probe, "pip install torch; echo pip=$?\nsystemctl restart basira; echo systemctl=$?\n"
+                      "python3 -c 'print(1)'; echo python3=$?\n")
+    env = {**os.environ, "HOME": posix(pi_sandbox.home)}
+    command = f'export PATH="{posix(pi_sandbox.fake_bin)}:$PATH"; hash -r; bash "{posix(probe)}"'
+    done = run_group([BASH, "-c", command], env=env, text=True, timeout=30)
+    assert "pip=97" in done.stdout and "systemctl=97" in done.stdout and "python3=97" in done.stdout
+    assert len(tripwires(pi_sandbox.log)) == 3
+    pi_sandbox.log.unlink()                       # tripped on purpose
+    assert NO_NETWORK["PIP_NO_INDEX"] == "1" and "127.0.0.1:9" in NO_NETWORK["HTTPS_PROXY"]
+
+
+def test_setup_uses_the_real_system_python_unless_a_test_overrides_it(root):
+    text = (root / "scripts/deploy/setup_pi.sh").read_text(encoding="utf-8")
+    assert 'SYSTEM_PYTHON=${BASIRA_SYSTEM_PYTHON:-/usr/bin/python3}' in text
+    assert "/usr/bin/python3 -c" not in text      # no second, un-overridable call
+
+
+@needs_bash
+def test_a_timeout_kills_the_whole_process_group(tmp_path):
+    """Regression: subprocess.run's timeout killed only bash; its pip kept running on the Pi."""
+    marker = tmp_path / "survivor"
+    script = f'( sleep 3; echo leaked > "{posix(marker)}" ) & sleep 30'
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_group([BASH, "-c", script], timeout=1)
+    assert time.monotonic() - started < 15        # did not wait for `sleep 30`
+    time.sleep(3.5)
+    assert not marker.exists(), "a grandchild survived the timeout"
 
 
 @needs_bash
@@ -889,31 +1137,50 @@ CAMERA_NONE = ("[0:00:01.123456789] [1234]  INFO Camera camera_manager.cpp:330 l
 
 @pytest.fixture
 def pi_tools(tmp_path):
-    """A fake Pi home whose venv python and system tools are scripted per test."""
-    home = tmp_path / "home"
+    """A fake Pi home whose venv python and system tools are scripted per test.
+
+    The home deliberately sits under a directory named "pytest-…": paths containing "pytest" are
+    normal here (conftest's basetemp is .runtime/pytest-tmp) and must not fool the fake python."""
+    home = tmp_path / "pytest-in-every-path" / "home"
     (home / "basira" / "app").mkdir(parents=True)
     (home / "basira" / "venv" / "bin").mkdir(parents=True)
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
-    executable(home / "basira" / "venv" / "bin" / "python",
-               '#!/usr/bin/env bash\ncase "$*" in\n'
-               '  *basira.speech.voice*) exit "${FAKE_VOICE_EXIT:-0}" ;;\n'
-               '  *pytest*) echo "1 failed, 9 passed"; exit "${FAKE_PYTEST_EXIT:-0}" ;;\nesac\nexit 0\n')
+    calls = tmp_path / "venv-python-calls.log"
+    executable(home / "basira" / "venv" / "bin" / "python", FAKE_VENV_PYTHON.format(calls=posix(calls)))
     executable(fake_bin / "systemctl", "#!/usr/bin/env bash\nexit 1\n")
 
     def run(script, *args, **env):
         environment = {**os.environ, "HOME": posix(home), **env}
         command = f'export PATH="{posix(fake_bin)}:$PATH"; hash -r; bash "{posix(script)}" {" ".join(args)}'
-        return subprocess.run([BASH, "-c", command], env=environment, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=120,
-                              stdin=subprocess.DEVNULL)      # no terminal, as under ssh -T or CI
+        return run_group([BASH, "-c", command], env=environment, text=True,
+                         encoding="utf-8", errors="replace", timeout=120,
+                         stdin=subprocess.DEVNULL)      # no terminal, as under ssh -T or CI
 
     def tool(name, output):
         text_file = tmp_path / f"{name}.out"
         text_file.write_text(output, encoding="utf-8")
         executable(fake_bin / name, f'#!/usr/bin/env bash\ncat "{posix(text_file)}"\n')
 
-    return types.SimpleNamespace(run=run, tool=tool, home=home)
+    tool("rpicam-hello", CAMERA_LISTED)        # never open the Pi's real camera from a test
+
+    def python_calls():
+        return calls.read_text().splitlines() if calls.exists() else []
+    return types.SimpleNamespace(run=run, tool=tool, home=home, python_calls=python_calls)
+
+
+# The venv python of pi_tools. It dispatches on what is run (`-m MODULE` or the script path),
+# never on the whole command line: `case "$*" in *pytest*` matched the --out path under
+# .runtime/pytest-tmp, so step 1 of run_pi_validation.sh "failed" like the test suite.
+FAKE_VENV_PYTHON = """#!/usr/bin/env bash
+echo "$*" >> "{calls}"
+if [ "$1" = "-m" ]; then target=$2; else target=$1; fi
+case "$target" in
+  basira.speech.voice) exit "${{FAKE_VOICE_EXIT:-0}}" ;;
+  pytest) echo "1 failed, 9 passed"; exit "${{FAKE_PYTEST_EXIT:-0}}" ;;
+esac
+exit 0
+"""
 
 
 def check_line(output, name):
@@ -972,8 +1239,31 @@ def test_validation_run_reports_test_failures(root, pi_tools, pytest_exit, expec
     done = pi_tools.run(root / "scripts/deploy/run_pi_validation.sh", FAKE_PYTEST_EXIT=pytest_exit,
                         SOAK_MINUTES="0")
     assert done.returncode == expected_rc, done.stdout + done.stderr
+    # Every step ran: the exit status comes from the test suite, not from an early abort.
+    for step in ("== 1. Environment", "== 2. Test suite", "== 3. Inference speed",
+                 "== 5. Real CSI camera", "== Summary"):
+        assert step in done.stdout, step + "\n" + done.stdout + done.stderr
     summary = done.stdout[done.stdout.index("== Summary"):]
     assert ("FAIL  test suite" in summary) == (expected_rc == 1)
+    assert ("PASS  test suite" in summary) == (expected_rc == 0)
+    calls = pi_tools.python_calls()
+    assert calls[0].startswith("scripts/deploy/inspect_raspberry_pi.py --out") and "pytest" in calls[0]
+    assert sum(c.startswith("-m pytest tests") for c in calls) == 1
+
+
+@needs_bash
+@pytest.mark.parametrize("command, exit_code", [
+    ("-m pytest tests -q", 1),
+    ("scripts/deploy/inspect_raspberry_pi.py --out /home/x/.runtime/pytest-tmp/env.json", 0),
+    ("-m basira.speech.voice --say hi", 0),
+    ("-c 'import pytest'", 0),
+])
+def test_fake_venv_python_dispatches_on_the_module_not_the_path(pi_tools, command, exit_code):
+    """Regression for the validation-summary failure: only `-m pytest` is the test suite."""
+    python = posix(pi_tools.home / "basira" / "venv" / "bin" / "python")
+    done = run_group([BASH, "-c", f'"{python}" {command}'], text=True, timeout=30,
+                     env={**os.environ, "FAKE_PYTEST_EXIT": "1"})
+    assert done.returncode == exit_code, command
 
 
 def test_setup_without_the_flag_names_both_choices(root):
@@ -1057,8 +1347,8 @@ def scripted_service(bin_dir, home):
 def run_gate(root, bin_dir, home):
     command = (f'export PATH="{posix(bin_dir)}:$PATH"; hash -r; '
                f'bash "{posix(root / "scripts/deploy/health_gate.sh")}"')
-    return subprocess.run([BASH, "-c", command], env={**os.environ, "HOME": posix(home), **FAST_GATE},
-                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    return run_group([BASH, "-c", command], env={**os.environ, "HOME": posix(home), **FAST_GATE},
+                     text=True, encoding="utf-8", errors="replace", timeout=60)
 
 
 @pytest.fixture
