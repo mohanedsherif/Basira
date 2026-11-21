@@ -187,10 +187,11 @@ def test_request_id_is_idempotent_after_the_cooldown(db_path, monkeypatch):
     svc.store.close()
 
 
-@pytest.mark.parametrize("status", [S.FAILED, S.UNKNOWN, S.CANCELLED])
+@pytest.mark.parametrize("status", [S.FAILED, S.CANCELLED])
 def test_request_id_reused_after_a_dead_alert_starts_a_new_one(db_path, status):
     """BUG-003 regression: the phone keeps its request id after a lost reply. If that alert
-    then failed, pressing again returned the dead alert and nothing was ever sent again."""
+    then failed, pressing again returned the dead alert and nothing was ever sent again.
+    (Only for outcomes known not to have reached anyone; see the UNKNOWN test below.)"""
     svc = service(db_path, ScriptedTransport())
     first, _ = svc.trigger("mobile", request_id="phone-1")
     svc.store.transition(first["id"], status, "gave up")
@@ -204,6 +205,61 @@ def test_request_id_reused_after_a_dead_alert_starts_a_new_one(db_path, status):
     assert old["status"] == status
     assert any(second["id"] in (h["detail"] or "") for h in old["history"])
     assert len(svc.store.list()) == 2
+    svc.store.close()
+
+
+def test_request_id_reused_after_an_unknown_outcome_is_not_resent(db_path):
+    """Phase 1 review regression: UNKNOWN means the message may have arrived. A phone retry of
+    the same press must not resend it automatically (duplicate delivery); it gets the alert
+    back, and the app tells the user the outcome is unknown."""
+    svc = service(db_path, ScriptedTransport())
+    first, _ = svc.trigger("mobile", request_id="phone-1")
+    svc.store.transition(first["id"], S.UNKNOWN, "timed out", maybe_sent=1)
+    again, created = svc.trigger("mobile", request_id="phone-1")
+    assert not created and again["id"] == first["id"] and again["status"] == S.UNKNOWN
+    assert len(svc.store.list()) == 1 and svc.transport.sent == []
+    svc.store.close()
+
+
+def test_a_fresh_press_after_an_unknown_outcome_still_sends(db_path):
+    """The user pressing again (new request id) is a new request for help, not a resend."""
+    svc = service(db_path, ScriptedTransport())
+    first, _ = svc.trigger("mobile", request_id="phone-1")
+    svc.store.transition(first["id"], S.UNKNOWN, "timed out", maybe_sent=1)
+    second, created = svc.trigger("mobile", request_id="phone-2")
+    assert created and second["id"] != first["id"]
+    svc.store.close()
+
+
+def test_resend_after_a_possible_delivery_is_labelled(live):
+    """A read timeout means Telegram may have the message. The retry still goes out (a
+    duplicate SOS is safer than none) but says it may be a repeat of the same emergency."""
+    svc = live(S.SendResult(False, retryable=True, maybe_sent=True, error="no reply from Telegram"),
+               S.SendResult(True, provider_ref="9"))
+    event, _ = svc.trigger("button", "help")
+    run_until(svc, event["id"], (S.ACCEPTED,))
+    first, second = svc.transport.sent
+    assert not first.startswith("POSSIBLE REPEAT")
+    assert second.startswith(S.POSSIBLE_REPEAT) and "Attempt 2" in second and "help" in second
+
+
+def test_resend_after_a_clean_failure_is_not_labelled(live):
+    svc = live(S.SendResult(False, retryable=True, error="connection timed out"),
+               S.SendResult(True, provider_ref="9"))
+    event, _ = svc.trigger("button")
+    run_until(svc, event["id"], (S.ACCEPTED,))
+    assert not any(t.startswith("POSSIBLE REPEAT") for t in svc.transport.sent)
+
+
+def test_cancel_between_scheduling_and_sending_sends_nothing(db_path):
+    """Review of BUG-002: the worker reads due alerts, then moves each to SENDING. A cancel in
+    between must win, and nothing may be sent."""
+    svc = service(db_path, ScriptedTransport())
+    event, _ = svc.trigger("button")
+    due = svc.store.due(time.time())[0]
+    assert svc.cancel(event["id"])["status"] == S.CANCELLED
+    svc._attempt(due)
+    assert svc.transport.sent == [] and svc.store.get(event["id"])["status"] == S.CANCELLED
     svc.store.close()
 
 

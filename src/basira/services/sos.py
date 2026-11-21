@@ -35,8 +35,13 @@ ACCEPTED, FAILED, UNKNOWN = "accepted", "failed", "unknown"
 DRY_RUN, CANCELLED = "dry_run", "cancelled"
 ACTIVE_STATES = (PENDING, SENDING, RETRYING)
 TERMINAL_STATES = (ACCEPTED, FAILED, UNKNOWN, DRY_RUN, CANCELLED)
-# Ended without reaching anyone: a new press, even with the same request id, starts over.
-RESTARTABLE_STATES = (FAILED, UNKNOWN, CANCELLED)
+# Known NOT to have reached anyone: a phone retry that reuses the request id starts a new
+# alert. UNKNOWN is deliberately absent: that message may well have arrived, so a retry of the
+# same press must not send it again automatically. A fresh press (new request id, or the GPIO
+# button) still starts a new alert: that is the user asking again, not an automatic resend.
+RESTARTABLE_STATES = (FAILED, CANCELLED)
+POSSIBLE_REPEAT = ("POSSIBLE REPEAT: an earlier attempt to send this alert may already have "
+                   "arrived (no reply was received).")
 
 SCHEMA_VERSION = 1
 SCHEMA = """
@@ -343,7 +348,13 @@ class SosService:
         if not self.store.transition(event_id, SENDING, f"attempt {attempt}", attempts=attempt):
             return
         try:
-            result = self.transport.send(self._format(event))
+            text = self._format(event)
+            if event["maybe_sent"]:
+                # Telegram has no idempotency key, so a resend after a timeout can duplicate the
+                # message. For an SOS a duplicate is far less harmful than a missing alert, so it
+                # IS retried, but labelled, so the recipient knows it is the same emergency.
+                text = f"{POSSIBLE_REPEAT}\nAttempt {attempt} of alert {event_id[:8]}\n{text}"
+            result = self.transport.send(text)
         except Exception as e:
             result = SendResult(False, retryable=True, maybe_sent=True, error=type(e).__name__)
 
