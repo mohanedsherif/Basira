@@ -69,7 +69,8 @@ class DetectorThread:
         self._active_objects  = set()    # labels kept in results (display, scene summary)
         self._spoken_objects  = set()    # labels announced automatically
         self._class_filter    = None
-        self._last_danger          = 0
+        self._last_danger          = 0     # any danger alert (global minimum gap)
+        self._last_danger_by_key   = {}    # (label, direction) -> last danger alert
         self._last_currency        = 0
         self._last_currency_scan   = 0   # throttles CV work, not just speech
         self._scene_requested      = False
@@ -371,19 +372,27 @@ class DetectorThread:
         self._last_obstacle = now
 
     # ── Danger zone check ─────────────────────────────
-    def _check_danger_zone(self, label, x1, y1, x2, y2, frame_w, frame_h, priority):
-        box_area   = (x2 - x1) * (y2 - y1)
-        frame_area = frame_w * frame_h
-        ratio      = box_area / frame_area
-        now        = time.time()
-
-        if ratio >= Config.DANGER_ZONE_RATIO and priority in ("danger", "high"):
-            if (now - self._last_danger) >= Config.DANGER_COOLDOWN:
-                en_msg, ar_msg = phrases.danger_phrase(label)
-                self._say(en_msg, ar_msg, "danger", label, "very close")
-                self._last_danger = now
-                return True
-        return False
+    def _check_danger_zone(self, label, x1, y1, x2, y2, frame_w, frame_h, priority, direction=None):
+        """Speak "Danger! <object> is very close" when the box fills its class's share of the
+        frame. Each hazard (label + direction) has its own cooldown, so a second close hazard is
+        not hidden behind the first one; a short global gap keeps two alerts from overlapping."""
+        threshold = Config.DANGER_ZONE_RATIOS.get(priority)
+        if threshold is None:
+            return False
+        ratio = (x2 - x1) * (y2 - y1) / (frame_w * frame_h)
+        if ratio < threshold:
+            return False
+        now = time.time()
+        key = (label, direction)
+        if (now - self._last_danger_by_key.get(key, 0)) < Config.DANGER_COOLDOWN:
+            return False
+        if (now - self._last_danger) < Config.DANGER_MIN_GAP:
+            return False
+        en_msg, ar_msg = phrases.danger_phrase(label)
+        self._say(en_msg, ar_msg, "danger", label, "very close")
+        self._last_danger = now
+        self._last_danger_by_key[key] = now
+        return True
 
     def _say(self, en_msg, ar_msg, priority, label, where):
         self.voice.say(en_msg, ar_msg, priority)
@@ -522,7 +531,7 @@ class DetectorThread:
 
             spoken = alerts_allowed and label in self._spoken_objects and (label, dir_en) in confirmed
             in_danger = spoken and self._check_danger_zone(
-                label, cx1, cy1, cx2, cy2, orig_w, orig_h, priority)
+                label, cx1, cy1, cx2, cy2, orig_w, orig_h, priority, dir_en)
 
             # ── Color detection (fast — stays synchronous) ──
             color_en, color_ar = None, None

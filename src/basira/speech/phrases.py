@@ -35,9 +35,19 @@ SOS_FAILED         = ("Warning, emergency alert could not be sent", "تحذير�
 SOS_NOT_CONFIGURED = ("Emergency alerts are in test mode, nothing was sent",
                       "نداء الطوارئ في وضع الاختبار، لم يتم الإرسال")
 
+MUTED              = ("Voice muted. Danger warnings stay on", "تم كتم الصوت. تحذيرات الخطر تبقى مفعلة")
+UNMUTED            = ("Voice on", "تم تشغيل الصوت")
+
 SYSTEM_PHRASES = (READY, NOTHING_AHEAD, DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, READING,
                   READING_OFF, READING_BUSY, NO_TEXT, READ_FAILED, DESCRIBING, SOS_SENT, SOS_QUEUED,
-                  SOS_FAILED, SOS_NOT_CONFIGURED)
+                  SOS_FAILED, SOS_NOT_CONFIGURED, MUTED, UNMUTED)
+
+# Mute is for everyday chatter only. A muted user must still hear every danger alert (any
+# message said at "danger" priority), that obstacle warnings stopped or came back, and what
+# happened to their SOS. Keyed by the English text, which say() always receives.
+MUTE_EXEMPT = frozenset(en for en, _ in (DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP,
+                                          SOS_SENT, SOS_QUEUED, SOS_FAILED, SOS_NOT_CONFIGURED,
+                                          MUTED, UNMUTED))
 
 
 def spoken_name(label):
@@ -90,7 +100,7 @@ def all_fixed_phrases(active_objects, distances=()):
         for direction in DIRECTIONS:
             pairs.append(object_phrase(label, direction))
             pairs += [object_phrase(label, direction, d) for d in distances]
-        if Config.OBJECTS[label][0] in ("danger", "high"):
+        if Config.OBJECTS[label][0] in Config.DANGER_ZONE_RATIOS:    # can trigger the danger zone
             pairs.append(danger_phrase(label))
     if Config.COLOR_DETECTION:
         pairs += [(f"It's {en}", f"لونه {ar}") for en, ar in COLORS]

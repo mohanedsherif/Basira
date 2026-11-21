@@ -245,7 +245,8 @@ def test_second_use_of_a_phrase_needs_no_synthesis(engine):
 def test_urgent_phrases_are_in_the_prewarm_set(engine, monkeypatch):
     """Regression: 'Danger! ...' and all person phrases used to miss the cache every time."""
     cacheable = engine._cacheable_phrases()
-    for en, _ in (phrases.danger_phrase("car"), phrases.danger_phrase("person"),
+    for en, _ in (phrases.danger_phrase("car"), phrases.danger_phrase("person"), phrases.danger_phrase("chair"),
+                  phrases.MUTED,
                   phrases.person_phrase(phrases.DIRECTIONS[1]), phrases.DETECTION_DOWN, phrases.CAMERA_DOWN):
         assert (en, Config.VOICE_EN) in cacheable
 
@@ -269,14 +270,50 @@ def test_prune_removes_leftover_tmp_files_and_caps_the_cache(engine, monkeypatch
     assert len(remaining) == 2 and not any(n.endswith(".tmp") for n in remaining)
 
 
-def test_mute_silences_new_speech(engine):
+def queued_texts(v):
+    return [item.text for _, _, item in list(v._queue.queue)]
+
+
+def test_mute_silences_ordinary_speech(engine):
     engine.mute()
-    engine.say("x", None, "danger")
-    engine.read_aloud("y")
-    assert engine._queue.qsize() == 0
+    before = engine._queue.qsize()           # the "voice muted" notice itself
+    engine.say("Chair, ahead", None, "medium")
+    engine.say("Someone is ahead of you", None, "high")
+    engine.say("It's red", None, "low")
+    engine.read_aloud("a long sign")
+    assert engine._queue.qsize() == before
     engine.unmute()
-    engine.say("x", None, "danger")
-    assert engine._queue.qsize() == 1
+    with engine._lock:                       # the engine is not running: drop the two notices
+        engine._queue.queue.clear()
+        engine._in_queue.clear()
+    engine.say("Chair, ahead", None, "medium")
+    assert "Chair, ahead" in queued_texts(engine)
+
+
+def test_mute_never_silences_danger_warnings(engine):
+    """BUG-001 regression: mute used to drop "Danger! ... stop immediately" as well."""
+    engine.mute()
+    engine.say("Danger! Car is very close, stop immediately", "خطر!", "danger")
+    assert "Danger! Car is very close, stop immediately" in queued_texts(engine)
+
+
+@pytest.mark.parametrize("phrase", [phrases.CAMERA_DOWN, phrases.DETECTION_DOWN, phrases.SOS_FAILED,
+                                    phrases.CAMERA_UP, phrases.DETECTION_UP, phrases.SOS_SENT,
+                                    phrases.SOS_QUEUED, phrases.SOS_NOT_CONFIGURED])
+def test_mute_never_silences_system_and_sos_messages(engine, phrase):
+    """BUG-001 regression: a muted user must still hear that warnings stopped or resumed, and
+    what happened to an SOS. These are said at "high" or "danger"; neither may be muted."""
+    engine.mute()
+    engine.say(*phrase, "high")
+    assert phrase[0] in queued_texts(engine)
+
+
+def test_muting_and_unmuting_are_announced(engine):
+    engine.mute()
+    assert phrases.MUTED[0] in queued_texts(engine)
+    assert "Danger warnings stay on" in phrases.MUTED[0]
+    engine.toggle_mute()
+    assert not engine.muted and phrases.UNMUTED[0] in queued_texts(engine)
 
 
 def test_concurrent_callers_do_not_corrupt_state(engine):

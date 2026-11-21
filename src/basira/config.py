@@ -153,8 +153,13 @@ class Config:
     PREWARM_AUDIO   = _env_bool("BASIRA_PREWARM_AUDIO", not LOW_LATENCY)
 
     # ── Danger zone ───────────────────────────────────
-    DANGER_ZONE_RATIO = 0.30   # box fills 30%+ of frame = urgent alert
-    DANGER_COOLDOWN   = 8
+    DANGER_ZONE_RATIO = 0.30   # box fills 30%+ of frame = urgent alert (danger and high classes)
+    # Share of the frame at which each priority becomes "very close, stop". Furniture gets a
+    # larger threshold than vehicles and people; low-priority objects (a cup, a phone in your
+    # hand) never trigger it. Provisional values: tune them on head-mounted Pi footage.
+    DANGER_ZONE_RATIOS = {"danger": DANGER_ZONE_RATIO, "high": DANGER_ZONE_RATIO, "medium": 0.40}
+    DANGER_COOLDOWN   = 8      # seconds before the SAME hazard (label + direction) is repeated
+    DANGER_MIN_GAP    = 1.0    # seconds between any two danger alerts, so they never overlap
 
     # ── Color detection ───────────────────────────────
     COLOR_DETECTION        = _env_bool("BASIRA_COLOR_DETECTION", not LOW_LATENCY)

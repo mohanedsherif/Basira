@@ -96,14 +96,20 @@ class VoiceEngine:
         self._player.close()
 
     def mute(self):
+        """Silence everyday speech. Danger, system and SOS messages still play (MUTE_EXEMPT)."""
         self._muted = True
+        self.say(*phrases.MUTED, "high")
 
     def unmute(self):
         self._muted = False
+        self.say(*phrases.UNMUTED, "high")
 
     def toggle_mute(self):
-        self._muted = not self._muted
-        print(f"[Voice] {'Muted' if self._muted else 'Unmuted'}")
+        if self._muted:
+            self.unmute()
+        else:
+            self.mute()
+        print(f"[Voice] {'Muted (danger warnings stay on)' if self._muted else 'Unmuted'}")
 
     @property
     def muted(self):
@@ -122,7 +128,7 @@ class VoiceEngine:
         }
 
     def say(self, en_text, ar_text=None, priority="medium"):
-        if self._muted:
+        if self._muted and priority != "danger" and en_text not in phrases.MUTE_EXEMPT:
             return
 
         p = PRIORITY_ORDER.get(priority, 2)

@@ -126,6 +126,56 @@ def test_danger_zone_warns_once_and_replaces_the_normal_phrase(detector):
     assert detector.voice.said[0][2] == "danger"
 
 
+def dangers(d):
+    return [s[0] for s in d.voice.said if s[2] == "danger"]
+
+
+def test_second_hazard_gets_its_own_danger_warning(detector, monkeypatch):
+    """BUG-004 regression: one global 8 s cooldown meant a second very close hazard right
+    after the first never got "stop immediately"."""
+    monkeypatch.setattr(Config, "DANGER_MIN_GAP", 0.0, raising=False)
+    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470), frames=3)
+    assert dangers(detector) == ["Danger! Car is very close, stop immediately",
+                                 "Danger! Person is very close, stop immediately"]
+
+
+def test_second_hazard_waits_only_for_the_short_gap(detector, monkeypatch):
+    monkeypatch.setattr(Config, "DANGER_MIN_GAP", 0.2, raising=False)
+    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
+    assert len(dangers(detector)) == 1                    # never two danger alerts at once
+    time.sleep(0.25)
+    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
+    assert len(dangers(detector)) == 2                    # the person got its own, well before 8 s
+
+
+def test_same_hazard_still_waits_for_its_cooldown(detector, monkeypatch):
+    monkeypatch.setattr(Config, "DANGER_MIN_GAP", 0.0, raising=False)
+    process(detector, det("car", 40, 0, 600, 470), frames=5)
+    assert len(dangers(detector)) == 1
+
+
+def test_close_furniture_is_a_danger(detector):
+    """BUG-013 regression: only danger/high classes could trigger the danger zone, so a chair
+    filling most of the view got "Chair, ahead" at best."""
+    process(detector, det("chair", 40, 0, 600, 470), frames=3)
+    assert dangers(detector) == ["Danger! Chair is very close, stop immediately"]
+
+
+def test_furniture_needs_a_larger_share_of_the_view_than_vehicles(detector):
+    # 35 % of the frame: a car at this size is a danger, a chair not yet (threshold 40 %).
+    box = (100, 0, 100 + int(0.35 * W * H / 470), 470)
+    process(detector, det("chair", *box), frames=3)
+    assert dangers(detector) == []
+    process(detector, det("car", *box), frames=3)
+    assert dangers(detector) == ["Danger! Car is very close, stop immediately"]
+
+
+def test_low_priority_objects_never_trigger_the_danger_zone(detector, monkeypatch):
+    monkeypatch.setattr(detector, "_spoken_objects", detector._spoken_objects | {"bottle"})
+    process(detector, det("bottle", 40, 0, 600, 470), frames=3)
+    assert dangers(detector) == []
+
+
 def test_danger_phrase_wording_matches_the_cache(detector):
     assert phrases.danger_phrase("car")[0] == "Danger! Car is very close, stop immediately"
     assert "Warning" not in phrases.danger_phrase("truck")[0]
