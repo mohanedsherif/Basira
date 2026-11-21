@@ -99,7 +99,8 @@ class Controller:
         if not self._run_exclusive(task):
             self.voice.say(*phrases.READING_BUSY, "low")
             return False
-        self.voice.say(*phrases.READING, "high")
+        # Button feedback, not a hazard: "high" would interrupt and drop queued obstacle alerts.
+        self.voice.say(*phrases.READING, "medium")
         return True
 
     def request_description(self):

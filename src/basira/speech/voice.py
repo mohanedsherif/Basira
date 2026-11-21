@@ -137,10 +137,17 @@ class VoiceEngine:
             self._interrupt.set()
         self._drain_lower_priority(p)
 
-        if priority != "danger" and self._alerts_waiting() >= MAX_QUEUE_SIZE:
+        # System and SOS messages (camera back, "emergency alert sent", ...) say what the device
+        # is doing; they must neither be dropped by the alert cap nor expire behind a long
+        # warning the way a stale "chair ahead" should.
+        system = en_text in phrases.MUTE_EXEMPT
+        if priority != "danger" and not system and self._alerts_waiting() >= MAX_QUEUE_SIZE:
             return
 
-        ttl = Config.DANGER_TTL if priority == "danger" else Config.SPEECH_TTL
+        if priority == "danger":
+            ttl = max(Config.DANGER_TTL, Config.SYSTEM_TTL) if system else Config.DANGER_TTL
+        else:
+            ttl = Config.SYSTEM_TTL if system else Config.SPEECH_TTL
         if Config.LANGUAGE == "en" or ar_text is None:
             messages = [(en_text, Config.VOICE_EN, None)]
         elif Config.LANGUAGE == "ar":

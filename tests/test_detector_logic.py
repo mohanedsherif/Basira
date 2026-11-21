@@ -148,6 +148,19 @@ def test_second_hazard_waits_only_for_the_short_gap(detector, monkeypatch):
     assert len(dangers(detector)) == 2                    # the person got its own, well before 8 s
 
 
+def test_hazard_held_back_by_the_gap_is_never_silent(detector, monkeypatch):
+    """Phase 1 review: during the global gap the second hazard still gets its ordinary
+    warning at once, and its danger alert on the first frame after the gap."""
+    monkeypatch.setattr(Config, "DANGER_MIN_GAP", 0.3)
+    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
+    assert dangers(detector) == ["Danger! Car is very close, stop immediately"]
+    assert "Someone is to your right" in detector.voice.texts()
+    time.sleep(0.35)
+    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
+    assert dangers(detector)[-1] == "Danger! Person is very close, stop immediately"
+    assert [s[2] for s in detector.voice.said if s[0].startswith("Danger!")] == ["danger", "danger"]
+
+
 def test_same_hazard_still_waits_for_its_cooldown(detector, monkeypatch):
     monkeypatch.setattr(Config, "DANGER_MIN_GAP", 0.0, raising=False)
     process(detector, det("car", 40, 0, 600, 470), frames=5)

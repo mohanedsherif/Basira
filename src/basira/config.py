@@ -146,6 +146,7 @@ class Config:
     AUDIO_RETRY_SECONDS = _env_float("BASIRA_AUDIO_RETRY_SECONDS", 5.0)
     SPEECH_TTL      = _env_float("BASIRA_SPEECH_TTL", 2.0)           # alerts older than this are dropped
     DANGER_TTL      = _env_float("BASIRA_DANGER_TTL", 5.0)
+    SYSTEM_TTL      = _env_float("BASIRA_SYSTEM_TTL", 15.0)          # camera/detection/SOS status messages
     READING_TTL     = _env_float("BASIRA_READING_TTL", 300.0)        # OCR and scene text
     AUDIO_CACHE_DIR = str(RUNTIME_DIR / "audio_cache")
     AUDIO_CACHE_MAX_FILES = _env_int("BASIRA_AUDIO_CACHE_MAX_FILES", 600 if LOW_LATENCY else 1200)

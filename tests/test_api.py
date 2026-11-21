@@ -152,6 +152,15 @@ def test_read_command_speaks_a_result(api):
     assert ("No readable text found", "medium") in controller.voice.said
 
 
+def test_reading_feedback_does_not_cancel_obstacle_alerts(api):
+    """Phase 1 review: "Reading" was said at "high", which interrupts and drains queued
+    medium obstacle alerts ("Chair, ahead") just because a button was pressed."""
+    base, s, controller = api
+    s.post(f"{base}/commands/read")
+    controller._pool.submit(lambda: None).result(timeout=5)
+    assert ("Reading", "medium") in controller.voice.said
+
+
 def test_unknown_routes(api):
     base, s, _ = api
     assert s.post(f"{base}/commands/selfdestruct").status_code == 404

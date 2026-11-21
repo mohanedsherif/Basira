@@ -42,9 +42,11 @@ SYSTEM_PHRASES = (READY, NOTHING_AHEAD, DETECTION_DOWN, DETECTION_UP, CAMERA_DOW
                   READING_OFF, READING_BUSY, NO_TEXT, READ_FAILED, DESCRIBING, SOS_SENT, SOS_QUEUED,
                   SOS_FAILED, SOS_NOT_CONFIGURED, MUTED, UNMUTED)
 
-# Mute is for everyday chatter only. A muted user must still hear every danger alert (any
-# message said at "danger" priority), that obstacle warnings stopped or came back, and what
-# happened to their SOS. Keyed by the English text, which say() always receives.
+# Status messages about the device itself. Mute is for everyday chatter only: a muted user must
+# still hear every danger alert (any message said at "danger" priority), that obstacle warnings
+# stopped or came back, and what happened to their SOS. The voice engine also exempts these from
+# the alert queue cap and gives them a longer expiry (Config.SYSTEM_TTL). Keyed by the English
+# text, which say() always receives.
 MUTE_EXEMPT = frozenset(en for en, _ in (DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP,
                                           SOS_SENT, SOS_QUEUED, SOS_FAILED, SOS_NOT_CONFIGURED,
                                           MUTED, UNMUTED))

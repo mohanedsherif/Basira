@@ -338,6 +338,32 @@ def test_mute_never_silences_system_and_sos_messages(engine, phrase):
     assert phrase[0] in queued_texts(engine)
 
 
+def test_sos_confirmation_outlives_a_long_danger_alert(engine, monkeypatch):
+    """Phase 1 review: SOS and system messages used the 2 s alert expiry, so "Emergency alert
+    sent" queued behind a long danger warning expired and was never heard."""
+    monkeypatch.setattr(Config, "SPEECH_TTL", 0.1)
+    engine._player = ScriptedPlayer(duration=0.4)
+    engine.start()
+    engine.say("Danger! Car is very close, stop immediately", None, "danger")
+    assert wait_for(lambda: engine._playing_priority == 0)
+    engine.say(*phrases.SOS_SENT, "high")
+    engine.say("Someone is ahead of you", None, "high")      # ordinary alert: may expire
+    assert wait_for(lambda: phrases.SOS_SENT[0] in engine.spoken_log, timeout=3)
+    assert "Someone is ahead of you" not in engine.spoken_log
+
+
+def test_system_messages_are_not_dropped_by_the_queue_cap(engine):
+    engine.say("Someone is ahead of you", None, "high")
+    engine.say("Dog nearby, on your left", None, "high")
+    assert engine._queue.qsize() == voice_module.MAX_QUEUE_SIZE
+    engine.say("Stop sign, ahead", None, "high")              # ordinary alert: dropped, queue full
+    engine.say(*phrases.CAMERA_UP, "high")
+    engine.say(*phrases.SOS_QUEUED, "high")
+    texts = queued_texts(engine)
+    assert "Stop sign, ahead" not in texts
+    assert phrases.CAMERA_UP[0] in texts and phrases.SOS_QUEUED[0] in texts
+
+
 def test_muting_and_unmuting_are_announced(engine):
     engine.mute()
     assert phrases.MUTED[0] in queued_texts(engine)
