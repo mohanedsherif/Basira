@@ -369,7 +369,7 @@ def test_unknown_profile_fails_validation(monkeypatch):
 
 FLAGS = ["CAMERA_BACKEND", "MODEL_PATH", "API_ENABLED", "SOS_DRY_RUN", "OCR_ENABLED", "FACE_RECOGNITION",
          "DEPTH_ESTIMATION", "SCENE_VLM_ENABLED", "COLOR_DETECTION", "CURRENCY_DETECTION",
-         "EMOTION_DETECTION", "TTS_ALLOW_CLOUD"]
+         "EMOTION_DETECTION", "TTS_ALLOW_CLOUD", "API_HOST"]
 
 
 def edition_config(root, profile):
@@ -997,3 +997,25 @@ def test_preinstall_checks_are_read_only(root):
         if "apt-get " in line:
             assert "apt-get -s " in line, line          # simulations only
     assert "PYTHONDONTWRITEBYTECODE=1" in text
+
+
+# ── Roadmap 2.3: the phone reaches the Pi; pairing without showing the token ────
+
+def test_pi_editions_serve_the_phone_on_the_lan(root):
+    for edition in ("basira-core", "basira-full"):
+        assert edition_config(root, edition)["API_HOST"] == "lan"
+
+
+@needs_bash
+def test_pair_phone_wrapper_loads_the_pi_env_file(root):
+    path = root / "scripts/deploy/pair_phone.sh"
+    assert subprocess.run([BASH, "-n", str(path)], capture_output=True).returncode == 0
+    assert b"\r\n" not in path.read_bytes()
+    text = path.read_text(encoding="utf-8")
+    assert 'BASIRA_ENV_FILE="$BASE/.env"' in text and "basira.tools.pair" in text
+    assert "API_TOKEN" not in text                 # the wrapper never reads or prints the token
+
+
+def test_verify_checks_the_api_on_the_wifi_address(root):
+    text = (root / "scripts/deploy/verify_pi.sh").read_text(encoding="utf-8")
+    assert "hostname -I" in text and "API answers on the Wi-Fi address" in text

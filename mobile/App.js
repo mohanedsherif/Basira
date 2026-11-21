@@ -10,6 +10,7 @@ import {
   describeSosStatus,
   newRequestId,
   normaliseBaseUrl,
+  pairWithCode,
 } from './src/api';
 
 const POLL_MS = 2000;
@@ -31,10 +32,14 @@ function ControlButton({ label, hint, onPress }) {
   );
 }
 
-function ConnectionForm({ address, token, onChangeAddress, onChangeToken, onConnect, error }) {
+function ConnectionForm({ address, code, token, onChangeAddress, onChangeCode, onChangeToken, onConnect, error }) {
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Connect to the glasses</Text>
+      <Text style={styles.detectionDetail}>
+        On the glasses run pair_phone.sh, then enter the address and the 6-digit code it shows.
+        Use a home network or your phone's hotspot only.
+      </Text>
       <TextInput
         accessibilityLabel="Glasses address"
         autoCapitalize="none"
@@ -46,11 +51,21 @@ function ConnectionForm({ address, token, onChangeAddress, onChangeToken, onConn
         value={address}
       />
       <TextInput
-        accessibilityLabel="API token"
+        accessibilityLabel="Pairing code"
+        keyboardType="number-pad"
+        maxLength={7}
+        onChangeText={onChangeCode}
+        placeholder="Pairing code (6 digits)"
+        placeholderTextColor="#9eb2bf"
+        style={styles.input}
+        value={code}
+      />
+      <TextInput
+        accessibilityLabel="API token, only if you have no pairing code"
         autoCapitalize="none"
         autoCorrect={false}
         onChangeText={onChangeToken}
-        placeholder="API token"
+        placeholder="Or the API token"
         placeholderTextColor="#9eb2bf"
         secureTextEntry
         style={styles.input}
@@ -65,6 +80,7 @@ function ConnectionForm({ address, token, onChangeAddress, onChangeToken, onConn
 function Screen() {
   const [address, setAddress] = useState('');
   const [token, setToken] = useState('');
+  const [code, setCode] = useState('');
   const [connection, setConnection] = useState(null);
   const [online, setOnline] = useState(false);
   const [error, setError] = useState('');
@@ -96,21 +112,29 @@ function Screen() {
   }, []);
 
   const connect = useCallback(async () => {
-    const baseUrl = normaliseBaseUrl(address);
-    if (!baseUrl || !token) {
-      setError('Enter the address and the API token.');
-      return;
-    }
     try {
-      await createClient({ baseUrl, token }).status();
+      let next;
+      if (code.trim()) {
+        next = await pairWithCode({ address, code });
+      } else {
+        const baseUrl = normaliseBaseUrl(address);
+        if (!baseUrl || !token) {
+          setError('Enter the address and the pairing code from the glasses.');
+          return;
+        }
+        next = { baseUrl, token };
+      }
+      await createClient(next).status();
       await SecureStore.setItemAsync('basira.address', address.trim());
-      await SecureStore.setItemAsync('basira.token', token);
+      await SecureStore.setItemAsync('basira.token', next.token);
+      setCode('');
+      setToken(next.token);
       setError('');
-      setConnection({ baseUrl, token });
+      setConnection(next);
     } catch (e) {
       setError(e.status === 401 ? 'The API token was rejected.' : e.message);
     }
-  }, [address, token]);
+  }, [address, code, token]);
 
   useEffect(() => {
     if (!client) return undefined;
@@ -201,8 +225,10 @@ function Screen() {
         {!client || (!online && error) ? (
           <ConnectionForm
             address={address}
+            code={code}
             error={error}
             onChangeAddress={setAddress}
+            onChangeCode={setCode}
             onChangeToken={setToken}
             onConnect={connect}
             token={token}

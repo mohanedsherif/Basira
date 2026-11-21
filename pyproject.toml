@@ -26,6 +26,7 @@ cloud-tts = ["edge-tts", "gTTS"]
 basira = "basira.app:main"
 basira-calibrate = "basira.tools.calibrate:main"
 basira-register-face = "basira.tools.register_face:main"
+basira-pair = "basira.tools.pair:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,11 +1,23 @@
 """
 api/server.py — Local control API for the mobile app. Standard library only.
 
-Every route except /health needs "Authorization: Bearer <BASIRA_API_TOKEN>". This is plain
-HTTP, meant for the private network between the phone and the glasses; it must not be
-exposed to the internet.
+Every route except /health and /pair needs "Authorization: Bearer <BASIRA_API_TOKEN>". Only
+clients with a private, loopback or link-local address are served at all (403 otherwise),
+whatever address the server is bound to.
+
+This is plain HTTP, meant for the private network between the phone and the glasses. Anyone
+on that network who can read the traffic can read the token (and so mute the glasses, change
+the threshold or raise an SOS). Use it on a home or phone-hotspot network, never on public
+Wi-Fi, and never forward the port to the internet.
+
+Pairing a phone without typing the token: `basira-pair` on the Pi (or an already paired
+client) calls POST /pairing/start and gets a 6-digit PIN, valid for API_PAIRING_SECONDS. The
+phone sends it to POST /pair and receives the token. A PIN works once, and
+PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token is logged.
 
     GET  /health                 liveness, no auth, reveals nothing
+    POST /pairing/start          (auth) open a pairing window: {"pin", "expires_in"}
+    POST /pair                   {"pin"} -> {"token"} while a window is open, no auth
     GET  /status                 camera, detector, voice and SOS state
     GET  /detections             current boxes and recent spoken alerts
     POST /commands/<name>        read | summary | describe | mute
@@ -19,9 +31,12 @@ exposed to the internet.
 """
 
 import hmac
+import ipaddress
 import json
 import re
+import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -29,6 +44,62 @@ from ..config import Config
 
 MAX_BODY_BYTES = 64 * 1024
 FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+PIN_FORMAT = re.compile(r"^\d{6}$")
+PAIRING_MAX_ATTEMPTS = 5
+
+
+def client_allowed(address):
+    """Private, loopback and link-local clients only: the phone on the same Wi-Fi, never the
+    internet. Carrier-grade NAT space (100.64/10) is not private and is refused."""
+    try:
+        ip = ipaddress.ip_address(str(address).split("%", 1)[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_link_local or ip.is_private
+
+
+def bind_address(host):
+    """BASIRA_API_HOST to a socket address: "lan" listens on every interface (clients are
+    still filtered by client_allowed); empty or "localhost" means this machine only."""
+    host = str(host or "").strip().lower()
+    if host == "lan":
+        return "0.0.0.0"
+    if host in ("", "localhost"):
+        return "127.0.0.1"
+    return host
+
+
+class Pairing:
+    """One short pairing window at a time. Thread-safe; holds no secret beyond the PIN."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pin = None
+        self._expires = 0.0
+        self._attempts = 0
+
+    def start(self):
+        with self._lock:
+            self._pin = f"{secrets.randbelow(10**6):06d}"
+            self._expires = time.monotonic() + Config.API_PAIRING_SECONDS
+            self._attempts = 0
+            return self._pin, Config.API_PAIRING_SECONDS
+
+    def claim(self, pin):
+        """'ok', 'closed' (no window, expired, used or locked) or 'wrong'."""
+        with self._lock:
+            if self._pin is None or time.monotonic() > self._expires:
+                self._pin = None
+                return "closed"
+            if hmac.compare_digest(self._pin.encode(), pin.encode()):
+                self._pin = None                  # one phone per PIN
+                return "ok"
+            self._attempts += 1
+            if self._attempts >= PAIRING_MAX_ATTEMPTS:
+                self._pin = None
+            return "wrong"
 
 
 class ApiError(Exception):
@@ -89,8 +160,12 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method):
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
         try:
+            if not client_allowed(self.client_address[0]):
+                return self._reply(403, {"error": "private network clients only"})
             if method == "GET" and path == "/health":
                 return self._reply(200, {"ok": True})
+            if method == "POST" and path == "/pair":
+                return self._reply(200, self._pair(self._read_json()))
             if not self._authorised():
                 return self._reply(401, {"error": "unauthorized"})
             result = self._route(method, path)
@@ -111,11 +186,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._command(parts[1])
         if method == "POST" and path == "/settings":
             return self._settings(self._read_json())
+        if method == "POST" and path == "/pairing/start":
+            pin, seconds = self.server.pairing.start()
+            print(f"[API] Pairing window open for {seconds:g} s")     # never the PIN
+            return {"pin": pin, "expires_in": seconds}
         if parts[0] == "sos":
             return self._sos(method, parts[1:])
         if parts[0] == "faces":
             return self._faces(method, parts[1:])
         raise ApiError(404, "not found")
+
+    def _pair(self, body):
+        pin = body.get("pin")
+        if not isinstance(pin, str) or not PIN_FORMAT.fullmatch(pin):
+            raise ApiError(400, "pin must be 6 digits")
+        outcome = self.server.pairing.claim(pin)
+        if outcome == "closed":
+            raise ApiError(409, "pairing is not open; run basira-pair on the glasses")
+        if outcome == "wrong":
+            raise ApiError(403, "wrong pairing code")
+        print("[API] A phone was paired")
+        return {"token": self.server.token}
 
     def _command(self, name):
         commands = {
@@ -198,10 +289,11 @@ class Handler(BaseHTTPRequestHandler):
 class ApiServer:
     def __init__(self, controller, host=None, port=None, token=None):
         self._server = ThreadingHTTPServer(
-            (host or Config.API_HOST, Config.API_PORT if port is None else port), Handler)
+            (bind_address(host or Config.API_HOST), Config.API_PORT if port is None else port), Handler)
         self._server.daemon_threads = True
         self._server.controller = controller
         self._server.token = Config.API_TOKEN if token is None else token
+        self._server.pairing = Pairing()
         self._thread = None
 
     @property

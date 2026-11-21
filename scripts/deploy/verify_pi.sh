@@ -152,6 +152,14 @@ cat "$OUT/last.log"
 if systemctl is-enabled basira.service >/dev/null 2>&1; then
     check "Service is running" systemctl is-active --quiet basira.service
     check "API answers" bash -c "curl -fsS --max-time 3 http://127.0.0.1:\${BASIRA_API_PORT:-8765}/health"
+    # What the phone uses. Fails when the API only listens on 127.0.0.1 (BASIRA_API_HOST).
+    LAN_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+    if [ -n "$LAN_IP" ]; then
+        check "API answers on the Wi-Fi address ($LAN_IP)" \
+            bash -c "curl -fsS --max-time 3 http://$LAN_IP:\${BASIRA_API_PORT:-8765}/health"
+    else
+        skip "API on the Wi-Fi address (no network address)"
+    fi
 else
     skip "systemd service is not installed"
 fi

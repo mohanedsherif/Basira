@@ -8,6 +8,7 @@ import {
   createClient,
   describeSosStatus,
   normaliseBaseUrl,
+  pairWithCode,
 } from '../src/api.js';
 
 function reply(status, body) {
@@ -94,4 +95,36 @@ test('no SOS wording claims delivery', () => {
   assert.match(describeSosStatus('accepted'), /cannot confirm/);
   assert.match(describeSosStatus('unknown'), /may or may not/);
   assert.match(describeSosStatus('dry_run'), /nothing was sent/i);
+});
+
+// ── Roadmap 2.3: pairing with the 6-digit code from pair_phone.sh ──
+
+test('pairing sends the code without any token and returns the connection', async () => {
+  let seen;
+  const connection = await pairWithCode({
+    address: '192.168.100.20',
+    code: ' 123 456 ',
+    fetchImpl: async (url, options) => {
+      seen = { url, options };
+      return reply(200, { token: 'from-the-glasses' });
+    },
+  });
+  assert.equal(seen.url, 'http://192.168.100.20:8765/pair');
+  assert.equal(seen.options.method, 'POST');
+  assert.equal(seen.options.headers.Authorization, undefined);
+  assert.deepEqual(JSON.parse(seen.options.body), { pin: '123456' });
+  assert.deepEqual(connection, { baseUrl: 'http://192.168.100.20:8765', token: 'from-the-glasses' });
+});
+
+test('a malformed code or address never reaches the network', async () => {
+  const fetchImpl = async () => assert.fail('no request expected');
+  await assert.rejects(pairWithCode({ address: '192.168.1.2', code: '12345', fetchImpl }), /6 digits/);
+  await assert.rejects(pairWithCode({ address: ' ', code: '123456', fetchImpl }), /address/);
+});
+
+test('pairing errors are explained', async () => {
+  const answer = (status) => async () => reply(status, { error: 'x' });
+  await assert.rejects(pairWithCode({ address: 'pi', code: '123456', fetchImpl: answer(403) }), /Wrong pairing code/);
+  await assert.rejects(pairWithCode({ address: 'pi', code: '123456', fetchImpl: answer(409) }), /pair_phone\.sh/);
+  await assert.rejects(pairWithCode({ address: 'pi', code: '123456', fetchImpl: answer(500) }), /x/);
 });

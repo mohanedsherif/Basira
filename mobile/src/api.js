@@ -38,37 +38,62 @@ export function newRequestId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 5000 }) {
-  async function request(method, path, body) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response;
-    try {
-      response = await fetchImpl(`${baseUrl}${path}`, {
-        method,
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      throw new ApiError(error.name === 'AbortError' ? 'The glasses did not answer in time' : 'Cannot reach the glasses', 0);
-    } finally {
-      clearTimeout(timer);
-    }
-    let payload = {};
-    try {
-      payload = await response.json();
-    } catch {
-      // An empty or non-JSON body is handled by the status check below.
-    }
-    if (!response.ok) {
-      throw new ApiError(payload.error ?? `Request failed (${response.status})`, response.status);
-    }
-    return payload;
+async function send({ baseUrl, token, fetchImpl, timeoutMs }, method, path, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let response;
+  try {
+    response = await fetchImpl(`${baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    throw new ApiError(error.name === 'AbortError' ? 'The glasses did not answer in time' : 'Cannot reach the glasses', 0);
+  } finally {
+    clearTimeout(timer);
   }
+  let payload = {};
+  try {
+    payload = await response.json();
+  } catch {
+    // An empty or non-JSON body is handled by the status check below.
+  }
+  if (!response.ok) {
+    throw new ApiError(payload.error ?? `Request failed (${response.status})`, response.status);
+  }
+  return payload;
+}
+
+// Exchange the 6-digit code printed by scripts/deploy/pair_phone.sh on the glasses for the API
+// token. Returns { baseUrl, token } to keep in secure storage. No token is needed to call it.
+export async function pairWithCode({ address, code, fetchImpl = fetch, timeoutMs = 5000 }) {
+  const baseUrl = normaliseBaseUrl(address ?? '');
+  const pin = String(code ?? '').replace(/\s+/g, '');
+  if (!baseUrl) throw new ApiError('Enter the glasses address.', 0);
+  if (!/^\d{6}$/.test(pin)) throw new ApiError('The pairing code has 6 digits.', 0);
+  try {
+    const { token } = await send({ baseUrl, fetchImpl, timeoutMs }, 'POST', '/pair', { pin });
+    return { baseUrl, token };
+  } catch (error) {
+    if (error.status === 403) throw new ApiError('Wrong pairing code. Check it and try again.', 403);
+    if (error.status === 409) {
+      throw new ApiError('Pairing is not open, or the code was used or expired. Run pair_phone.sh on the glasses and use the new code.', 409);
+    }
+    throw error;
+  }
+}
+
+export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 5000 }) {
+  const request = (method, path, body) => send({ baseUrl, token, fetchImpl, timeoutMs }, method, path, body);
 
   return {
     health: () => request('GET', '/health'),
+    // Opens a pairing window for another phone; answers { pin, expires_in }.
+    startPairing: () => request('POST', '/pairing/start'),
     status: () => request('GET', '/status'),
     detections: () => request('GET', '/detections'),
     command: (name) => request('POST', `/commands/${name}`),

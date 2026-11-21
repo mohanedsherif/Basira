@@ -280,3 +280,120 @@ def test_internal_errors_do_not_leak_details(api, monkeypatch):
     monkeypatch.setattr(controller, "status", lambda: 1 / 0)
     r = s.get(f"{base}/status")
     assert r.status_code == 500 and r.json() == {"error": "internal error"}
+
+
+# ── Roadmap 2.3: phone access on a private network, and pairing ─────────────────
+
+from basira.api import server as server_module  # noqa: E402
+
+
+@pytest.mark.parametrize("address, allowed", [
+    ("127.0.0.1", True), ("::1", True),
+    ("192.168.100.20", True), ("10.0.0.7", True), ("172.20.1.1", True),
+    ("fe80::1", True), ("fd12:3456::1", True), ("::ffff:192.168.1.5", True),
+    ("8.8.8.8", False), ("100.64.1.1", False), ("2001:4860::8888", False), ("::ffff:8.8.8.8", False),
+    ("not an address", False),
+])
+def test_only_private_network_clients_are_allowed(address, allowed):
+    assert server_module.client_allowed(address) is allowed
+
+
+def test_public_clients_are_refused_even_with_the_token(api, monkeypatch):
+    base, s, _ = api
+    monkeypatch.setattr(server_module, "client_allowed", lambda address: False)
+    assert requests.get(f"{base}/health").status_code == 403
+    assert s.get(f"{base}/status").status_code == 403
+    assert requests.post(f"{base}/pair", json={"pin": "123456"}).status_code == 403
+
+
+@pytest.mark.parametrize("host, bound", [("lan", "0.0.0.0"), ("127.0.0.1", "127.0.0.1"), ("", "127.0.0.1")])
+def test_lan_mode_binds_every_interface(host, bound):
+    assert server_module.bind_address(host) == bound
+
+
+def test_config_accepts_lan_and_addresses_only(monkeypatch):
+    for value, ok in (("lan", True), ("127.0.0.1", True), ("0.0.0.0", True), ("192.168.1.9", True),
+                      ("everywhere", False)):
+        monkeypatch.setattr(Config, "API_HOST", value)
+        problems = [p for p in Config.validate() if "BASIRA_API_HOST" in p]
+        assert (problems == []) is ok, (value, problems)
+
+
+def start_pairing(base, s):
+    r = s.post(f"{base}/pairing/start")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_pairing_needs_the_token_to_open(api):
+    base, _, _ = api
+    assert requests.post(f"{base}/pairing/start").status_code == 401
+
+
+def test_pairing_with_the_right_pin_gives_the_token_once(api):
+    base, s, _ = api
+    opened = start_pairing(base, s)
+    assert len(opened["pin"]) == 6 and opened["pin"].isdigit() and opened["expires_in"] > 0
+    assert "token" not in opened
+    r = requests.post(f"{base}/pair", json={"pin": opened["pin"]})
+    assert r.status_code == 200 and r.json() == {"token": TOKEN}
+    assert requests.post(f"{base}/pair", json={"pin": opened["pin"]}).status_code == 409   # one phone per PIN
+
+
+def test_pairing_is_closed_unless_opened(api):
+    base, _, _ = api
+    assert requests.post(f"{base}/pair", json={"pin": "123456"}).status_code == 409
+
+
+def test_wrong_pins_close_the_window(api):
+    base, s, _ = api
+    opened = start_pairing(base, s)
+    wrong = "000000" if opened["pin"] != "000000" else "111111"
+    for _ in range(server_module.PAIRING_MAX_ATTEMPTS):
+        assert requests.post(f"{base}/pair", json={"pin": wrong}).status_code == 403
+    assert requests.post(f"{base}/pair", json={"pin": opened["pin"]}).status_code == 409
+
+
+def test_pairing_window_expires(api, monkeypatch):
+    base, s, _ = api
+    monkeypatch.setattr(Config, "API_PAIRING_SECONDS", 0.2)
+    opened = start_pairing(base, s)
+    import time
+    time.sleep(0.3)
+    assert requests.post(f"{base}/pair", json={"pin": opened["pin"]}).status_code == 409
+
+
+@pytest.mark.parametrize("body", [{}, {"pin": 123456}, {"pin": "12345"}, {"pin": "abcdef"}])
+def test_malformed_pins_are_rejected(api, body):
+    base, s, _ = api
+    start_pairing(base, s)
+    assert requests.post(f"{base}/pair", json=body).status_code == 400
+
+
+def test_pairing_never_logs_the_pin_or_the_token(api, capsys):
+    base, s, _ = api
+    opened = start_pairing(base, s)
+    requests.post(f"{base}/pair", json={"pin": opened["pin"]})
+    out = capsys.readouterr()
+    assert TOKEN not in out.out + out.err and opened["pin"] not in out.out + out.err
+
+
+def test_pair_tool_prints_the_pin_and_address_but_never_the_token(api, monkeypatch, capsys):
+    from basira.tools import pair
+    base, _, _ = api
+    monkeypatch.setattr(Config, "API_TOKEN", TOKEN)
+    monkeypatch.setattr(Config, "API_PORT", int(base.rsplit(":", 1)[1]))
+    monkeypatch.setattr(pair, "lan_addresses", lambda: ["192.168.100.20"])
+    assert pair.main([]) == 0
+    out = capsys.readouterr().out
+    assert "192.168.100.20" in out and TOKEN not in out
+    pin = next(word for word in out.split() if len(word) == 6 and word.isdigit())
+    assert requests.post(f"{base}/pair", json={"pin": pin}).json() == {"token": TOKEN}
+
+
+def test_pair_tool_explains_when_the_service_is_not_running(monkeypatch, capsys):
+    from basira.tools import pair
+    monkeypatch.setattr(Config, "API_TOKEN", TOKEN)
+    monkeypatch.setattr(Config, "API_PORT", 9)          # nothing listens on the discard port
+    assert pair.main([]) == 1
+    assert "not running" in capsys.readouterr().out

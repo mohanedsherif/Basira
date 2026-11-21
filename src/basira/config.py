@@ -314,9 +314,13 @@ class Config:
 
     # ── Local control API (mobile app, buttons) ───────
     API_ENABLED = _env_bool("BASIRA_API_ENABLED", False)
-    API_HOST    = os.getenv("BASIRA_API_HOST", "127.0.0.1")   # 0.0.0.0 to reach it from the phone
+    # 127.0.0.1: this machine only. "lan": every interface, but only clients with a private,
+    # loopback or link-local address are served (the phone on the same Wi-Fi). Plain HTTP:
+    # for a trusted private network only, never forwarded to the internet.
+    API_HOST    = os.getenv("BASIRA_API_HOST", "127.0.0.1")
     API_PORT    = _env_int("BASIRA_API_PORT", 8765)
-    API_TOKEN   = os.getenv("BASIRA_API_TOKEN", "")           # required on every request except /health
+    API_TOKEN   = os.getenv("BASIRA_API_TOKEN", "")           # required on every request except /health, /pair
+    API_PAIRING_SECONDS = _env_float("BASIRA_API_PAIRING_SECONDS", 120.0)   # PIN pairing window
 
     # ── SOS ───────────────────────────────────────────
     # Dry run records the alert but sends nothing. Real sends need all three of: dry run
@@ -391,6 +395,12 @@ class Config:
             problems.append("BASIRA_CAMERA_BACKEND=images needs BASIRA_CAMERA_SOURCE")
         if cls.CAMERA_WIDTH < 32 or cls.CAMERA_HEIGHT < 32 or cls.CAMERA_FPS < 1:
             problems.append("BASIRA_CAMERA_WIDTH/HEIGHT must be >= 32 and BASIRA_CAMERA_FPS >= 1")
+        if str(cls.API_HOST).strip().lower() not in ("", "lan", "localhost"):
+            import ipaddress
+            try:
+                ipaddress.ip_address(str(cls.API_HOST).strip())
+            except ValueError:
+                problems.append(f"BASIRA_API_HOST={cls.API_HOST!r} must be lan, localhost or an IP address")
         if cls.API_ENABLED and not cls.API_TOKEN:
             problems.append("BASIRA_API_ENABLED needs BASIRA_API_TOKEN (see .env.example)")
         if not cls.SOS_DRY_RUN and not (cls.TELEGRAM_BOT_TOKEN and cls.TELEGRAM_CHAT_ID):

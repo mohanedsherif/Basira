@@ -2,7 +2,7 @@
 // Started by tests/test_mobile_contract.py:  node tests/contract.mjs <base url> <token>
 import assert from 'node:assert/strict';
 
-import { TERMINAL_SOS_STATES, createClient, newRequestId } from '../src/api.js';
+import { TERMINAL_SOS_STATES, createClient, newRequestId, pairWithCode } from '../src/api.js';
 
 const [baseUrl, token] = process.argv.slice(2);
 const client = createClient({ baseUrl, token });
@@ -37,6 +37,12 @@ const event = await client.sosEvent(first.event.id);
 assert.ok(event.history.length >= 1);
 
 assert.ok(Array.isArray((await client.faces()).faces));
+
+// Pairing: a paired client opens a window, a new phone exchanges the code for the token.
+const { pin } = await client.startPairing();
+const paired = await pairWithCode({ address: baseUrl, code: pin });
+assert.equal(paired.token, token);
+await assert.rejects(pairWithCode({ address: baseUrl, code: pin }), (e) => e.status === 409);
 
 const wrongToken = createClient({ baseUrl, token: 'wrong' });
 await assert.rejects(wrongToken.status(), (e) => e.status === 401);

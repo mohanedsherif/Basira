@@ -120,9 +120,20 @@ continues rather than starting over. Nothing goes live until every checksum matc
 
 ## Secrets
 
-`setup_pi.sh` creates `~/basira/.env` with a fresh API token. Read it with `grep API_TOKEN ~/basira/.env`
-and enter it in the mobile app. To use the app from a phone, also set `BASIRA_API_HOST=0.0.0.0`.
-The API is plain HTTP for a private network only; do not forward it through your router.
+`setup_pi.sh` creates `~/basira/.env` with a fresh API token. The Pi profiles set
+`BASIRA_API_HOST=lan`: the API listens on the Wi-Fi, and serves only clients with a private,
+loopback or link-local address (403 for anyone else).
+
+To connect the phone, run `bash ~/basira/app/scripts/deploy/pair_phone.sh` on the Pi while the
+service runs. It prints the Pi's address and a 6-digit pairing code; enter both
+in the app, which exchanges the code for the token. The code works once, for two minutes, and five
+wrong codes close it. Neither the code nor the token is written to the journal.
+
+Limits of plain HTTP: anyone on the same network who captures the traffic can read the token, and
+with it mute the glasses, change the detection threshold, delete enrolled faces or raise an SOS.
+Use a home network or the phone's own hotspot, never public Wi-Fi, and never forward port 8765
+through a router. To revoke every paired phone, put a new `BASIRA_API_TOKEN` in `~/basira/.env`
+and restart the service.
 
 SOS stays in dry-run mode, recording alerts and sending nothing, until you turn it on:
 
