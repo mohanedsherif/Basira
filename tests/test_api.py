@@ -397,3 +397,25 @@ def test_pair_tool_explains_when_the_service_is_not_running(monkeypatch, capsys)
     monkeypatch.setattr(Config, "API_PORT", 9)          # nothing listens on the discard port
     assert pair.main([]) == 1
     assert "not running" in capsys.readouterr().out
+
+
+def strict_json(text):
+    """Parse the way JavaScript's JSON.parse does: NaN and Infinity are not JSON."""
+    import json
+
+    def refuse(token):
+        raise ValueError(f"not JSON: {token}")
+    return json.loads(text, parse_constant=refuse)
+
+
+def test_status_is_strict_json_before_any_measurement(api, monkeypatch):
+    """Found by the 2.9 contract test: with no samples yet, latency statistics are NaN, and
+    json.dumps wrote a bare NaN. The app's response.json() then failed, it treated the status
+    as empty, and showed "camera lost" while everything worked."""
+    base, s, controller = api
+    monkeypatch.setattr(controller, "status", lambda: {
+        "voice": {"start_latency_ms": {"median_ms": float("nan"), "fps": float("inf")}},
+        "camera": {"connected": True}})
+    body = strict_json(s.get(f"{base}/status").text)
+    assert body["voice"]["start_latency_ms"] == {"median_ms": None, "fps": None}
+    assert body["camera"]["connected"] is True

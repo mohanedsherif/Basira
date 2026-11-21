@@ -33,6 +33,7 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
 import hmac
 import ipaddress
 import json
+import math
 import re
 import secrets
 import threading
@@ -46,6 +47,17 @@ MAX_BODY_BYTES = 64 * 1024
 FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 PIN_FORMAT = re.compile(r"^\d{6}$")
 PAIRING_MAX_ATTEMPTS = 5
+
+
+def json_safe(value):
+    """NaN and infinities (statistics with no samples yet) become null: strict JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    return value
 
 
 def client_allowed(address):
@@ -128,7 +140,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.controller
 
     def _reply(self, status, body):
-        payload = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+        # allow_nan=False: a bare NaN is not JSON, and the app's JSON parser rejects the whole reply.
+        payload = json.dumps(json_safe(body), ensure_ascii=False, default=str, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
