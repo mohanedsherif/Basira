@@ -72,7 +72,7 @@ def world(tmp_path, root):
     """A tiny project next to an empty sandbox Pi."""
     project = tmp_path / "project"
     (project / "scripts" / "deploy").mkdir(parents=True)
-    for name in ("deploy_pi.sh", "build_release.py"):
+    for name in ("deploy_pi.sh", "build_release.py", "health_gate.sh"):
         shutil.copy(root / "scripts" / "deploy" / name, project / "scripts" / "deploy" / name)
     (project / "src" / "basira").mkdir(parents=True)
     (project / "src" / "basira" / "app.py").write_text("print('v1')\n", encoding="utf-8")
@@ -235,14 +235,16 @@ def test_data_migration_copies_into_an_empty_device(world):
     assert (home / "basira/data/faces/new.npz").read_bytes() == b"from pc"
 
 
-@pytest.mark.parametrize("name", ["deploy_pi.sh", "setup_pi.sh", "verify_pi.sh", "run_pi_validation.sh"])
+@pytest.mark.parametrize("name", ["deploy_pi.sh", "setup_pi.sh", "verify_pi.sh", "run_pi_validation.sh",
+                                  "install_release.sh", "health_gate.sh", "pair_phone.sh"])
 @needs_bash
 def test_shell_syntax(root, name):
     done = subprocess.run([BASH, "-n", f"scripts/deploy/{name}"], cwd=root, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 
 
-@pytest.mark.parametrize("name", ["deploy_pi.sh", "setup_pi.sh", "verify_pi.sh"])
+@pytest.mark.parametrize("name", ["deploy_pi.sh", "setup_pi.sh", "verify_pi.sh", "install_release.sh",
+                                  "health_gate.sh", "pair_phone.sh", "run_pi_validation.sh"])
 def test_scripts_use_unix_line_endings(root, name):
     assert b"\r\n" not in (root / "scripts" / "deploy" / name).read_bytes()
 

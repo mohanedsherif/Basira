@@ -161,6 +161,24 @@ consent of the people enrolled.
 
 ## Rolling back
 
+Both install routes roll back on their own when a new release does not come up healthy:
+`scripts/deploy/health_gate.sh` requires `basira.service` to be active, not restarting, and
+answering `/health` for 20 s (within 90 s; `BASIRA_HEALTH_STABLE`, `BASIRA_HEALTH_TIMEOUT`).
+
+- `deploy_pi.sh`: if the service was running, the new release must pass the gate after the
+  restart. Otherwise it is moved to `~/basira/app.failed`, `app.previous` is restored and
+  restarted, and the deploy exits with status 3.
+- Archive route: after `install_release.sh --install` and `setup_pi.sh --service`, start with
+  `bash ~/basira/release-tool.sh --start`. An unhealthy release is stopped, the newest backup is
+  rolled back and started, and the result is checked again. A first installation has nothing to
+  roll back to, so it stays stopped.
+
+The gate shows the process runs and answers. It does not prove the camera sees or the speaker is
+audible: that is `verify_pi.sh` and the hardware checklist. Rollback restores files, not the venv:
+if `setup_pi.sh --fresh-venv` ran for the failed release, move `~/basira/venv.previous-<date>` back.
+
+By hand:
+
 ```bash
 sudo systemctl stop basira
 mv ~/basira/app ~/basira/app.bad && mv ~/basira/app.previous ~/basira/app

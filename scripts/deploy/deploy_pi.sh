@@ -140,6 +140,10 @@ remote 'set -e
 echo "All files match."
 
 say "Activating the release"
+# If the service was running, the new release must pass health_gate.sh (active, no restarts,
+# /health answering for a while). Otherwise it is set aside as app.failed and the previous
+# app is restored and restarted. Exit status 3 from the remote side means "rolled back".
+set +e
 remote 'set -e
     WAS_ACTIVE=false
     if systemctl is-active --quiet basira 2>/dev/null; then sudo systemctl stop basira; WAS_ACTIVE=true; fi
@@ -147,7 +151,40 @@ remote 'set -e
     [ -d ~/basira/app ] && mv ~/basira/app ~/basira/app.previous
     mv ~/basira/incoming/app ~/basira/app
     ln -sfn ~/basira/models ~/basira/app/models
-    if $WAS_ACTIVE; then sudo systemctl start basira; fi'
+    if [ -f ~/basira/app/scripts/deploy/health_gate.sh ]; then
+        install -m 755 ~/basira/app/scripts/deploy/health_gate.sh ~/basira/health-gate.sh
+    fi
+    if ! $WAS_ACTIVE; then
+        echo "The service was not running; it was left stopped."
+        exit 0
+    fi
+    sudo systemctl start basira || true
+    if bash ~/basira/health-gate.sh; then exit 0; fi
+    echo "The new release is unhealthy: restoring the previous one."
+    sudo systemctl stop basira || true
+    if [ ! -d ~/basira/app.previous ]; then
+        echo "No previous release to restore; the service stays stopped."
+        exit 4
+    fi
+    rm -rf ~/basira/app.failed
+    mv ~/basira/app ~/basira/app.failed
+    mv ~/basira/app.previous ~/basira/app
+    ln -sfn ~/basira/models ~/basira/app/models
+    sudo systemctl start basira || true
+    if bash ~/basira/health-gate.sh; then
+        echo "Previous release restored and healthy. The failed one is in ~/basira/app.failed"
+        exit 3
+    fi
+    sudo systemctl stop basira || true
+    echo "The previous release is not healthy either; the service is stopped."
+    exit 4'
+ACTIVATED=$?
+set -e
+case $ACTIVATED in
+    0) ;;
+    3) echo "DEPLOY FAILED: the new release did not pass the health check and was rolled back."; exit 3 ;;
+    *) echo "DEPLOY FAILED: the service is not running (status $ACTIVATED). Check: journalctl -u basira"; exit 1 ;;
+esac
 
 if $MIGRATE; then
     say "Migrating approved data"

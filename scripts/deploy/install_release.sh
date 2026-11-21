@@ -7,11 +7,14 @@
 #   bash <release>/app/scripts/deploy/install_release.sh --install   # back up, then activate
 #   bash ~/basira/release-tool.sh --rollback [<backup stamp>]          # put the previous app back
 #   bash ~/basira/release-tool.sh --list-backups
+#   bash ~/basira/release-tool.sh --start            # start the service; roll back if unhealthy
 #
 # It never deletes anything. Whatever it replaces is MOVED into ~/basira/backups/<stamp>/ first:
 # the old app folder, every model file whose content changes, the edition marker, and a copy of
 # .env (mode 600). ~/basira/data (faces, SOS database, caches) and ~/basira/venv are not touched.
-# It does not install packages, start services or run setup_pi.sh; it prints those steps.
+# It does not install packages or run setup_pi.sh; it prints those steps. Only --start starts the
+# service: if health_gate.sh then finds it unhealthy, it stops it, rolls back to the newest backup,
+# starts that and checks again.
 set -euo pipefail
 
 BASE="$HOME/basira"
@@ -23,7 +26,8 @@ while [ $# -gt 0 ]; do
         --install) MODE=install ;;
         --rollback) MODE=rollback; ROLLBACK_STAMP=${2:-}; [ -n "$ROLLBACK_STAMP" ] && shift ;;
         --list-backups) MODE=list ;;
-        *) echo "Unknown option $1"; sed -n '2,13p' "$0"; exit 2 ;;
+        --start) MODE=start ;;
+        *) echo "Unknown option $1"; sed -n '2,17p' "$0"; exit 2 ;;
     esac
     shift
 done
@@ -47,16 +51,60 @@ list_backups() {
     done
 }
 
+newest_backup_with_app() {
+    local dir stamp=""
+    for dir in "$BASE"/backups/*/; do
+        [ -d "$dir/app" ] && stamp=$(basename "$dir")
+    done
+    echo "$stamp"
+}
+
 # ── rollback ─────────────────────────────────────────────────────────────────
 if [ "$MODE" = list ]; then list_backups; exit 0; fi
+
+# ── start with a health gate ─────────────────────────────────────────────────
+if [ "$MODE" = start ]; then
+    GATE="$BASE/health-gate.sh"           # copied at install, so it survives a rollback
+    [ -f "$GATE" ] || GATE="$BASE/app/scripts/deploy/health_gate.sh"
+    [ -f "$GATE" ] || fail "no health_gate.sh in $BASE: install a release first"
+    systemctl cat basira.service >/dev/null 2>&1         || fail "basira.service is not installed: run setup_pi.sh --service first"
+    service_active && fail "basira.service is already running; stop it first (sudo systemctl stop basira)"
+    say "Starting basira.service ($(sed -n 's/^source_revision=//p' "$BASE/app/RELEASE" 2>/dev/null))"
+    sudo systemctl start basira.service || true
+    if bash "$GATE"; then
+        printf '%s start healthy
+' "$(date -Is)" >>"$BASE/install-history.log"
+        ok "the service is healthy"
+        exit 0
+    fi
+    warn "the new release is unhealthy: stopping the service"
+    sudo systemctl stop basira.service || true
+    printf '%s start UNHEALTHY
+' "$(date -Is)" >>"$BASE/install-history.log"
+    LAST=$(newest_backup_with_app)
+    if [ -z "$LAST" ]; then
+        echo "First installation: there is no earlier release to roll back to. The service stays stopped."
+        echo "Find the cause with: journalctl -u basira -n 100 --no-pager"
+        exit 1
+    fi
+    say "Rolling back to $LAST and starting it"
+    bash "$0" --rollback "$LAST" || fail "rollback failed; the service stays stopped"
+    sudo systemctl start basira.service || true
+    if bash "$GATE"; then
+        echo "ROLLED BACK: the release from $LAST is running and healthy. The failed release is in"
+        echo "the newest *-before-rollback backup; find its cause with: journalctl -u basira -n 100 --no-pager"
+    else
+        sudo systemctl stop basira.service || true
+        echo "The release from $LAST is not healthy either: the service is stopped."
+    fi
+    exit 1
+fi
 
 if [ "$MODE" = rollback ]; then
     service_active && fail "stop the service first: sudo systemctl stop basira"
     if [ -z "$ROLLBACK_STAMP" ]; then
         # Newest backup that holds an app folder (stamps sort by time; the glob is sorted).
-        for dir in "$BASE"/backups/*/; do
-            [ -d "$dir/app" ] && ROLLBACK_STAMP=$(basename "$dir")
-        done
+        ROLLBACK_STAMP=$(newest_backup_with_app)
     fi
     [ -n "$ROLLBACK_STAMP" ] || fail "no backup with an app folder in $BASE/backups.
        A first installation has nothing to roll back to: stop and disable the service instead."
@@ -221,6 +269,7 @@ ln -sfn "$BASE/models" "$BASE/app/models"
 (cd "$BASE/models" && sha256sum --quiet -c MANIFEST.sha256) || fail "installed models do not match; roll back with: bash $BASE/release-tool.sh --rollback $STAMP"
 ok "installed files match their manifests"
 install -m 755 "$BASE/app/scripts/deploy/install_release.sh" "$BASE/release-tool.sh"
+[ -f "$BASE/app/scripts/deploy/health_gate.sh" ]     && install -m 755 "$BASE/app/scripts/deploy/health_gate.sh" "$BASE/health-gate.sh"
 printf '%s install %s %s backup=%s\n' "$(date -Is)" "$EDITION" "$REVISION" "$STAMP" >>"$BASE/install-history.log"
 rmdir "$BACKUP" 2>/dev/null && echo "(nothing needed backing up)" || true
 
@@ -229,6 +278,9 @@ cat <<EOF
     cd ~/basira/app
     bash scripts/deploy/setup_pi.sh --edition $EDITION            # packages + venv (no service yet)
     bash scripts/deploy/verify_pi.sh
+Once the service is installed (setup_pi.sh --service), start it with a health check that rolls
+back automatically if this release does not come up healthy:
+    bash ~/basira/release-tool.sh --start
 Roll back the files at any time with:
     bash ~/basira/release-tool.sh --rollback
 EOF

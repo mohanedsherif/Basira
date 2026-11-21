@@ -23,7 +23,7 @@ import check_torch
 import pi_locks
 from basira import env as basira_env
 from basira.config import Config
-from test_deployment import BASH, needs_bash, executable, posix, write_fake_models
+from test_deployment import BASH, needs_bash, executable, posix, write_fake_models, world, deploy  # noqa: F401
 
 
 # ── F3: torch / torchvision pairing ───────────────────────────────────────────
@@ -520,18 +520,19 @@ def test_setup_ignores_pip_configuration_files(root):
 
 # ── release archive and install_release.sh (Windows-friendly route, no SSH keys) ──
 
-def git_repo(tmp_path, edition="core", version=b"v1"):
+def git_repo(tmp_path, edition="core", version=b"v1", app_text="x = 1\n"):
     """A committed miniature project, so build_release sees a clean revision."""
     repo = tmp_path / f"repo-{version.decode()}"
     (repo / "src" / "basira").mkdir(parents=True)
-    (repo / "src" / "basira" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "src" / "basira" / "app.py").write_text(app_text, encoding="utf-8")
     (repo / "deployment").mkdir()
     (repo / "deployment" / "requirements-pi-trixie-core.lock").write_text("torch==2.12.1+cpu\n", encoding="utf-8")
     (repo / "deployment" / "requirements-pi-trixie.lock").write_text("torch==2.12.1+cpu\neasyocr==1\n",
                                                                       encoding="utf-8")
     (repo / "scripts" / "deploy").mkdir(parents=True)
-    (repo / "scripts" / "deploy" / "install_release.sh").write_bytes(
-        (Path(__file__).resolve().parents[1] / "scripts/deploy/install_release.sh").read_bytes())
+    for name in ("install_release.sh", "health_gate.sh"):
+        (repo / "scripts" / "deploy" / name).write_bytes(
+            (Path(__file__).resolve().parents[1] / "scripts/deploy" / name).read_bytes())
     write_fake_models(repo / "models", edition, version=version)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false"]
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]):
@@ -592,12 +593,12 @@ def pi_home(tmp_path):
     os_release = tmp_path / "os-release"
     os_release.write_text('PRETTY_NAME="Fake Trixie"\nVERSION_CODENAME=trixie\n', encoding="utf-8")
 
-    def run(script, *args):
-        env = {**os.environ, "HOME": posix(home), "BASIRA_OS_RELEASE": posix(os_release)}
+    def run(script, *args, **extra_env):
+        env = {**os.environ, "HOME": posix(home), "BASIRA_OS_RELEASE": posix(os_release), **extra_env}
         command = f'export PATH="{posix(fake_bin)}:$PATH"; hash -r; bash "{posix(script)}" {" ".join(args)}'
         return subprocess.run([BASH, "-c", command], env=env, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=120)
-    return types.SimpleNamespace(home=home, run=run)
+    return types.SimpleNamespace(home=home, run=run, bin=fake_bin)
 
 
 def extract(tmp_path, archive):
@@ -1019,3 +1020,177 @@ def test_pair_phone_wrapper_loads_the_pi_env_file(root):
 def test_verify_checks_the_api_on_the_wifi_address(root):
     text = (root / "scripts/deploy/verify_pi.sh").read_text(encoding="utf-8")
     assert "hostname -I" in text and "API answers on the Wi-Fi address" in text
+
+
+# ── Roadmap 2.7: health gate and automatic rollback ──────────────────────────
+
+# A scripted systemd + API: the service starts when asked, and /health answers unless the
+# installed app says BROKEN. NRestarts comes from a file a test can change.
+FAKE_SYSTEMCTL = r"""#!/usr/bin/env bash
+args=" $* "
+case "$args" in
+  *" cat "*) [ -f "$HOME/service-installed" ] ;;
+  *" show "*) cat "$HOME/service-restarts" 2>/dev/null || echo 0 ;;
+  *" start "*) touch "$HOME/service-active"; echo start >> "$HOME/systemctl.log" ;;
+  *" stop "*) rm -f "$HOME/service-active"; echo stop >> "$HOME/systemctl.log" ;;
+  *" status "*) echo "fake status" ;;
+  *" is-active "*) [ -f "$HOME/service-active" ] ;;
+  *) exit 0 ;;
+esac
+"""
+FAKE_CURL = r"""#!/usr/bin/env bash
+[ -f "$HOME/service-active" ] || exit 7
+grep -q BROKEN "$HOME/basira/app/src/basira/app.py" 2>/dev/null && exit 22
+[ -f "$HOME/api-down" ] && exit 7
+echo '{"ok": true}'
+"""
+FAST_GATE = {"BASIRA_HEALTH_TIMEOUT": "4", "BASIRA_HEALTH_STABLE": "1"}
+
+
+def scripted_service(bin_dir, home):
+    executable(bin_dir / "systemctl", FAKE_SYSTEMCTL)
+    executable(bin_dir / "curl", FAKE_CURL)
+    executable(bin_dir / "sudo", '#!/usr/bin/env bash\nexec "$@"\n')
+    (home / "service-installed").write_text("", encoding="utf-8")
+
+
+def run_gate(root, bin_dir, home):
+    command = (f'export PATH="{posix(bin_dir)}:$PATH"; hash -r; '
+               f'bash "{posix(root / "scripts/deploy/health_gate.sh")}"')
+    return subprocess.run([BASH, "-c", command], env={**os.environ, "HOME": posix(home), **FAST_GATE},
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+
+
+@pytest.fixture
+def gate_home(tmp_path):
+    home, bin_dir = tmp_path / "h", tmp_path / "gatebin"
+    home.mkdir()
+    bin_dir.mkdir()
+    scripted_service(bin_dir, home)
+    return home, bin_dir
+
+
+@needs_bash
+def test_health_gate_passes_a_stable_service(root, gate_home):
+    home, bin_dir = gate_home
+    (home / "service-active").write_text("", encoding="utf-8")
+    done = run_gate(root, bin_dir, home)
+    assert done.returncode == 0 and "HEALTHY" in done.stdout, done.stdout
+
+
+@pytest.mark.parametrize("state", ["inactive", "api-down"])
+@needs_bash
+def test_health_gate_fails_when_the_service_is_down_or_silent(root, gate_home, state):
+    home, bin_dir = gate_home
+    if state == "api-down":
+        (home / "service-active").write_text("", encoding="utf-8")
+        (home / "api-down").write_text("", encoding="utf-8")
+    done = run_gate(root, bin_dir, home)
+    assert done.returncode == 1 and "UNHEALTHY" in done.stdout, done.stdout
+
+
+@needs_bash
+def test_health_gate_fails_on_a_restart_during_the_check(root, gate_home):
+    """A crash loop can look 'active' at every sample; NRestarts gives it away."""
+    home, bin_dir = gate_home
+    (home / "service-active").write_text("", encoding="utf-8")
+    counter = home / "service-restarts"
+    counter.write_text("0", encoding="utf-8")
+    executable(bin_dir / "curl", f'#!/usr/bin/env bash\necho 1 > "{posix(counter)}"\necho ok\n')
+    done = run_gate(root, bin_dir, home)
+    assert done.returncode == 1 and "restarted" in done.stdout, done.stdout
+
+
+@needs_bash
+def test_install_release_start_keeps_a_healthy_release(tmp_path, pi_home):
+    _, script = extract(tmp_path, build_archive(tmp_path, git_repo(tmp_path))[0])
+    assert pi_home.run(script, "--install").returncode == 0
+    scripted_service(pi_home.bin, pi_home.home)
+    base = pi_home.home / "basira"
+    assert (base / "health-gate.sh").is_file()                 # survives a later rollback
+    done = pi_home.run(base / "release-tool.sh", "--start", **FAST_GATE)
+    assert done.returncode == 0 and "healthy" in done.stdout, done.stdout + done.stderr
+    assert (pi_home.home / "service-active").exists()
+
+
+@needs_bash
+def test_install_release_start_rolls_back_an_unhealthy_release(tmp_path, pi_home):
+    _, good = extract(tmp_path, build_archive(tmp_path, git_repo(tmp_path, version=b"v1"))[0])
+    _, bad = extract(tmp_path, build_archive(
+        tmp_path, git_repo(tmp_path, version=b"v2", app_text="raise SystemExit  # BROKEN\n"))[0])
+    assert pi_home.run(good, "--install").returncode == 0
+    base = pi_home.home / "basira"
+    good_release = (base / "app" / "RELEASE").read_text()
+    assert pi_home.run(bad, "--install").returncode == 0
+    scripted_service(pi_home.bin, pi_home.home)
+    done = pi_home.run(base / "release-tool.sh", "--start", **FAST_GATE)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "ROLLED BACK" in done.stdout
+    assert (base / "app" / "RELEASE").read_text() == good_release
+    assert (pi_home.home / "service-active").exists()            # the good release runs again
+    failed = [d for d in (base / "backups").iterdir() if d.name.endswith("-before-rollback")]
+    assert failed and "BROKEN" in (failed[0] / "app/src/basira/app.py").read_text()
+    log = (base / "install-history.log").read_text()
+    assert "start UNHEALTHY" in log and "rollback" in log
+
+
+@needs_bash
+def test_install_release_start_leaves_a_broken_first_install_stopped(tmp_path, pi_home):
+    _, bad = extract(tmp_path, build_archive(
+        tmp_path, git_repo(tmp_path, app_text="raise SystemExit  # BROKEN\n"))[0])
+    assert pi_home.run(bad, "--install").returncode == 0
+    scripted_service(pi_home.bin, pi_home.home)
+    done = pi_home.run(pi_home.home / "basira" / "release-tool.sh", "--start", **FAST_GATE)
+    assert done.returncode == 1 and "no earlier release" in done.stdout, done.stdout
+    assert not (pi_home.home / "service-active").exists()
+
+
+@needs_bash
+def test_install_release_start_needs_the_service_installed(tmp_path, pi_home):
+    _, script = extract(tmp_path, build_archive(tmp_path, git_repo(tmp_path))[0])
+    assert pi_home.run(script, "--install").returncode == 0
+    done = pi_home.run(pi_home.home / "basira" / "release-tool.sh", "--start", **FAST_GATE)
+    assert done.returncode != 0 and "setup_pi.sh --service" in done.stderr
+
+
+@needs_bash
+def test_deploy_rolls_back_a_release_that_fails_the_health_check(world, monkeypatch):
+    """Roadmap 2.7 / BUG-015: deploy_pi.sh restarted the service on the new release and
+    reported success whether or not it came up."""
+    project, home, _, _, remote_bin = world
+    assert deploy(world).returncode == 0                       # v1, service not running yet
+    scripted_service(remote_bin, home)
+    (home / "service-active").write_text("", encoding="utf-8")
+    for key, value in FAST_GATE.items():
+        monkeypatch.setenv(key, value)
+    (project / "src/basira/app.py").write_text("raise SystemExit  # BROKEN\n", encoding="utf-8")
+    done = deploy(world)
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert "rolled back" in done.stdout
+    assert (home / "basira/app/src/basira/app.py").read_text() == "print('v1')\n"
+    assert "BROKEN" in (home / "basira/app.failed/src/basira/app.py").read_text()
+    assert (home / "service-active").exists()                  # v1 is running again
+
+
+@needs_bash
+def test_deploy_keeps_a_healthy_release(world, monkeypatch):
+    project, home, _, _, remote_bin = world
+    assert deploy(world).returncode == 0
+    scripted_service(remote_bin, home)
+    (home / "service-active").write_text("", encoding="utf-8")
+    for key, value in FAST_GATE.items():
+        monkeypatch.setenv(key, value)
+    (project / "src/basira/app.py").write_text("print('v2')\n", encoding="utf-8")
+    done = deploy(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "HEALTHY" in done.stdout
+    assert (home / "basira/app/src/basira/app.py").read_text() == "print('v2')\n"
+    assert (home / "basira/health-gate.sh").is_file()
+
+
+@needs_bash
+def test_deploy_leaves_a_stopped_service_stopped(world):
+    _, home, *_ = world
+    done = deploy(world)
+    assert done.returncode == 0 and "left stopped" in done.stdout, done.stdout
+    assert not (home / "service-active").exists()
