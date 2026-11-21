@@ -48,6 +48,39 @@ class WritingEngine:
         return True
 
 
+class SlowEngine(WritingEngine):
+    """Synthesis takes `slow` seconds for texts containing a marker; the file carries the text,
+    so a player can tell sentences apart."""
+
+    def __init__(self, slow=None):
+        super().__init__()
+        self.slow = slow or {}
+
+    def synthesize(self, text, lang, path):
+        self.calls.append((text, lang))
+        for marker, seconds in self.slow.items():
+            if marker in text:
+                time.sleep(seconds)
+        with open(path, "wb") as fh:
+            fh.write(b"RIFF" + text.encode("utf-8") + b"0" * 200)
+        return True
+
+
+class TextPlayer(ScriptedPlayer):
+    """Records the sentence in each file and plays sentences containing 'long' for `long` s."""
+
+    def __init__(self, long=0.0):
+        super().__init__()
+        self.long, self.order = long, []
+
+    def play(self, path, should_stop):
+        with open(path, "rb") as fh:
+            text = fh.read()[4:].rstrip(b"0").decode("utf-8")
+        self.order.append(text)
+        self.duration = self.long if "long" in text else 0.0
+        return super().play(path, should_stop)
+
+
 @pytest.fixture
 def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "AUDIO_CACHE_DIR", str(tmp_path))
@@ -336,6 +369,72 @@ def test_mute_never_silences_system_and_sos_messages(engine, phrase):
     engine.mute()
     engine.say(*phrase, "high")
     assert phrase[0] in queued_texts(engine)
+
+
+def test_danger_is_not_delayed_by_a_slow_synthesis(engine):
+    """Roadmap 2.1 / BUG-011: one thread used to synthesise and play, so a danger alert waited
+    for a long OCR line to be synthesised first."""
+    engine._engines = [SlowEngine(slow={"long sign": 1.5})]
+    engine._player = TextPlayer()
+    engine.start()
+    engine.read_aloud("a long sign with many words")
+    time.sleep(0.1)                                   # the long text is being synthesised now
+    engine.say("Danger! Car is very close, stop immediately", None, "danger")
+    assert wait_for(lambda: "Danger! Car is very close, stop immediately" in engine.spoken_log, timeout=0.8)
+    assert "a long sign with many words" not in engine.spoken_log
+    assert wait_for(lambda: "a long sign with many words" in engine.spoken_log, timeout=3)
+
+
+def test_ordinary_speech_waits_while_a_critical_alert_is_synthesised(engine):
+    engine._engines = [SlowEngine(slow={"Danger": 0.4})]
+    engine._player = TextPlayer()
+    engine.start()
+    engine.say("Danger! Bus is very close, stop immediately", None, "danger")
+    time.sleep(0.05)
+    engine.say("Chair, ahead", None, "medium")        # ready long before the danger alert
+    assert wait_for(lambda: len(engine._player.order) == 2, timeout=3)
+    assert engine._player.order == ["Danger! Bus is very close, stop immediately", "Chair, ahead"]
+
+
+def test_critical_alert_interrupts_reading_once_it_is_ready(engine):
+    engine._engines = [SlowEngine(slow={"Danger": 0.3})]
+    engine._player = TextPlayer(long=2.0)
+    engine.start()
+    engine.read_aloud("a long page of text")
+    assert wait_for(lambda: engine._playing_priority == 2.5)
+    engine.say("Danger! Car is very close, stop immediately", None, "danger")
+    assert wait_for(lambda: "Danger! Car is very close, stop immediately" in engine._player.order, timeout=1.5)
+    assert engine._player.interrupted                 # the reading was cut, not finished first
+    assert wait_for(lambda: engine._player.order.count("a long page of text") == 2, timeout=3)
+
+
+def test_synthesis_lanes_keep_working_after_an_engine_error(engine):
+    class Exploding(WritingEngine):
+        def synthesize(self, text, lang, path):
+            if "boom" in text:
+                raise RuntimeError("engine crashed")
+            return super().synthesize(text, lang, path)
+    engine._engines = [Exploding()]
+    engine.start()
+    engine.say("boom", None, "danger")
+    engine.read_aloud("boom page")
+    assert wait_for(lambda: engine.failed_count == 2)
+    engine.say("Danger! Car is very close, stop immediately", None, "danger")
+    engine.read_aloud("a calm page")
+    assert wait_for(lambda: {"Danger! Car is very close, stop immediately", "a calm page"} <= set(engine.spoken_log))
+
+
+def test_queue_cap_counts_alerts_still_being_synthesised(engine):
+    engine._engines = [SlowEngine(slow={"ahead": 0.5})]
+    engine._player = TextPlayer()
+    engine.start()
+    engine.say("Someone is ahead of you", None, "high")
+    engine.say("Dog nearby, ahead", None, "high")
+    time.sleep(0.1)                                   # both are now in synthesis, not queued
+    engine.say("Stop sign, ahead", None, "high")      # over the cap: must still be refused
+    assert wait_for(lambda: len(engine.spoken_log) == 2, timeout=3)
+    time.sleep(0.6)
+    assert "Stop sign, ahead" not in engine.spoken_log
 
 
 def test_sos_confirmation_outlives_a_long_danger_alert(engine, monkeypatch):

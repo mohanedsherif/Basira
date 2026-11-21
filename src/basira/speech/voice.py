@@ -38,16 +38,36 @@ class Speech:
     ttl: float
     persist: bool = False      # reading aloud: survives alerts instead of being dropped
     alt_text: str = None       # English wording if this language cannot be synthesised
+    audio: str = None          # path of ready-to-play audio, once found or synthesised
+    keep: bool = True          # False: a one-off file, deleted after playing
+
+
+URGENT_PRIORITY = PRIORITY_ORDER["high"]   # danger and high are synthesised on their own lane
 
 
 class VoiceEngine:
+    """Playback and synthesis run on separate threads.
+
+    `_queue` holds items to play. The playback thread (`_run`) plays items whose audio is
+    ready (cached, or synthesised already) and never synthesises itself. Anything else goes to
+    a synthesis lane: "urgent" for danger/high, "bulk" for the rest (including long OCR text).
+    A finished item returns to `_queue`. So a danger alert is never stuck behind the synthesis
+    of a long sentence, and while an urgent alert is being synthesised the playback thread
+    does not start lower-priority speech.
+    """
+
     def __init__(self):
         self._queue            = queue.PriorityQueue()
         self._seq              = itertools.count()
-        self._lock             = threading.Lock()   # guards _in_queue and queue rewrites
+        self._lock             = threading.Lock()   # guards _in_queue, counters and queue rewrites
         self._running          = False
         self._thread           = None
-        self._in_queue         = set()
+        self._lanes            = {"urgent": queue.PriorityQueue(), "bulk": queue.PriorityQueue()}
+        self._lane_threads     = []
+        self._synthesising     = 0      # alerts (not readings) inside a synthesis lane
+        self._urgent_pending   = 0      # items in the urgent lane, waiting or in progress
+        self._drain_marks      = deque(maxlen=32)   # (priority, time) of recent drains
+        self._in_queue         = set()  # texts queued, being synthesised or ready to play
         self._muted            = False
         self._playing_priority = 999
         self._interrupt        = threading.Event()
@@ -79,6 +99,13 @@ class VoiceEngine:
 
         self._thread = threading.Thread(target=self._run, daemon=True, name="voice")
         self._thread.start()
+        self._lane_threads = [
+            threading.Thread(target=self._synthesis_worker, args=(lane,), daemon=True,
+                             name=f"voice-synth-{lane}")
+            for lane in self._lanes
+        ]
+        for thread in self._lane_threads:
+            thread.start()
         print("[Voice] Engine started — language:", Config.LANGUAGE,
               "| offline engines:", ", ".join(e.name for e in self._engines) or "none")
 
@@ -89,8 +116,11 @@ class VoiceEngine:
     def stop(self):
         self._running = False
         self._interrupt.set()
-        if self._thread and self._thread is not threading.current_thread():
-            self._thread.join(timeout=3.0)
+        for thread in (self._thread, *self._lane_threads):
+            if thread and thread is not threading.current_thread():
+                # A synthesis lane may be inside an engine call (espeak has a 15 s timeout);
+                # the threads are daemons, so do not hold shutdown hostage to it.
+                thread.join(timeout=3.0 if thread is self._thread else 1.0)
         if self._loop:
             self._loop.call_soon_threadsafe(self._loop.stop)
         self._player.close()
@@ -175,18 +205,45 @@ class VoiceEngine:
     # ── Helpers ───────────────────────────────────────────────
 
     def _enqueue(self, item):
+        """Queue an item unless the same text is already on its way. Returns True if queued."""
         with self._lock:
             if item.text in self._in_queue:
-                return
+                return False
             self._in_queue.add(item.text)
             self._queue.put((item.priority, next(self._seq), item))
+            return True
 
     def _alerts_waiting(self):
+        """Alerts not yet spoken: queued ones and those still being synthesised."""
         with self._lock:
-            return sum(1 for _, _, item in list(self._queue.queue) if not item.persist)
+            return self._synthesising + sum(1 for _, _, item in list(self._queue.queue) if not item.persist)
+
+    def _superseded(self, item):
+        """A more urgent alert was said after this one was queued (it would have been drained
+        had it been in the queue rather than in a synthesis lane at the time)."""
+        return not item.persist and any(item.priority > p and item.queued_at <= t
+                                        for p, t in list(self._drain_marks))
+
+    def _expired(self, item):
+        return time.time() - item.queued_at > item.ttl
+
+    def _discard(self, item):
+        """Forget an item that will not be played, and delete its one-off audio."""
+        with self._lock:
+            self._in_queue.discard(item.text)
+        self._delete_unkept(item)
+
+    @staticmethod
+    def _delete_unkept(item):
+        if item.audio and not item.keep:
+            try:
+                os.remove(item.audio)
+            except OSError:
+                pass
 
     def _drain_lower_priority(self, threshold_p):
         with self._lock:
+            self._drain_marks.append((threshold_p, time.time()))
             kept = []
             while not self._queue.empty():
                 try:
@@ -197,6 +254,7 @@ class VoiceEngine:
                     kept.append(entry)
                 else:
                     self._in_queue.discard(entry[2].text)
+                    self._delete_unkept(entry[2])
             for entry in kept:
                 self._queue.put(entry)
 
@@ -320,6 +378,14 @@ class VoiceEngine:
             if os.path.exists(tmp):
                 os.remove(tmp)
 
+    def _cached_audio(self, text, voice):
+        """Path of audio that already exists for this sentence, or None. Never synthesises."""
+        for path in (self._cache_path(text, voice),
+                     self._offline_cache_path(text, LANG_OF_VOICE.get(voice, "en"))):
+            if os.path.exists(path):
+                return path
+        return None
+
     def _audio_file(self, text, voice):
         """(path, keep) for ready-to-play audio, synthesising it if needed; (None, False) on failure."""
         cloud_path = self._cache_path(text, voice)
@@ -334,6 +400,10 @@ class VoiceEngine:
         offline_path = self._offline_cache_path(text, lang)
         if os.path.exists(offline_path):
             return offline_path, True
+        if not cacheable:
+            # One-off text (OCR, scene): a private file, so two lanes or a cache hit can never
+            # delete each other's audio.
+            offline_path = f"{offline_path}.{next(self._seq)}.wav"
         if self._synthesize(text, lang, offline_path):
             return offline_path, cacheable
         return None, False
@@ -356,52 +426,106 @@ class VoiceEngine:
                 pass
         return result
 
-    def _speak(self, item):
-        if not self._engines and not self._loop:
-            # Simulation: no speech engine by design, so this is not a failure.
-            self.spoken_log.append(item.text)
-            self.spoken_count += 1
-            return
-        path, keep = self._audio_file(item.text, item.voice)
-        if path is None and item.alt_text:
-            path, keep = self._audio_file(item.alt_text, Config.VOICE_EN)
-        if path is None:
-            self.failed_count += 1
-            self.last_error = f"no speech engine could say: {item.text[:40]}"
-            print(f"[Voice] {self.last_error}")
-            return
-
+    def _play_item(self, item):
+        with self._lock:
+            self._in_queue.discard(item.text)
         self.start_latency_ms.append((time.time() - item.queued_at) * 1000)
-        result = self._play(path, item.priority)
+        result = self._play(item.audio, item.priority)
         if result in ("done", "interrupted"):
             self.spoken_count += 1
             self.spoken_log.append(item.text)
         else:
             self.failed_count += 1
             self.last_error = f"playback: {result}"
-        if not keep:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-        if result == "interrupted" and item.persist and self._running:
-            self._enqueue(item)
+        if result == "corrupt":
+            item.audio = None                       # _play deleted it; resynthesise if resumed
+        if result == "interrupted" and item.persist and self._running and self._enqueue(item):
+            return                                  # resumes later with the same audio
+        self._delete_unkept(item)
 
-    # ── Main voice thread ─────────────────────────────────────
+    # ── Synthesis lanes ───────────────────────────────────────
+
+    def _send_to_synthesis(self, item):
+        lane = "urgent" if item.priority <= URGENT_PRIORITY else "bulk"
+        with self._lock:
+            if not item.persist:
+                self._synthesising += 1
+            if lane == "urgent":
+                self._urgent_pending += 1
+        self._lanes[lane].put((item.priority, next(self._seq), item))
+
+    def _synthesis_worker(self, lane):
+        work = self._lanes[lane]
+        while self._running:
+            try:
+                _, _, item = work.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            ready = False
+            try:
+                if self._expired(item) or self._superseded(item):
+                    continue
+                path, keep = self._audio_file(item.text, item.voice)
+                if path is None and item.alt_text:
+                    path, keep = self._audio_file(item.alt_text, Config.VOICE_EN)
+                if path is None:
+                    self.failed_count += 1
+                    self.last_error = f"no speech engine could say: {item.text[:40]}"
+                    print(f"[Voice] {self.last_error}")
+                    continue
+                item.audio, item.keep = path, keep
+                ready = not (self._expired(item) or self._superseded(item))
+            except Exception as e:
+                self.failed_count += 1
+                self.last_error = f"{type(e).__name__}: {e}"
+                print(f"[Voice] Synthesis error ({lane}): {self.last_error}")
+            finally:
+                with self._lock:
+                    if not item.persist:
+                        self._synthesising -= 1
+                    if lane == "urgent":
+                        self._urgent_pending -= 1
+                    if ready:
+                        # Back to the playback queue; the text is still in _in_queue.
+                        self._queue.put((item.priority, next(self._seq), item))
+                if not ready:
+                    self._discard(item)
+            if ready and item.priority < self._playing_priority:
+                self._interrupt.set()               # e.g. a danger alert vs. a reading
+
+    # ── Playback thread ───────────────────────────────────────
 
     def _run(self):
         while self._running:
             try:
-                _, _, item = self._queue.get(timeout=1)
-                with self._lock:
-                    self._in_queue.discard(item.text)
-
-                if time.time() - item.queued_at > item.ttl:
-                    continue
-                self._speak(item)
-
+                entry = self._queue.get(timeout=0.2)
             except queue.Empty:
                 continue
+            item = entry[2]
+            try:
+                if self._expired(item) or self._superseded(item):
+                    self._discard(item)
+                    continue
+                if not self._engines and not self._loop:
+                    # Simulation: no speech engine by design, so this is not a failure.
+                    self._discard(item)
+                    self.spoken_log.append(item.text)
+                    self.spoken_count += 1
+                    continue
+                if item.audio is None:
+                    path = self._cached_audio(item.text, item.voice)
+                    if path is None:
+                        self._send_to_synthesis(item)
+                        continue
+                    item.audio, item.keep = path, True
+                if self._urgent_pending and item.priority > URGENT_PRIORITY:
+                    # A danger/high alert is being synthesised: do not start ordinary speech
+                    # that it would only have to interrupt. Same entry, so the order of
+                    # waiting sentences (lines of a reading) is kept.
+                    self._queue.put(entry)
+                    time.sleep(0.02)
+                    continue
+                self._play_item(item)
             except Exception as e:
                 self.last_error = f"{type(e).__name__}: {e}"
                 print(f"[Voice] Error: {self.last_error}")
