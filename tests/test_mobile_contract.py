@@ -24,6 +24,15 @@ class FullBoxDetector(StubDetector):
 
 
 MOBILE = Path(__file__).resolve().parents[1] / "mobile"
+
+
+def real_voice(tmp_path, monkeypatch):
+    """The real VoiceEngine (not started), so the status fields the app reads are the real ones."""
+    from basira.speech.voice import VoiceEngine
+    monkeypatch.setattr(Config, "AUDIO_CACHE_DIR", str(tmp_path / "audio"))
+    return VoiceEngine()
+
+
 pytestmark = pytest.mark.skipif(NODE is None or not MOBILE.is_dir(), reason="Node.js or mobile/ is not here")
 
 
@@ -38,7 +47,7 @@ def test_mobile_client_against_the_real_server(root, tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "FACE_DATABASE_DIR", tmp_path)
     sos = S.SosService(S.SosStore(tmp_path / "db.sqlite3"), None)
     sos.start()
-    controller = Controller(StubCamera(), FullBoxDetector(), StubVoice(), sos, ocr_reader=StubOcr())
+    controller = Controller(StubCamera(), FullBoxDetector(), real_voice(tmp_path, monkeypatch), sos, ocr_reader=StubOcr())
     server = ApiServer(controller, host="127.0.0.1", port=0, token="contract-token")
     server.start()
     try:

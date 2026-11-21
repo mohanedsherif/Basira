@@ -12,6 +12,7 @@ import {
   normaliseBaseUrl,
   pairWithCode,
 } from './src/api';
+import { audioStatus, canCancelSos, cancelErrorMessage, sosHistoryRows } from './src/status';
 
 const POLL_MS = 2000;
 const LANGUAGES = ['en', 'ar', 'both'];
@@ -90,6 +91,8 @@ function Screen() {
   const [faces, setFaces] = useState([]);
   const [sosEvent, setSosEvent] = useState(null);
   const [sosBusy, setSosBusy] = useState(false);
+  const [sosEvents, setSosEvents] = useState([]);
+  const [sosNotice, setSosNotice] = useState('');
   const pendingRequest = useRef(null);
 
   const client = useMemo(
@@ -142,11 +145,14 @@ function Screen() {
 
     async function poll() {
       try {
-        const [nextStatus, nextDetections] = await Promise.all([client.status(), client.detections()]);
+        const [nextStatus, nextDetections, nextSos] = await Promise.all([
+          client.status(), client.detections(), client.sosList(),
+        ]);
         if (stopped) return;
         setStatus(nextStatus);
         setBoxes(nextDetections.boxes);
         setAlerts(nextDetections.alerts);
+        setSosEvents(nextSos.events);
         setOnline(true);
         setError('');
       } catch (e) {
@@ -181,9 +187,25 @@ function Screen() {
     [],
   );
 
+  const cancelSos = useCallback(async (id) => {
+    if (!client) return;
+    try {
+      const event = await client.sosCancel(id);
+      setSosEvents((current) => current.map((e) => (e.id === id ? event : e)));
+      if (sosEvent?.id === id) setSosEvent(event);
+      setSosNotice('Alert cancelled. Nothing more will be sent for it.');
+    } catch (e) {
+      setSosNotice(cancelErrorMessage(e));
+      client.sosEvent(id).then((event) => {           // show what really happened
+        if (sosEvent?.id === id) setSosEvent(event);
+      }).catch(() => {});
+    }
+  }, [client, sosEvent]);
+
   const sendSos = useCallback(async () => {
     if (!client) return;
     setSosBusy(true);
+    setSosNotice('');
     pendingRequest.current = pendingRequest.current ?? newRequestId();
     try {
       const body = await client.sos({ requestId: pendingRequest.current, message: 'Sent from the mobile app' });
@@ -203,6 +225,8 @@ function Screen() {
   const latest = alerts[alerts.length - 1];
   const cameraOk = status?.camera?.connected;
   const detectionOk = status?.detector?.detection_state === 'ACTIVE';
+  const audio = audioStatus(status);
+  const history = sosHistoryRows(sosEvents);
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -242,6 +266,15 @@ function Screen() {
           </Text>
           {online && !cameraOk ? <Text style={styles.warningText}>Camera lost: obstacle warnings have stopped.</Text> : null}
           {online && !detectionOk ? <Text style={styles.warningText}>Obstacle detection is not working.</Text> : null}
+          {online ? (
+            <View
+              accessibilityLabel={`Voice: ${audio.text}`}
+              accessibilityLiveRegion="polite"
+              style={[styles.audioBanner, styles[audio.level === 'ok' ? 'safe' : audio.level]]}
+            >
+              <Text style={styles.audioText}>{audio.text}</Text>
+            </View>
+          ) : null}
           <TouchableOpacity
             accessibilityHint="Press and hold to send an emergency alert"
             accessibilityLabel="Send SOS alert"
@@ -258,7 +291,30 @@ function Screen() {
               {describeSosStatus(sosEvent.status)}
             </Text>
           ) : null}
+          {canCancelSos(sosEvent) ? (
+            <ControlButton
+              hint="Withdraws the alert before it is sent. Not possible once sending has started."
+              label="Cancel this alert"
+              onPress={() => cancelSos(sosEvent.id)}
+            />
+          ) : null}
+          {sosNotice ? <Text accessibilityLiveRegion="assertive" style={styles.heroText}>{sosNotice}</Text> : null}
         </View>
+
+        {history.length ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>SOS history</Text>
+            {history.map((row) => (
+              <View key={row.id} accessibilityLabel={`${row.when}, from ${row.source}: ${row.text}`} style={styles.historyRow}>
+                <Text style={styles.detectionLabel}>{row.when}</Text>
+                <Text style={styles.detectionDetail}>From {row.source}. {row.text}</Text>
+                {row.cancellable ? (
+                  <ControlButton hint="Withdraws this alert before it is sent" label="Cancel" onPress={() => cancelSos(row.id)} />
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Live detections</Text>
@@ -408,6 +464,24 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     marginBottom: 12,
+  },
+  audioBanner: {
+    borderRadius: 8,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  audioText: {
+    color: '#101820',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  historyRow: {
+    backgroundColor: '#17242d',
+    borderRadius: 8,
+    gap: 6,
+    marginBottom: 10,
+    padding: 14,
   },
   errorText: {
     color: '#f85f5f',

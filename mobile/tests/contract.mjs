@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { TERMINAL_SOS_STATES, createClient, newRequestId, pairWithCode } from '../src/api.js';
+import { audioStatus, canCancelSos, sosHistoryRows } from '../src/status.js';
 
 const [baseUrl, token] = process.argv.slice(2);
 const client = createClient({ baseUrl, token });
@@ -35,6 +36,19 @@ assert.equal(repeat.created, false);
 assert.equal(repeat.event.id, first.event.id);
 const event = await client.sosEvent(first.event.id);
 assert.ok(event.history.length >= 1);
+
+// Roadmap 2.9: history and cancel, as the app uses them.
+const { events } = await client.sosList();
+const rows = sosHistoryRows(events);
+assert.ok(rows.some((row) => row.id === first.event.id && row.status === first.event.status));
+assert.equal(canCancelSos(first.event), false, 'a dry-run alert has already ended');
+await assert.rejects(client.sosCancel(first.event.id), (e) => e.status === 409);
+
+// Voice fields the app's audio/mute banner reads, from the real voice engine.
+for (const field of ['running', 'muted', 'audio_output_ok', 'spoken', 'failed']) {
+  assert.ok(field in status.voice, `status.voice.${field} is missing`);
+}
+assert.ok(['ok', 'warning', 'danger'].includes(audioStatus(status).level));
 
 assert.ok(Array.isArray((await client.faces()).faces));
 
