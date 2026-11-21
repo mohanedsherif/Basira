@@ -261,3 +261,62 @@ def test_real_csi_camera_delivers_frames():
         assert camera.get_latest(copy=False)[0].shape[2] == 3
     finally:
         camera.stop()
+
+
+# ── genuine capture failures are counted apart from frames skipped on purpose ──
+
+class ScriptedCamera(cam.CaptureCamera):
+    """_read answers from a script: an array is a frame, None a failed capture, an exception
+    a broken device. When the script runs out the recording is over."""
+
+    def __init__(self, reads, opens=()):
+        super().__init__("scripted")
+        self.reads, self.opens = list(reads), list(opens)
+
+    def _open(self):
+        if self.opens:
+            raise self.opens.pop(0)
+
+    def _read(self):
+        if not self.reads:
+            self.finished = True
+            return None
+        item = self.reads.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+FRAME = np.zeros((4, 4, 3), np.uint8)
+
+
+def test_failed_reads_are_counted_and_the_end_of_a_recording_is_not():
+    camera = ScriptedCamera([FRAME, None, FRAME, None, FRAME])
+    camera._running = True
+    camera._capture_until_failure()
+    assert camera.capture_counters() == {"capture_failures": 2, "camera_reconnects": 0}
+    assert camera.get_latest()[1] == 3                     # three frames published
+
+
+def test_reopening_after_an_error_is_counted(fast_retry):
+    camera = ScriptedCamera([], opens=[RuntimeError("ribbon loose"), CameraUnavailable("gone")])
+    camera._running = True
+    camera._run()                                          # error, reopen, then unavailable: stops
+    assert camera.capture_counters()["camera_reconnects"] == 1
+    assert camera.fatal and camera.capture_failures == 0
+
+
+def test_mjpeg_stream_counts_undecodable_frames():
+    from basira.camera.streamer import StreamerThread
+    good = cv2.imencode(".jpg", np.zeros((16, 16, 3), np.uint8))[1].tobytes()
+    bad = b"\xff\xd8" + b"not a jpeg " * 20 + b"\xff\xd9"
+
+    class Stream:
+        def iter_content(self, chunk_size):
+            yield good + bad + good
+
+    streamer = StreamerThread("http://camera.invalid/stream")
+    streamer._running = True
+    streamer._read_stream(Stream())
+    assert streamer.get_latest()[1] == 2
+    assert streamer.capture_counters() == {"capture_failures": 1, "camera_reconnects": 0}

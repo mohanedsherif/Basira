@@ -111,11 +111,14 @@ class StreamerThread(FrameBuffer):
                 self.connected = False
                 if self._running:
                     # The server hung up cleanly; do not hammer it with instant reconnects.
+                    self._record_reconnect()
                     time.sleep(Config.STREAM_RETRY_DELAY)
             except Exception as e:
                 self.connected = False
                 self.last_error = str(e)
                 print(f"[Stream] Error: {e} - retrying fast...")
+                if self._running:
+                    self._record_reconnect()
                 time.sleep(Config.STREAM_RETRY_DELAY)
 
     def _read_stream(self, stream):
@@ -147,3 +150,5 @@ class StreamerThread(FrameBuffer):
                 )
                 if frame is not None:
                     self._publish(frame)
+                else:
+                    self._record_capture_failure()      # a complete JPEG that does not decode

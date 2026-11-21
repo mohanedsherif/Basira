@@ -96,6 +96,7 @@ class CaptureCamera(FrameBuffer):
                 self.connected = False
                 self._safe_close()
             if self._running and not self.finished:
+                self._record_reconnect()
                 time.sleep(delay)
                 delay = min(delay * 2, 5.0)
 
@@ -105,7 +106,8 @@ class CaptureCamera(FrameBuffer):
             frame = self._read()
             if frame is None:
                 if self.finished:
-                    return
+                    return                  # end of a recording, not a failure
+                self._record_capture_failure()
                 failures += 1
                 if failures >= self.MAX_READ_FAILURES:
                     raise RuntimeError(f"{failures} consecutive failed captures")

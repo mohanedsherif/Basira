@@ -116,6 +116,8 @@ def main():
             rows.append(s)
             print(f"[{s['elapsed_s']:>6}s] infer {s['inference_fps']:.1f} FPS  capture {s['capture_fps']:.1f}  "
                   f"e2e p95 {s['e2e_p95_ms']:.0f} ms  stale {s['stale_results']}  "
+                  f"cpu proc {s['cpu_process_percent']}% dev {s['cpu_system_percent']}%  "
+                  f"capture failures {s['capture_failures']}  "
                   f"temp {s['temperature_c']}  camera {s['camera']}", flush=True)
     finally:
         detector.stop()
@@ -147,8 +149,13 @@ def main():
             w.writerows(rows)
     print(json.dumps({k: v for k, v in summary.items() if k != "final_status"}, indent=2, default=str))
     print(f"inference FPS {final['inference_fps']:.1f} | e2e median {final['e2e_median_ms']:.0f} ms "
-          f"p95 {final['e2e_p95_ms']:.0f} ms | dropped {final['frames_dropped']} | "
-          f"stale {final['stale_results']} | failures {final['failures']}")
+          f"p95 {final['e2e_p95_ms']:.0f} ms | skipped by design {final['frames_skipped']} "
+          f"({final['frames_skipped_percent']}%) | stale {final['stale_results']} | "
+          f"capture failures {final['capture_failures']} reconnects {final['camera_reconnects']} "
+          f"stalls {final['camera_stalls']} | inference failures {final['failures']}")
+    print(f"CPU: process {final['cpu_process_percent']}% of one core "
+          f"({final['cpu_process_normalized_percent']}% of {final['cpu_count_logical']} cores), "
+          f"device {final['cpu_system_percent']}%")
 
 
 if __name__ == "__main__":

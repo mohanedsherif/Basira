@@ -155,6 +155,64 @@ def collect_environment() -> dict:
     }
 
 
+def _cpu_total_and_busy(times):
+    """(total, busy) seconds from psutil.cpu_times(), counted the way psutil.cpu_percent does:
+    guest time is already inside user/nice on Linux, and iowait is idle."""
+    total = sum(times)
+    for name in ("guest", "guest_nice"):
+        total -= getattr(times, name, 0.0)
+    idle = getattr(times, "idle", 0.0) + getattr(times, "iowait", 0.0)
+    return total, total - idle
+
+
+class CpuSampler:
+    """CPU use since the previous sample, three clearly separate figures:
+
+    cpu_process_percent              this process, all threads, as psutil reports it: 100 = one
+                                     logical core fully busy, so the maximum is 100 x cores
+                                     (400 on a Raspberry Pi 5)
+    cpu_process_normalized_percent   cpu_process_percent / logical cores: this process's share of
+                                     the whole device's CPU capacity, 0-100
+    cpu_system_percent               the whole device, every process, 0-100, from system CPU times
+
+    One psutil.Process instance is kept and primed: psutil stores the previous reading on the
+    instance, so a new Process() per sample always reported 0.0. The system figure keeps its
+    own previous cpu_times() instead of psutil.cpu_percent(None), whose baseline is module-wide
+    and reset by any other caller.
+    """
+
+    KEYS = ("cpu_process_percent", "cpu_process_normalized_percent", "cpu_system_percent")
+
+    def __init__(self, ps=None):
+        self._ps = psutil if ps is None else ps
+        self._lock = threading.Lock()
+        self.cores = os.cpu_count() or 1
+        self._proc = None
+        self._last_system = None
+        if self._ps is None:
+            return
+        self.cores = self._ps.cpu_count() or self.cores
+        self._proc = self._ps.Process()
+        self._proc.cpu_percent(None)                 # prime: the first reading is always 0.0
+        self._last_system = _cpu_total_and_busy(self._ps.cpu_times())
+
+    def sample(self) -> dict:
+        if self._proc is None:
+            return {key: None for key in self.KEYS}
+        with self._lock:
+            process = self._proc.cpu_percent(None)
+            now = _cpu_total_and_busy(self._ps.cpu_times())
+            (total0, busy0), (total1, busy1) = self._last_system, now
+            self._last_system = now
+        elapsed = total1 - total0
+        system = None if elapsed <= 0 else max(0.0, min(100.0, 100.0 * (busy1 - busy0) / elapsed))
+        return {
+            "cpu_process_percent": round(process, 1),
+            "cpu_process_normalized_percent": round(process / self.cores, 1),
+            "cpu_system_percent": None if system is None else round(system, 1),
+        }
+
+
 class PerformanceMonitor:
     """Rolling metrics for the live detector. Cheap enough to leave on; logging is opt-in."""
 
@@ -167,22 +225,25 @@ class PerformanceMonitor:
         self._e2e = deque(maxlen=window)            # frame capture -> detections ready (ms)
         self._inference_times = deque(maxlen=window)
         self.frames_processed = 0
-        self.frames_dropped = 0                     # camera frames never sent to the model
+        # Camera frames the detector never ran on BY DESIGN: the one-frame slot keeps only the
+        # newest frame and INFERENCE_INTERVAL paces inference (30 FPS camera, 0.132 s interval:
+        # about 3 of 4 frames). Not a loss. Real capture problems are counted by the camera
+        # (capture_failures, camera_reconnects) and the detector (camera_stalls).
+        self.frames_skipped = 0
         self.stale_results = 0
         self.failures = 0
         self._last_frame_id = None
         self._last_log = time.monotonic()
         self._last_system_sample = 0.0
-        self._system = {"temperature_c": None, "throttled": None,
-                        "cpu_percent": None, "rss_mb": None}
-        if psutil is not None:
-            psutil.Process().cpu_percent(None)       # prime the CPU counter
+        self._cpu = CpuSampler()
+        self._system = {"temperature_c": None, "throttled": None, "rss_mb": None,
+                        "cpu_count_logical": self._cpu.cores, **{k: None for k in CpuSampler.KEYS}}
 
     def record_inference(self, frame_id, latency_ms, e2e_ms=None, stale=False):
         now = time.monotonic()
         with self._lock:
             if self._last_frame_id is not None and frame_id > self._last_frame_id + 1:
-                self.frames_dropped += frame_id - self._last_frame_id - 1
+                self.frames_skipped += frame_id - self._last_frame_id - 1
             self._last_frame_id = frame_id
             self.frames_processed += 1
             self._latency.append(latency_ms)
@@ -210,8 +271,9 @@ class PerformanceMonitor:
             self._system = {
                 "temperature_c": read_cpu_temperature(),
                 "throttled": read_throttled() if os.name == "posix" else None,
-                "cpu_percent": psutil.Process().cpu_percent(None) if psutil else None,
                 "rss_mb": process_rss_mb(),
+                "cpu_count_logical": self._cpu.cores,
+                **self._cpu.sample(),
             }
         return self._system
 
@@ -230,9 +292,11 @@ class PerformanceMonitor:
         with self._lock:
             lat = latency_summary(self._latency)
             e2e = latency_summary(self._e2e)
+            seen = self.frames_processed + self.frames_skipped
             counters = {
                 "frames_processed": self.frames_processed,
-                "frames_dropped": self.frames_dropped,
+                "frames_skipped": self.frames_skipped,
+                "frames_skipped_percent": round(100.0 * self.frames_skipped / seen, 1) if seen else None,
                 "stale_results": self.stale_results,
                 "failures": self.failures,
             }
@@ -280,11 +344,17 @@ def format_status(s: dict) -> str:
         f"Inference FPS: {_fmt(s.get('inference_fps'))}  "
         f"median {_fmt(s.get('latency_median_ms'), ' ms')}  p95 {_fmt(s.get('latency_p95_ms'), ' ms')}",
         f"End-to-end: median {_fmt(s.get('e2e_median_ms'), ' ms')}  p95 {_fmt(s.get('e2e_p95_ms'), ' ms')}",
-        f"CPU: {_fmt(s.get('cpu_percent'), '%')}  RSS: {_fmt(s.get('rss_mb'), ' MB')}  "
+        f"CPU: process {_fmt(s.get('cpu_process_percent'), '%')} of one core "
+        f"({_fmt(s.get('cpu_process_normalized_percent'), '%')} of {s.get('cpu_count_logical', 'n/a')} cores)  "
+        f"device {_fmt(s.get('cpu_system_percent'), '%')}",
+        f"RSS: {_fmt(s.get('rss_mb'), ' MB')}  "
         f"Temp: {_fmt(s.get('temperature_c'), ' C')}  Throttled: {throttle_txt}",
-        f"Frames processed {s.get('frames_processed')}  dropped {s.get('frames_dropped')}  "
-        f"stale {s.get('stale_results')}  failures {s.get('failures')} "
-        f"(consecutive {s.get('consecutive_failures', 0)})",
+        f"Frames processed {s.get('frames_processed')}  skipped by design {s.get('frames_skipped')} "
+        f"({_fmt(s.get('frames_skipped_percent'), '%')}, newest-frame slot + inference interval)  "
+        f"stale {s.get('stale_results')}",
+        f"Camera problems: capture failures {s.get('capture_failures', 'n/a')}  "
+        f"reconnects {s.get('camera_reconnects', 'n/a')}  stalls {s.get('camera_stalls', 'n/a')}  "
+        f"| inference failures {s.get('failures')} (consecutive {s.get('consecutive_failures', 0)})",
         f"Danger alert pipeline: {s.get('detection_state', 'n/a')}  Voice: {s.get('voice_state', 'n/a')}",
     ]
     return "\n".join(lines)

@@ -49,6 +49,7 @@ class DetectorThread:
         self._last_tick       = self._started_at
         self._camera_down     = False
         self._camera_warned_at = 0.0
+        self._camera_stalls   = 0          # periods with no frames for CAMERA_STALL_SECONDS
         self._loop_failures   = 0
         self._models          = ModelManager(
             input_size=Config.INPUT_SIZE,
@@ -156,7 +157,11 @@ class DetectorThread:
         info = self._models.info
         voice_state = "MUTED" if getattr(self.voice, "_muted", False) else (
             "ACTIVE" if getattr(self.voice, "_running", False) else "STOPPED")
+        counters = getattr(self.streamer, "capture_counters", None)
+        capture = counters() if callable(counters) else {"capture_failures": None, "camera_reconnects": None}
         return self._monitor.snapshot(
+            **capture,
+            camera_stalls=self._camera_stalls,
             model=info.model_name if info else None,
             backend=info.format if info else None,
             input_size=info.input_size if info else None,
@@ -209,6 +214,8 @@ class DetectorThread:
                       f"({getattr(self.streamer, 'last_error', None)})")
                 self.voice.say(*phrases.CAMERA_DOWN, "danger")
                 self._camera_warned_at = now
+            if not self._camera_down:
+                self._camera_stalls += 1        # one episode, however long it lasts
             self._camera_down = True
         elif self._camera_down:
             print("[Camera] Frames are back")

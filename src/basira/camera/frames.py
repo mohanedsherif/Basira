@@ -22,6 +22,21 @@ class FrameBuffer:
         self.connected    = False      # True while the source is delivering frames
         self.last_error   = None
         self.lock         = threading.Lock()
+        # Genuine capture problems, as opposed to frames the detector skips on purpose:
+        self.capture_failures  = 0     # reads that produced no usable frame (timeout, bad data)
+        self.camera_reconnects = 0     # times the device or stream had to be reopened
+
+    def _record_capture_failure(self):
+        with self.lock:
+            self.capture_failures += 1
+
+    def _record_reconnect(self):
+        with self.lock:
+            self.camera_reconnects += 1
+
+    def capture_counters(self) -> dict:
+        with self.lock:
+            return {"capture_failures": self.capture_failures, "camera_reconnects": self.camera_reconnects}
 
     def _publish(self, frame):
         with self.lock:

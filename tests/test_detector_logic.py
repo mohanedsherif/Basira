@@ -385,3 +385,27 @@ def test_confirmer_forgets_old_frames():
 
 def test_confirmer_passes_confident_detections_at_once():
     assert TemporalConfirmer().update({"car": 0.9}) == {"car"}
+
+
+def test_status_separates_skipped_frames_from_camera_problems(detector, monkeypatch):
+    """Regression: 'dropped' mixed frames skipped on purpose with real capture loss."""
+    from basira.camera.frames import FrameBuffer
+    status = detector.status()
+    assert status["capture_failures"] is None and status["camera_reconnects"] is None  # no counters
+    assert status["camera_stalls"] == 0 and "frames_dropped" not in status
+
+    monkeypatch.setattr(Config, "CAMERA_STALL_SECONDS", 0.0)
+    detector._check_camera(0.0)
+    detector._check_camera(0.0)                     # the same stall: still one episode
+    monkeypatch.setattr(Config, "CAMERA_STALL_SECONDS", 3.0)
+    detector._check_camera(time.monotonic())        # frames are back
+    monkeypatch.setattr(Config, "CAMERA_STALL_SECONDS", 0.0)
+    detector._check_camera(0.0)                     # a second stall
+
+    camera = FrameBuffer()
+    camera._record_capture_failure()
+    camera._record_reconnect()
+    detector.streamer = camera
+    status = detector.status()
+    assert status["camera_stalls"] == 2
+    assert status["capture_failures"] == 1 and status["camera_reconnects"] == 1
