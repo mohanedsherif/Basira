@@ -152,19 +152,107 @@ def test_torch_loaded_from_outside_the_venv_is_refused(monkeypatch, tmp_path, sy
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "some-other-venv"))
     report = check_torch.check()
     assert any("outside the virtual environment" in p for p in report["problems"]), report
-    assert not any("installed 2 times" in p for p in report["problems"])
+    assert duplicate_problems(report) == []
 
 
-@torch_installed
-def test_a_venv_holding_no_copy_next_to_a_system_copy_is_a_duplicate_problem(monkeypatch, tmp_path):
-    """What the old test hit on the Pi, pinned as intended behaviour: when no copy is inside the
-    active venv, two different system-visible copies are a mix, refused before importing."""
-    add_debian_torch_to_sys_path(monkeypatch, tmp_path)
-    monkeypatch.setattr(check_torch, "in_virtualenv", lambda: True)
-    monkeypatch.setattr(sys, "prefix", str(tmp_path / "some-other-venv"))
+VENV_PAIR = ("2.12.1+cpu", "0.27.1+cpu")       # pip, inside ~/basira/venv
+DEBIAN_PAIR = ("2.6.0+debian", "0.21.0")        # python3-torch in /usr/lib/python3/dist-packages
+PIP_USER_PAIR = ("2.5.1", "0.20.1")             # a stray `pip install --user`
+
+
+def torch_layout(monkeypatch, tmp_path, *, venv_pair, system_sites, active="basira-venv"):
+    """A deterministic environment for check_torch: package discovery sees exactly the sites made
+    here and nothing installed on the host. `venv_pair` (or None) goes inside the venv's own
+    site-packages; `system_sites` maps a site name to the pair installed there. `active` names the
+    venv sys.prefix points at, which may be a different venv than the one holding a copy.
+    Returns the expected (version, location) copies of torch and torchvision, in sys.path order."""
+    venv = tmp_path / "basira-venv"
+    sites = [(venv / "lib" / "python3.13" / "site-packages", venv_pair)]
+    sites += [(tmp_path / name, pair) for name, pair in system_sites.items()]
+    expected = {"torch": [], "torchvision": []}
+    for site, pair in sites:
+        site.mkdir(parents=True, exist_ok=True)
+        for name, version in zip(("torch", "torchvision"), pair or ()):
+            fake_dist(site, name, version)
+            expected[name].append((version, str(site.resolve())))
+    real = check_torch.installed_copies
+    monkeypatch.setattr(check_torch, "installed_copies",
+                        lambda name, paths=None: real(name, [str(s) for s, _ in sites]))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / active))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "usr"))   # in_virtualenv() is really True
+    # Discovery is what these tests examine; the host's real torch must not be imported. A
+    # None entry makes `import torch` fail at once, which also shows the check got that far.
+    monkeypatch.setitem(sys.modules, "torch", None)
+    return expected
+
+
+def assert_reported_copies(report, expected):
+    """The report names each copy, with its version and location, structurally and in the text."""
+    for name, copies in expected.items():
+        assert [(c["version"], c["location"]) for c in report[f"{name}_installed"]] == copies
+        if len(copies) > 1:
+            lines = [m for m in report["problems"] + report["warnings"]
+                     if m.startswith(f"{name} is installed {len(copies)} times: ")]
+            assert len(lines) == 1, report
+            assert all(f"{v} at {loc}" in lines[0] for v, loc in copies), lines[0]
+
+
+def duplicate_problems(report):
+    return [p for p in report["problems"] if " is installed " in p]
+
+
+@pytest.mark.parametrize("system_sites", [
+    {"dist-packages": DEBIAN_PAIR, "user-site": PIP_USER_PAIR},
+    {"dist-packages": DEBIAN_PAIR, "injected-debian": DEBIAN_PAIR, "user-site": PIP_USER_PAIR},
+], ids=["two-system-copies", "three-system-copies"])
+def test_a_venv_holding_no_copy_next_to_system_copies_is_a_duplicate_problem(monkeypatch, tmp_path,
+                                                                            system_sites):
+    """A venv without its own torch, seeing several different system copies: which one gets
+    imported depends on sys.path order, so the mix is refused before anything is imported.
+    Regression (Pi, 2026-11-22): the old version of this test also counted the host's real
+    torch copies, so the Pi reported 3 copies where the test expected 2."""
+    expected = torch_layout(monkeypatch, tmp_path, venv_pair=None, system_sites=system_sites)
     report = check_torch.check()
-    assert any("torch is installed 2 times" in p for p in report["problems"]), report
-    assert "torch_version" not in report                   # stopped before the import
+    assert report["virtualenv"] is True
+    assert_reported_copies(report, expected)
+    assert len(duplicate_problems(report)) == 2, report      # torch and torchvision
+    assert not any(check_torch.is_inside(loc, sys.prefix) for _, loc in expected["torch"])
+    assert "torch_version" not in report                       # stopped before the import
+
+
+def test_pi_layout_venv_copy_shadows_the_debian_copies(monkeypatch, tmp_path):
+    """The Pi's real layout under test: the BASIRA venv pair, Debian's python3-torch and the
+    copy a test injects. Exactly one copy sits in the active venv, so it is imported first:
+    a warning naming all three, not a problem."""
+    expected = torch_layout(monkeypatch, tmp_path, venv_pair=VENV_PAIR,
+                            system_sites={"dist-packages": DEBIAN_PAIR, "injected-debian": DEBIAN_PAIR})
+    report = check_torch.check()
+    assert_reported_copies(report, expected)
+    assert len(expected["torch"]) == 3 and duplicate_problems(report) == []
+    assert sum(w.endswith("(the venv copy shadows the system copy)") for w in report["warnings"]) == 2
+    assert check_torch.is_inside(expected["torch"][0][1], sys.prefix)
+    assert len(report["problems"]) == 1 and report["problems"][0].startswith("import torch failed")
+
+
+def test_pi_layout_seen_from_a_different_venv_is_a_duplicate_problem(monkeypatch, tmp_path):
+    """The same three copies, but the active venv is another one (what the old test set up with
+    its fake prefix): no copy is inside it, so all three are reported, with their locations."""
+    expected = torch_layout(monkeypatch, tmp_path, venv_pair=VENV_PAIR, active="some-other-venv",
+                            system_sites={"dist-packages": DEBIAN_PAIR, "injected-debian": DEBIAN_PAIR})
+    report = check_torch.check()
+    assert_reported_copies(report, expected)
+    assert len(duplicate_problems(report)) == 2 and len(expected["torchvision"]) == 3
+    assert "torch_version" not in report
+
+
+def test_a_same_version_shadow_is_only_a_warning(monkeypatch, tmp_path):
+    """Two copies of one version (a venv copy and its system twin) cannot mix."""
+    expected = torch_layout(monkeypatch, tmp_path, venv_pair=DEBIAN_PAIR,
+                            system_sites={"dist-packages": DEBIAN_PAIR})
+    report = check_torch.check()
+    assert_reported_copies(report, expected)
+    assert duplicate_problems(report) == []
+    assert sum(" is installed 2 times: " in w for w in report["warnings"]) == 2
 
 
 @torch_installed
@@ -175,8 +263,8 @@ def test_this_environment_still_passes_with_a_shadowed_system_copy(monkeypatch, 
     if check_torch.in_virtualenv():
         assert report["problems"] == [], report
         assert sum("shadows the system copy" in w for w in report["warnings"]) == 2
-    else:                                   # not in a venv: two different copies are a problem
-        assert any("installed 2 times" in p for p in report["problems"])
+    else:                                   # not in a venv: different copies are a problem
+        assert duplicate_problems(report), report
 
 
 @torch_installed
