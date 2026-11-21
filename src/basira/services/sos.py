@@ -11,7 +11,7 @@ an append-only history, so a crash or power cut cannot lose an alert or its reco
        │           └──────► unknown      attempts exhausted and at least one attempt timed
        │                                 out after the request left, so it may have arrived
     dry_run                              recorded only; nothing was sent
-    cancelled                            withdrawn before it was accepted
+    cancelled                            withdrawn while pending or retrying, never mid-send
 
 No status means "delivered". A send only happens through a transport, and the only real
 transport is built by `build_transport`, which requires dry run off, credentials present and
@@ -35,6 +35,8 @@ ACCEPTED, FAILED, UNKNOWN = "accepted", "failed", "unknown"
 DRY_RUN, CANCELLED = "dry_run", "cancelled"
 ACTIVE_STATES = (PENDING, SENDING, RETRYING)
 TERMINAL_STATES = (ACCEPTED, FAILED, UNKNOWN, DRY_RUN, CANCELLED)
+# Ended without reaching anyone: a new press, even with the same request id, starts over.
+RESTARTABLE_STATES = (FAILED, UNKNOWN, CANCELLED)
 
 SCHEMA_VERSION = 1
 SCHEMA = """
@@ -146,11 +148,21 @@ class SosStore:
         with self._lock:
             self._db.close()
 
-    def insert(self, event_id, request_id, source, message, latitude, longitude, status):
+    def insert(self, event_id, request_id, source, message, latitude, longitude, status, supersedes=None):
+        """Create an alert. `supersedes` is a finished alert that owned `request_id`: the id moves
+        to the new alert (so retries of this press stay idempotent) and the old one records it."""
         now = time.time()
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
+                if supersedes:
+                    old = self._db.execute("SELECT status FROM sos_events WHERE id=?", (supersedes,)).fetchone()
+                    self._db.execute("UPDATE sos_events SET request_id=NULL WHERE id=?", (supersedes,))
+                    self._db.execute(
+                        "INSERT INTO sos_history (event_id, at, from_status, to_status, detail) "
+                        "VALUES (?,?,?,?,?)",
+                        (supersedes, now, old["status"], old["status"],
+                         f"request id {request_id} reused for new alert {event_id}"))
                 self._db.execute(
                     "INSERT INTO sos_events (id, request_id, created_at, source, message, latitude, "
                     "longitude, status) VALUES (?,?,?,?,?,?,?,?)",
@@ -163,13 +175,15 @@ class SosStore:
                 self._db.execute("ROLLBACK")
                 raise
 
-    def transition(self, event_id, to_status, detail=None, **fields):
-        """Change status and record it, atomically. Terminal states cannot be left."""
+    def transition(self, event_id, to_status, detail=None, from_states=None, **fields):
+        """Change status and record it, atomically. Terminal states cannot be left, and with
+        `from_states` the change happens only from one of those states."""
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 row = self._db.execute("SELECT status FROM sos_events WHERE id=?", (event_id,)).fetchone()
-                if row is None or row["status"] in TERMINAL_STATES:
+                if (row is None or row["status"] in TERMINAL_STATES
+                        or (from_states is not None and row["status"] not in from_states)):
                     self._db.execute("ROLLBACK")
                     return False
                 assignments = ", ".join(f"{k}=?" for k in ("status", *fields))
@@ -183,6 +197,17 @@ class SosStore:
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
+
+    def note(self, event_id, detail):
+        """Append a history line without changing the status (for facts learned too late)."""
+        with self._lock:
+            row = self._db.execute("SELECT status FROM sos_events WHERE id=?", (event_id,)).fetchone()
+            if row is None:
+                return False
+            self._db.execute(
+                "INSERT INTO sos_history (event_id, at, from_status, to_status, detail) VALUES (?,?,?,?,?)",
+                (event_id, time.time(), row["status"], row["status"], detail))
+            return True
 
     def _query(self, sql, args=()):
         with self._lock:
@@ -262,24 +287,33 @@ class SosService:
         """Record an alert and queue it. Returns (event, created). A repeat press joins the
         current alert instead of creating a second one."""
         with self._create_lock:
+            superseded = None
             if request_id:
                 existing = self.store.by_request_id(request_id)
-                if existing:
+                if existing and existing["status"] not in RESTARTABLE_STATES:
                     return existing, False
+                if existing:
+                    # The phone kept this id after a lost reply, and that alert has since
+                    # failed or ended. Returning it would mean this press sends nothing.
+                    superseded = existing["id"]
             recent = self.store.latest_since(time.time() - Config.SOS_COOLDOWN)
             if recent:
                 return recent, False
             event_id = uuid.uuid4().hex
             status = DRY_RUN if self.dry_run else PENDING
             self.store.insert(event_id, request_id, source, message or "SOS from Basira",
-                              latitude, longitude, status)
+                              latitude, longitude, status, supersedes=superseded)
         self._wake.set()
         event = self.store.get(event_id)
         self._on_change(event)
         return event, True
 
     def cancel(self, event_id):
-        cancelled = self.store.transition(event_id, CANCELLED, "cancelled by user")
+        """Withdraw an alert that is waiting to be sent. Refused while a send is in flight
+        (SENDING): the message may already be with Telegram, and "cancelled" would then be a
+        false report. The caller can cancel again once the attempt has settled."""
+        cancelled = self.store.transition(event_id, CANCELLED, "cancelled by user",
+                                          from_states=(PENDING, RETRYING))
         return self.store.get(event_id) if cancelled else None
 
     def _format(self, event):
@@ -315,8 +349,12 @@ class SosService:
 
         maybe_sent = bool(event["maybe_sent"] or result.maybe_sent)
         if result.accepted:
-            self.store.transition(event_id, ACCEPTED, "provider accepted; recipient read not confirmed",
-                                  provider_ref=result.provider_ref, last_error=None)
+            if not self.store.transition(event_id, ACCEPTED, "provider accepted; recipient read not confirmed",
+                                         provider_ref=result.provider_ref, last_error=None):
+                # The alert ended while this send was in flight. Its status stays, but the
+                # fact that Telegram took the message must never be lost.
+                self.store.note(event_id, f"provider accepted message {result.provider_ref} "
+                                          "after the alert had already ended")
         elif result.retryable and attempt < Config.SOS_MAX_ATTEMPTS:
             delay = result.retry_after or Config.SOS_RETRY_BASE * 2 ** (attempt - 1)
             self.store.transition(event_id, RETRYING, result.error, last_error=result.error,

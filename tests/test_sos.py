@@ -187,6 +187,26 @@ def test_request_id_is_idempotent_after_the_cooldown(db_path, monkeypatch):
     svc.store.close()
 
 
+@pytest.mark.parametrize("status", [S.FAILED, S.UNKNOWN, S.CANCELLED])
+def test_request_id_reused_after_a_dead_alert_starts_a_new_one(db_path, status):
+    """BUG-003 regression: the phone keeps its request id after a lost reply. If that alert
+    then failed, pressing again returned the dead alert and nothing was ever sent again."""
+    svc = service(db_path, ScriptedTransport())
+    first, _ = svc.trigger("mobile", request_id="phone-1")
+    svc.store.transition(first["id"], status, "gave up")
+    second, created = svc.trigger("mobile", request_id="phone-1")
+    assert created and second["id"] != first["id"] and second["status"] == S.PENDING
+    # The new alert now owns the id, so a retry of *this* press is still idempotent.
+    third, created_again = svc.trigger("mobile", request_id="phone-1")
+    assert not created_again and third["id"] == second["id"]
+    # The dead alert keeps its outcome and says what replaced it.
+    old = svc.store.get(first["id"])
+    assert old["status"] == status
+    assert any(second["id"] in (h["detail"] or "") for h in old["history"])
+    assert len(svc.store.list()) == 2
+    svc.store.close()
+
+
 def test_new_alert_allowed_after_cooldown(db_path, monkeypatch):
     monkeypatch.setattr(Config, "SOS_COOLDOWN", 0.0)
     svc = service(db_path, ScriptedTransport())
@@ -231,6 +251,67 @@ def test_terminal_states_cannot_change(db_path):
     assert svc.store.transition(event["id"], S.FAILED) is False
     assert svc.cancel(event["id"]) is None
     assert svc.store.get(event["id"])["status"] == S.ACCEPTED
+    svc.store.close()
+
+
+class BlockingTransport:
+    """Holds the send open until released, then reports Telegram's acceptance."""
+    name = "blocking"
+
+    def __init__(self):
+        self.started, self.release = threading.Event(), threading.Event()
+
+    def send(self, text):
+        self.started.set()
+        self.release.wait(5)
+        return S.SendResult(True, provider_ref="42")
+
+
+def test_cancel_is_refused_while_the_alert_is_being_sent(db_path):
+    """BUG-002 regression: cancelling mid-send recorded "cancelled" although Telegram had
+    accepted the message, and the acceptance was lost."""
+    transport = BlockingTransport()
+    svc = service(db_path, transport)
+    svc.start()
+    try:
+        event, _ = svc.trigger("mobile")
+        assert transport.started.wait(5)
+        assert svc.store.get(event["id"])["status"] == S.SENDING
+        assert svc.cancel(event["id"]) is None
+        transport.release.set()
+        final = run_until(svc, event["id"], (S.ACCEPTED,))
+        assert final["provider_ref"] == "42"
+        assert S.CANCELLED not in [h["to_status"] for h in final["history"]]
+    finally:
+        transport.release.set()
+        svc.stop()
+
+
+def test_cancel_still_works_between_retries(db_path):
+    svc = service(db_path, ScriptedTransport())
+    event, _ = svc.trigger("button")
+    svc.store.transition(event["id"], S.RETRYING, "no network", next_attempt_at=time.time() + 60)
+    assert svc.cancel(event["id"])["status"] == S.CANCELLED
+    svc.store.close()
+
+
+def test_acceptance_is_recorded_even_if_the_alert_ended_meanwhile(db_path):
+    """Whatever ends an alert during a send, a provider acceptance must stay on record."""
+    svc = service(db_path, ScriptedTransport())
+
+    class EndsMeanwhile:
+        def send(self, text):
+            svc.store.transition(svc.current, S.CANCELLED, "ended elsewhere")
+            return S.SendResult(True, provider_ref="77")
+
+    svc.transport = EndsMeanwhile()
+    event, _ = svc.trigger("button")
+    svc.current = event["id"]
+    svc._attempt(svc.store.get(event["id"]))
+    final = svc.store.get(event["id"])
+    assert final["status"] == S.CANCELLED          # terminal states still never change
+    assert any("accepted" in (h["detail"] or "") and "77" in (h["detail"] or "")
+               for h in final["history"])
     svc.store.close()
 
 
