@@ -765,6 +765,105 @@ def test_setup_stops_when_apt_would_remove_or_upgrade(pi_sandbox, line, kind):
     assert not any("apt-get install" in c for c in calls), calls     # nothing was installed
 
 
+PI_CLEAN_PLAN = """NOTE: This is only a simulation!
+      apt-get needs root privileges for real execution.
+      Keep also in mind that locking is deactivated,
+      so don't depend on the relevance to the real current situation!
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages were automatically installed and are no longer required:
+  libfuse2t64 libqt5x11extras5
+Use 'apt autoremove' to remove them.
+The following additional packages will be installed:
+  espeak-ng-data libespeak-ng1 libpcaudio0 libsonic0
+The following NEW packages will be installed:
+  espeak-ng espeak-ng-data libespeak-ng1 libpcaudio0 libsonic0 sqlite3
+0 upgraded, 6 newly installed, 0 to remove and 16 not upgraded.
+Inst libpcaudio0 (1.3-1 Debian:13.7/stable [arm64])
+Inst libsonic0 (0.2.0-13+b1 Debian:13.7/stable [arm64]) []
+Inst espeak-ng-data (1.52.0+dfsg-5 Debian:13.7/stable [arm64])
+Inst libespeak-ng1 (1.52.0+dfsg-5 Debian:13.7/stable [arm64])
+Inst espeak-ng (1.52.0+dfsg-5 Debian:13.7/stable [arm64])
+Inst sqlite3 (3.46.1-7+deb13u2 Debian:13.7/stable [arm64])
+Conf libpcaudio0 (1.3-1 Debian:13.7/stable [arm64])
+Conf espeak-ng (1.52.0+dfsg-5 Debian:13.7/stable [arm64])
+Conf sqlite3 (3.46.1-7+deb13u2 Debian:13.7/stable [arm64])
+"""
+
+DEPENDENCY_UPGRADE_PLAN = """NOTE: This is only a simulation!
+The following additional packages will be installed:
+  libcamera0.5 python3-libcamera
+The following NEW packages will be installed:
+  python3-picamera2
+The following packages will be upgraded:
+  libcamera0.5 python3-libcamera
+2 upgraded, 1 newly installed, 0 to remove and 14 not upgraded.
+Inst libcamera0.5 [0.5.0+rpt20250429-1] (0.5.1+rpt20250722-1 Raspberry Pi Foundation:stable [arm64]) []
+Inst python3-libcamera [0.5.0+rpt20250429-1] (0.5.1+rpt20250722-1 Raspberry Pi Foundation:stable [arm64])
+Inst python3-picamera2 (0.3.30-1 Raspberry Pi Foundation:stable [all])
+Conf libcamera0.5 (0.5.1+rpt20250722-1 Raspberry Pi Foundation:stable [arm64])
+"""
+
+ARCH_QUALIFIED_UPGRADE_PLAN = """Inst libc6:arm64 [2.41-12] (2.41-12+deb13u1 Debian:13.7/stable [arm64]) [libc-bin:arm64 ]
+Inst libc-bin [2.41-12] (2.41-12+deb13u1 Debian:13.7/stable [arm64])
+Inst sqlite3 (3.46.1-7+deb13u2 Debian:13.7/stable [arm64])
+"""
+
+CONFLICT_REMOVAL_PLAN = """The following packages will be REMOVED:
+  pulseaudio
+The following NEW packages will be installed:
+  pipewire-pulse
+0 upgraded, 1 newly installed, 1 to remove and 0 not upgraded.
+Remv pulseaudio [16.1+dfsg1-2+rpt1]
+Inst pipewire-pulse (1.4.2-1+rpt4 Raspberry Pi Foundation:stable [arm64])
+Conf pipewire-pulse (1.4.2-1+rpt4 Raspberry Pi Foundation:stable [arm64])
+"""
+
+DOWNGRADE_PLAN = """The following packages will be DOWNGRADED:
+  libsdl2-2.0-0
+Inst libsdl2-2.0-0 [2.32.4+dfsg-1] (2.30.0+dfsg-1 Raspberry Pi Foundation:stable [arm64])
+Inst libsdl2-mixer-2.0-0 (2.8.0+dfsg-1 Debian:13.7/stable [arm64])
+"""
+
+
+@pytest.mark.parametrize("plan, allowed, culprit", [
+    (PI_CLEAN_PLAN, True, None),
+    (DEPENDENCY_UPGRADE_PLAN, False, "libcamera0.5"),
+    (ARCH_QUALIFIED_UPGRADE_PLAN, False, "libc6:arm64"),
+    (CONFLICT_REMOVAL_PLAN, False, "pulseaudio"),
+    (DOWNGRADE_PLAN, False, "libsdl2-2.0-0"),
+], ids=["real-pi-clean", "dependency-upgrade", "arch-qualified", "conflict-removal", "downgrade"])
+@needs_bash
+def test_apt_gate_on_representative_debian_plans(pi_sandbox, plan, allowed, culprit):
+    """Phase 1 review: the gate must pass the plan actually captured on the Pi (2026-11-07,
+    pi_preinstall.txt) and stop on every way apt changes an installed package."""
+    missing_espeak(pi_sandbox)
+    fake_apt_simulation(pi_sandbox, plan)
+    done = pi_sandbox.run("--edition", "core")
+    installed = [c for c in pi_sandbox.log.read_text().splitlines() if "apt-get install" in c]
+    if allowed:
+        assert installed and "--no-remove" in installed[0], done.stdout + done.stderr
+        assert "The plan only adds packages" in done.stdout
+    else:
+        assert done.returncode != 0 and not installed
+        assert culprit in done.stderr, done.stderr
+
+
+@needs_bash
+def test_apt_simulation_runs_with_untranslated_output(pi_sandbox):
+    """The gate reads apt's Inst/Remv tokens; a translated apt must not slip past it."""
+    missing_espeak(pi_sandbox)
+    seen = pi_sandbox.fake_bin.parent / "apt-locale.txt"
+    sim = pi_sandbox.fake_bin.parent / "apt-simulation.txt"
+    sim.write_text(CLEAN_SIMULATION, encoding="utf-8")
+    executable(pi_sandbox.fake_bin / "apt-get",
+               f'#!/usr/bin/env bash\necho "apt-get $*" >> "{posix(pi_sandbox.log)}"\n'
+               f'echo "LC_ALL=${{LC_ALL:-}}" > "{posix(seen)}"\ncat "{posix(sim)}"\n')
+    pi_sandbox.run("--edition", "core")
+    assert seen.read_text().strip() == "LC_ALL=C"
+
+
 @needs_bash
 def test_setup_stops_when_the_apt_simulation_fails(pi_sandbox):
     missing_espeak(pi_sandbox)

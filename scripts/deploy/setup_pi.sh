@@ -112,7 +112,7 @@ else
     # -y would accept that. So simulate first, as this user (no root needed), and stop unless
     # the plan only ADDS packages.
     # shellcheck disable=SC2086
-    PLAN=$(apt-get -s install --no-install-recommends --no-upgrade $MISSING 2>&1) \
+    PLAN=$(LC_ALL=C apt-get -s install --no-install-recommends --no-upgrade $MISSING 2>&1) \
         || fail "the apt simulation failed, so nothing was installed:
 $PLAN"
     echo "apt plan (simulation):"
@@ -123,7 +123,7 @@ $PLAN"
     [ -z "$REMOVALS" ] || fail "apt would remove installed packages; nothing was installed:
 $REMOVALS
        Install the missing packages by hand after checking what depends on these."
-    [ -z "$UPGRADES" ] || fail "apt would upgrade installed packages; nothing was installed:
+    [ -z "$UPGRADES" ] || fail "apt would upgrade (or downgrade) installed packages; nothing was installed:
 $UPGRADES
        Working versions of the camera stack must not change underneath Basira. Install by hand
        if the upgrade is intended."
