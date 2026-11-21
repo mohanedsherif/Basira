@@ -68,6 +68,8 @@ class VoiceEngine:
         self._urgent_pending   = 0      # items in the urgent lane, waiting or in progress
         self._drain_marks      = deque(maxlen=32)   # (priority, time) of recent drains
         self._in_queue         = set()  # texts queued, being synthesised or ready to play
+        self._prewarming       = False  # one background prewarm at a time
+        self._prewarm_again    = False  # the language changed during a prewarm
         self._muted            = False
         self._playing_priority = 999
         self._interrupt        = threading.Event()
@@ -110,8 +112,7 @@ class VoiceEngine:
               "| offline engines:", ", ".join(e.name for e in self._engines) or "none")
 
         if Config.PREWARM_AUDIO:
-            threading.Thread(target=self._prewarm, daemon=True,
-                             name="voice-prewarm").start()
+            self.language_changed()
 
     def stop(self):
         self._running = False
@@ -266,7 +267,13 @@ class VoiceEngine:
         key = hashlib.md5(f"offline:{lang}:{Config.VOICE_RATE}:{text}".encode()).hexdigest()
         return os.path.join(Config.AUDIO_CACHE_DIR, f"{key}.wav")
 
-    def _cacheable_phrases(self):
+    @staticmethod
+    def _languages_in_use():
+        return {"en": ("en",), "ar": ("ar",)}.get(Config.LANGUAGE, ("en", "ar"))
+
+    def _cacheable_phrases(self, languages=("en", "ar")):
+        """Fixed sentences worth keeping on disk, in the given languages. Caching decisions
+        use both languages, so a language switched at runtime is cached like the start one."""
         from ..perception.distance import load_calibration
         requested = Config.DETECT_OBJECTS.lower()
         if requested in ("all", "*"):
@@ -287,9 +294,9 @@ class VoiceEngine:
         distances = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0] if load_calibration() else []
         phrase_set = set()
         for en, ar in phrases.all_fixed_phrases(active_objects, distances):
-            if Config.LANGUAGE != "ar":
+            if "en" in languages:
                 phrase_set.add((en, Config.VOICE_EN))
-            if Config.LANGUAGE != "en":
+            if "ar" in languages:
                 phrase_set.add((ar, Config.VOICE_AR))
         return phrase_set
 
@@ -532,9 +539,20 @@ class VoiceEngine:
 
     # ── Prewarm cache ─────────────────────────────────────────
 
-    def prewarm_offline(self):
-        """Synthesise every fixed phrase now, so alerts play instantly. Returns (new, total)."""
-        phrase_list = sorted(self._cacheable_phrases())
+    def language_changed(self):
+        """The language was switched at runtime: synthesise its fixed phrases in the background
+        (on the Pi a cold Piper phrase takes long enough to delay a first warning)."""
+        with self._lock:
+            if self._prewarming:
+                self._prewarm_again = True        # finish this pass, then one more
+                return
+            self._prewarming = True
+        threading.Thread(target=self._prewarm, daemon=True, name="voice-prewarm").start()
+
+    def prewarm_offline(self, languages=None):
+        """Synthesise every fixed phrase of the languages in use (or `languages`) now, so
+        alerts play instantly. Returns (new, total)."""
+        phrase_list = sorted(self._cacheable_phrases(languages or self._languages_in_use()))
         generated = 0
         for text, voice in phrase_list:
             lang = LANG_OF_VOICE.get(voice, "en")
@@ -546,9 +564,21 @@ class VoiceEngine:
         return generated, len(phrase_list)
 
     def _prewarm(self):
-        print("[Voice] Prewarm started")
-        generated, total = self.prewarm_offline()
-        print(f"[Voice] Prewarm done — {generated} new of {total} phrases.")
+        try:
+            while True:
+                print(f"[Voice] Prewarm started ({Config.LANGUAGE})")
+                generated, total = self.prewarm_offline()
+                print(f"[Voice] Prewarm done — {generated} new of {total} phrases.")
+                with self._lock:
+                    if not self._prewarm_again:
+                        return
+                    self._prewarm_again = False
+        except Exception as e:
+            self.last_error = f"prewarm: {type(e).__name__}: {e}"
+            print(f"[Voice] {self.last_error}")
+        finally:
+            with self._lock:
+                self._prewarming = False
 
 
 def main():

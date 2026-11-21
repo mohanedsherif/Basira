@@ -13,10 +13,8 @@ from ..perception.ocr_reader import OcrReader
 from ..perception.scene_describer import SceneDescriber
 from ..speech import phrases
 from ..services import sos as sos_states
-
-LANGUAGES = ("both", "en", "ar")
-# Detection threshold limits for runtime changes (API, keyboard). The default is 0.40.
-CONFIDENCE_MIN, CONFIDENCE_MAX = 0.30, 0.60
+from .. import settings_store
+from ..settings_store import CONFIDENCE_MAX, CONFIDENCE_MIN, LANGUAGES  # noqa: F401 (re-exported)
 
 
 class Controller:
@@ -42,20 +40,32 @@ class Controller:
         self.voice.toggle_mute()
         return self.voice.muted
 
+    # Settings changed here are saved (settings_store) and restored at the next start.
     def set_language(self, language):
         if language not in LANGUAGES:
             raise ValueError(f"language must be one of {', '.join(LANGUAGES)}")
+        if language == Config.LANGUAGE:
+            return
         Config.LANGUAGE = language
+        settings_store.save()
+        # Cache the new language's fixed phrases now, so its first alerts are not synthesised.
+        language_changed = getattr(self.voice, "language_changed", None)
+        if language_changed:
+            language_changed()
 
     def set_voice_rate(self, rate):
+        if not settings_store.VOICE_RATE_RE.fullmatch(str(rate)):
+            raise ValueError("voice_rate looks like +10%")
         Config.VOICE_RATE = rate
+        settings_store.save()
 
     def set_confidence(self, value):
         """Detection threshold, kept in a range where obstacles are still reported: at 0.95
         almost nothing passes, and the user would not know. Every change is announced."""
-        new = min(CONFIDENCE_MAX, max(CONFIDENCE_MIN, round(float(value), 2)))
+        new = settings_store.clamp_confidence(value)
         if new != Config.CONFIDENCE:
             Config.CONFIDENCE = new
+            settings_store.save()
             percent = round(new * 100)
             self.voice.say(f"Detection threshold {percent} percent", f"حد الكشف {percent} بالمئة", "medium")
         return Config.CONFIDENCE

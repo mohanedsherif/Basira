@@ -151,6 +151,8 @@ class Config:
     AUDIO_CACHE_DIR = str(RUNTIME_DIR / "audio_cache")
     AUDIO_CACHE_MAX_FILES = _env_int("BASIRA_AUDIO_CACHE_MAX_FILES", 600 if LOW_LATENCY else 1200)
     LANGUAGE        = os.getenv("BASIRA_LANGUAGE", "en" if LOW_LATENCY else "both")
+    # Language, threshold and voice rate changed from the app survive restarts (settings_store.py)
+    SETTINGS_FILE   = _env_path("BASIRA_SETTINGS_FILE", RUNTIME_DIR / "settings.json", PROJECT_ROOT)
     PREWARM_AUDIO   = _env_bool("BASIRA_PREWARM_AUDIO", not LOW_LATENCY)
 
     # ── Danger zone ───────────────────────────────────

@@ -15,6 +15,7 @@ from .control.headless import HeadlessLoop
 from .speech.voice import VoiceEngine
 from .speech import phrases
 from .config import Config
+from . import settings_store
 from .inference.model_manager import ModelUnavailableError
 from .services.sos import SosService
 
@@ -36,6 +37,9 @@ def main():
         for p in problems:
             print(f"  - {p}")
         raise SystemExit(2)
+    restored = settings_store.restore()
+    if restored:
+        print(f"[Settings] Restored from {Config.SETTINGS_FILE}: {restored}")
 
     show_window = display_available()
     print("=" * 50)

@@ -318,6 +318,39 @@ def test_no_distance_phrases_without_calibration(engine):
     assert not [t for t, _ in engine._cacheable_phrases() if "meters" in t]
 
 
+def wav_files():
+    return {f for f in os.listdir(Config.AUDIO_CACHE_DIR) if f.endswith(".wav")}
+
+
+def test_arabic_alerts_stay_cached_after_a_language_switch(engine, monkeypatch):
+    """Roadmap 2.2 / BUG-010: the cacheable set was fixed at start for the start language,
+    so after switching to Arabic every Arabic alert was synthesised again and deleted."""
+    engine.start()                                     # started in English
+    monkeypatch.setattr(Config, "LANGUAGE", "ar")
+    danger_en, danger_ar = phrases.danger_phrase("car")
+    engine.say(danger_en, danger_ar, "danger")
+    assert wait_for(lambda: engine.spoken_count == 1)
+    engine.say(danger_en, danger_ar, "danger")
+    assert wait_for(lambda: engine.spoken_count == 2)
+    assert engine._engines[0].calls == [(danger_ar, "ar")]           # synthesised once, then cached
+    assert engine._offline_cache_path(danger_ar, "ar").rsplit(os.sep, 1)[-1] in wav_files()
+
+
+def test_language_change_prewarms_the_new_language_in_the_background(engine, monkeypatch):
+    engine.start()
+    monkeypatch.setattr(Config, "LANGUAGE", "ar")
+    engine.language_changed()
+    danger_ar = phrases.danger_phrase("car")[1]
+    assert wait_for(lambda: os.path.exists(engine._offline_cache_path(danger_ar, "ar")), timeout=10)
+    assert not any(lang == "en" for _, lang in engine._engines[0].calls)   # only the new language
+
+
+def test_prewarm_covers_only_the_languages_in_use(engine, monkeypatch):
+    monkeypatch.setattr(Config, "LANGUAGE", "en")
+    engine.prewarm_offline()
+    assert {lang for _, lang in engine._engines[0].calls} == {"en"}
+
+
 def test_prewarm_synthesises_each_phrase_once(engine):
     new, total = engine.prewarm_offline()
     assert new == total > 100

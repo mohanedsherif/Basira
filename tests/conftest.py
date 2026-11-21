@@ -39,6 +39,13 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def private_settings_file(tmp_path, monkeypatch):
+    """Runtime setting changes are saved to disk; never let a test touch the real file."""
+    from basira.config import Config
+    monkeypatch.setattr(Config, "SETTINGS_FILE", str(tmp_path / "settings.json"))
+
+
+@pytest.fixture(autouse=True)
 def forbid_telegram(monkeypatch):
     """Tripwire: any test that reaches for the real Telegram API fails loudly."""
     import requests
