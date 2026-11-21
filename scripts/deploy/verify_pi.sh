@@ -3,7 +3,10 @@
 # Prints PASS / FAIL / SKIP per check and exits non-zero if anything failed. Changes nothing,
 # except that the speaker test plays a sentence and the camera test saves one frame.
 #
-#   bash scripts/deploy/verify_pi.sh [--no-audio]
+#   bash scripts/deploy/verify_pi.sh [--no-audio] [--expect-live-sos]
+#
+# --expect-live-sos: Telegram sending has deliberately been switched on in ~/basira/.env. Without
+# it, the SOS check fails if alerts would really be sent.
 set -uo pipefail
 
 BASE="$HOME/basira"
@@ -11,7 +14,14 @@ APP="$BASE/app"
 PY="$BASE/venv/bin/python"
 OUT="$BASE/data/verify_$(date +%Y%m%d_%H%M%S)"
 AUDIO=true
-[ "${1:-}" = "--no-audio" ] && AUDIO=false
+EXPECT_SOS=dry_run
+for arg in "$@"; do
+    case "$arg" in
+        --no-audio) AUDIO=false ;;
+        --expect-live-sos) EXPECT_SOS=live ;;
+        *) echo "Unknown option $arg"; sed -n '2,10p' "$0"; exit 2 ;;
+    esac
+done
 # Written by setup_pi.sh; decides which optional checks apply.
 EDITION=$(cat "$BASE/edition" 2>/dev/null || echo core)
 export BASIRA_PROFILE="basira-$EDITION" BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE/models" \
@@ -53,7 +63,9 @@ check ".env is private" bash -c "[ \"\$(stat -c %a '$BASE/.env')\" = 600 ]"
 
 if command -v rpicam-hello >/dev/null; then
     rpicam-hello --list-cameras >"$OUT/cameras.txt" 2>&1
-    check "CSI camera detected by libcamera" grep -q ":" "$OUT/cameras.txt"
+    # A listed camera looks like "0 : imx708 [4608x2592 ...]". libcamera's own log lines also
+    # contain colons, so matching any ':' would pass with no camera at all.
+    check "CSI camera detected by libcamera" grep -Eq '^[[:space:]]*[0-9]+ : [[:alnum:]_]+' "$OUT/cameras.txt"
     cat "$OUT/cameras.txt"
 else
     skip "rpicam-hello is not installed"
@@ -68,14 +80,44 @@ print(m.load(Config.MODEL_PATH, Config.MODEL_BACKEND, Config.FALLBACK_MODEL_PATH
 r = m.predict(cv2.imread('$OUT/camera_check.jpg'), conf=0.25)
 print(r.inference_ms, 'ms', [d.label for d in r.detections])"
 
-check "Offline speech (English)" "$PY" -c "
-from basira.speech.tts import build_engines
-assert any(e.available('en') for e in build_engines())"
-check "Offline speech (Arabic)" "$PY" -c "
-from basira.speech.tts import build_engines
-assert any(e.available('ar') for e in build_engines())"
+# The release ships Piper voices for both languages. espeak-ng would answer "available" for any
+# language, so checking "any engine" passed without the Arabic voice.
+check "Offline speech (English, Piper voice)" "$PY" -c "
+from basira.speech.tts import PiperEngine
+assert PiperEngine().available('en'), 'Piper English voice or the piper package is missing'"
+check "Offline speech (Arabic, Piper voice)" "$PY" -c "
+from basira.speech.tts import PiperEngine
+assert PiperEngine().available('ar'), 'Piper Arabic voice or the piper package is missing'"
+
+default_sink() {   # the default playback sink as PipeWire/PulseAudio report it, or nothing
+    if command -v wpctl >/dev/null; then
+        wpctl status 2>/dev/null | sed -n '/Sinks:/,/Sources:/p' | grep -F '*' | head -n 1
+    elif command -v pactl >/dev/null; then
+        pactl get-default-sink 2>/dev/null
+    fi
+}
+real_sink() {
+    local sink
+    sink=$(default_sink)
+    echo "default sink: ${sink:-none found}"
+    [ -n "$sink" ] && ! printf '%s' "$sink" | grep -qiE 'dummy|auto_null|null sink'
+}
 if $AUDIO; then
+    if command -v wpctl >/dev/null || command -v pactl >/dev/null; then
+        # A Pi with nothing plugged in has only PipeWire's "Dummy Output": playing into it
+        # succeeds, and nobody hears anything.
+        check "Audio output is a real device" real_sink
+    else
+        skip "Audio output is a real device (neither wpctl nor pactl is installed)"
+    fi
+    # Fails unless the sentence was synthesised and played without an audio error.
     check "Speaker plays a sentence" "$PY" -m basira.speech.voice --say "Basira audio test"
+    if [ -t 0 ]; then
+        read -r -p "Did you hear \"Basira audio test\" from the speaker? [y/N] " HEARD
+        check "Sentence heard by a person" test "${HEARD:-n}" = y -o "${HEARD:-n}" = Y
+    else
+        skip "Sentence heard by a person (no terminal to ask; listen and rerun interactively)"
+    fi
 else
     skip "Speaker (--no-audio)"
 fi
@@ -99,9 +141,12 @@ fi
 check "SOS database opens" "$PY" -c "
 from basira.services.sos import SosStore; from basira.config import Config
 SosStore(Config.SOS_DB_PATH).close()"
-check "SOS is in the intended mode" "$PY" -c "
+check "SOS is in the intended mode ($EXPECT_SOS)" "$PY" -c "
 from basira.services.sos import build_transport
-print('LIVE: alerts will be sent' if build_transport() else 'DRY RUN: nothing is sent')"
+mode = 'live' if build_transport() else 'dry_run'
+print('LIVE: alerts will be sent' if mode == 'live' else 'DRY RUN: nothing is sent')
+EXPECT_SOS = '$EXPECT_SOS'
+assert mode == EXPECT_SOS, f'SOS is {mode} but {EXPECT_SOS} was expected (see --expect-live-sos)'"
 cat "$OUT/last.log"
 
 if systemctl is-enabled basira.service >/dev/null 2>&1; then

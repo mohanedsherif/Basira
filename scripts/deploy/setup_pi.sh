@@ -105,12 +105,32 @@ for pkg in $APT_PACKAGES; do installed "$pkg" || MISSING="$MISSING $pkg"; done
 if [ -z "$MISSING" ]; then
     echo "All present; apt is not run."
 else
-    echo "Installing:$MISSING"
+    echo "Missing:$MISSING"
     sudo apt-get update -qq
-    # --no-upgrade: packages that are already installed (Picamera2, libcamera, ...) keep their
-    # current, working versions. Only the missing ones are added.
+    # --no-upgrade only protects the packages NAMED here. To satisfy a dependency apt may still
+    # upgrade an installed package (libcamera, Picamera2, ...) or remove a conflicting one, and
+    # -y would accept that. So simulate first, as this user (no root needed), and stop unless
+    # the plan only ADDS packages.
     # shellcheck disable=SC2086
-    sudo apt-get install -y --no-install-recommends --no-upgrade $MISSING
+    PLAN=$(apt-get -s install --no-install-recommends --no-upgrade $MISSING 2>&1) \
+        || fail "the apt simulation failed, so nothing was installed:
+$PLAN"
+    echo "apt plan (simulation):"
+    printf '%s\n' "$PLAN" | grep -E '^(Inst|Remv|Purg) ' | sed 's/^/    /' || true
+    REMOVALS=$(printf '%s\n' "$PLAN" | grep -E '^(Remv|Purg) ' || true)
+    # "Inst pkg [installed version] (new version ...)": the bracket means it is already installed.
+    UPGRADES=$(printf '%s\n' "$PLAN" | grep -E '^Inst [^ ]+ \[' || true)
+    [ -z "$REMOVALS" ] || fail "apt would remove installed packages; nothing was installed:
+$REMOVALS
+       Install the missing packages by hand after checking what depends on these."
+    [ -z "$UPGRADES" ] || fail "apt would upgrade installed packages; nothing was installed:
+$UPGRADES
+       Working versions of the camera stack must not change underneath Basira. Install by hand
+       if the upgrade is intended."
+    echo "The plan only adds packages. Installing:$MISSING"
+    # --no-remove: if the real run ever differs from the simulation, apt aborts instead of removing.
+    # shellcheck disable=SC2086
+    sudo apt-get install -y --no-install-recommends --no-upgrade --no-remove $MISSING
 fi
 
 say "Creating the Python environment"

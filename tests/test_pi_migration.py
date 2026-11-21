@@ -713,13 +713,167 @@ def test_setup_keeps_system_torch_and_installs_only_missing_packages(pi_sandbox)
                "  *espeak-ng*) exit 1 ;;\n"
                "  *Status-Abbrev*) printf 'ii ' ;;\nesac\n")
     executable(pi_sandbox.fake_bin / "sudo", f'#!/usr/bin/env bash\necho "sudo $*" >> "{posix(pi_sandbox.log)}"\n')
+    fake_apt_simulation(pi_sandbox, CLEAN_SIMULATION)
     done = pi_sandbox.run("--edition", "core", "--keep-system-torch")
     assert "Keeping python3-torch python3-torchvision" in done.stdout, done.stdout + done.stderr
     calls = pi_sandbox.log.read_text().splitlines()
     install = [c for c in calls if "apt-get install" in c]
-    assert install and "--no-upgrade" in install[0]
+    assert install and "--no-upgrade" in install[0] and "--no-remove" in install[0]
     assert install[0].split()[-1] == "espeak-ng" and "picamera2" not in install[0]
-    assert not any("remove" in c or "purge" in c for c in calls)
+    assert not any("remove" in c.replace("--no-remove", "") or "purge" in c for c in calls)
+    # The real install happens only after a simulation of exactly the same request.
+    simulation = [c for c in calls if c.startswith("apt-get -s install")]
+    assert simulation and calls.index(simulation[0]) < calls.index(install[0])
+    assert simulation[0].split()[-1] == "espeak-ng"
+
+
+CLEAN_SIMULATION = ("NOTE: This is only a simulation!\n"
+                    "Inst espeak-ng (1.52.0+dfsg-5 Debian:13.7/stable [arm64])\n"
+                    "Conf espeak-ng (1.52.0+dfsg-5 Debian:13.7/stable [arm64])\n")
+
+
+def fake_apt_simulation(sandbox, output):
+    """apt-get that answers -s with `output` and records every call (real installs go via sudo)."""
+    sim = sandbox.fake_bin.parent / "apt-simulation.txt"
+    sim.write_text(output, encoding="utf-8")
+    executable(sandbox.fake_bin / "apt-get",
+               f'#!/usr/bin/env bash\necho "apt-get $*" >> "{posix(sandbox.log)}"\n'
+               f'case " $* " in *" -s "*) cat "{posix(sim)}"; exit 0 ;; esac\nexit 1\n')
+
+
+def missing_espeak(sandbox):
+    executable(sandbox.fake_bin / "dpkg-query", "#!/usr/bin/env bash\ncase \"$*\" in\n"
+               "  *espeak-ng*) exit 1 ;;\n  *Status-Abbrev*) printf 'ii ' ;;\nesac\n")
+    executable(sandbox.fake_bin / "sudo", f'#!/usr/bin/env bash\necho "sudo $*" >> "{posix(sandbox.log)}"\n')
+
+
+@pytest.mark.parametrize("line, kind", [
+    ("Remv python3-picamera2 [0.3.38]", "remove"),
+    ("Purg libcamera0.5 [0.5.0]", "remove"),
+    ("Inst libcamera0.5 [0.5.0] (0.5.1 Raspberry Pi:stable [arm64])", "upgrade"),
+])
+@needs_bash
+def test_setup_stops_when_apt_would_remove_or_upgrade(pi_sandbox, line, kind):
+    """BUG-006 regression: `apt-get install -y --no-upgrade` still upgrades dependencies and
+    removes conflicting packages. The simulation must be clean before anything is installed."""
+    missing_espeak(pi_sandbox)
+    fake_apt_simulation(pi_sandbox, CLEAN_SIMULATION + line + "\n")
+    done = pi_sandbox.run("--edition", "core")
+    assert done.returncode != 0
+    assert line.split()[1] in done.stderr and kind in done.stderr
+    calls = pi_sandbox.log.read_text().splitlines()
+    assert not any("apt-get install" in c for c in calls), calls     # nothing was installed
+
+
+@needs_bash
+def test_setup_stops_when_the_apt_simulation_fails(pi_sandbox):
+    missing_espeak(pi_sandbox)
+    executable(pi_sandbox.fake_bin / "apt-get",
+               f'#!/usr/bin/env bash\necho "apt-get $*" >> "{posix(pi_sandbox.log)}"\n'
+               'echo "E: Unable to locate package espeak-ng" >&2\nexit 100\n')
+    done = pi_sandbox.run("--edition", "core")
+    assert done.returncode != 0 and "simulation" in done.stderr
+    assert not any("apt-get install" in c for c in pi_sandbox.log.read_text().splitlines())
+
+
+# ── verify_pi.sh and run_pi_validation.sh must fail when their checks fail ────
+
+WPCTL_DUMMY = ("Audio\n ├─ Devices:\n │      48. Built-in Audio  [alsa]\n │  \n ├─ Sinks:\n"
+               " │  *   56. Dummy Output                        [vol: 1.00]\n │  \n ├─ Sources:\n")
+WPCTL_SPEAKER = WPCTL_DUMMY.replace("56. Dummy Output", "57. USB Audio Analog Stereo")
+CAMERA_LISTED = ("Available cameras\n-----------------\n"
+                 "0 : imx708 [4608x2592 10-bit RGGB] (/base/axi/pcie@1000120000/rp1/i2c@80000/imx708@1a)\n")
+CAMERA_NONE = ("[0:00:01.123456789] [1234]  INFO Camera camera_manager.cpp:330 libcamera v0.5.2\n"
+               "No cameras available!\n")
+
+
+@pytest.fixture
+def pi_tools(tmp_path):
+    """A fake Pi home whose venv python and system tools are scripted per test."""
+    home = tmp_path / "home"
+    (home / "basira" / "app").mkdir(parents=True)
+    (home / "basira" / "venv" / "bin").mkdir(parents=True)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    executable(home / "basira" / "venv" / "bin" / "python",
+               '#!/usr/bin/env bash\ncase "$*" in\n'
+               '  *basira.speech.voice*) exit "${FAKE_VOICE_EXIT:-0}" ;;\n'
+               '  *pytest*) echo "1 failed, 9 passed"; exit "${FAKE_PYTEST_EXIT:-0}" ;;\nesac\nexit 0\n')
+    executable(fake_bin / "systemctl", "#!/usr/bin/env bash\nexit 1\n")
+
+    def run(script, *args, **env):
+        environment = {**os.environ, "HOME": posix(home), **env}
+        command = f'export PATH="{posix(fake_bin)}:$PATH"; hash -r; bash "{posix(script)}" {" ".join(args)}'
+        return subprocess.run([BASH, "-c", command], env=environment, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120,
+                              stdin=subprocess.DEVNULL)      # no terminal, as under ssh -T or CI
+
+    def tool(name, output):
+        text_file = tmp_path / f"{name}.out"
+        text_file.write_text(output, encoding="utf-8")
+        executable(fake_bin / name, f'#!/usr/bin/env bash\ncat "{posix(text_file)}"\n')
+
+    return types.SimpleNamespace(run=run, tool=tool, home=home)
+
+
+def check_line(output, name):
+    return next((l for l in output.splitlines()
+                 if l[:4] in ("PASS", "FAIL", "SKIP") and l[6:].startswith(name)), "")
+
+
+@pytest.mark.parametrize("listing, expected", [(CAMERA_LISTED, "PASS"), (CAMERA_NONE, "FAIL")])
+@needs_bash
+def test_verify_camera_check_needs_a_listed_camera(root, pi_tools, listing, expected):
+    """BUG-008 regression: any ':' (libcamera log lines have plenty) used to pass."""
+    pi_tools.tool("rpicam-hello", listing)
+    done = pi_tools.run(root / "scripts/deploy/verify_pi.sh", "--no-audio")
+    assert check_line(done.stdout, "CSI camera detected by libcamera").startswith(expected), done.stdout
+
+
+@pytest.mark.parametrize("sinks, expected", [(WPCTL_SPEAKER, "PASS"), (WPCTL_DUMMY, "FAIL")])
+@needs_bash
+def test_verify_fails_on_a_dummy_audio_sink(root, pi_tools, sinks, expected):
+    """BUG-005 regression: the Pi's only sink is PipeWire's "Dummy Output"; playing into it
+    succeeds silently, so the speaker check passed with no speaker attached."""
+    pi_tools.tool("wpctl", sinks)
+    done = pi_tools.run(root / "scripts/deploy/verify_pi.sh")
+    assert check_line(done.stdout, "Audio output is a real device").startswith(expected), done.stdout
+
+
+@needs_bash
+def test_verify_fails_when_playback_fails(root, pi_tools):
+    pi_tools.tool("wpctl", WPCTL_SPEAKER)
+    done = pi_tools.run(root / "scripts/deploy/verify_pi.sh", FAKE_VOICE_EXIT="1")
+    assert check_line(done.stdout, "Speaker plays a sentence").startswith("FAIL"), done.stdout
+    assert done.returncode != 0
+
+
+@needs_bash
+def test_verify_does_not_claim_a_listener_heard_it(root, pi_tools):
+    pi_tools.tool("wpctl", WPCTL_SPEAKER)
+    done = pi_tools.run(root / "scripts/deploy/verify_pi.sh")   # no terminal: nobody to ask
+    assert check_line(done.stdout, "Sentence heard by a person").startswith("SKIP"), done.stdout
+
+
+def test_verify_speech_and_sos_checks_can_fail(root):
+    """BUG-025 regression: espeak answers 'available' for any language, and the SOS check
+    only printed the mode."""
+    text = (root / "scripts/deploy/verify_pi.sh").read_text(encoding="utf-8")
+    arabic = text[text.index('"Offline speech (Arabic'):]
+    assert "PiperEngine().available('ar')" in arabic[:300]
+    sos = text[text.index('"SOS is in the intended mode'):]
+    assert "assert" in sos[:500] and "EXPECT_SOS" in sos[:500]
+
+
+@pytest.mark.parametrize("pytest_exit, expected_rc", [("1", 1), ("0", 0)])
+@needs_bash
+def test_validation_run_reports_test_failures(root, pi_tools, pytest_exit, expected_rc):
+    """BUG-007 regression: `pytest ... | tee ... || true` made the run end 'Done' with exit 0."""
+    done = pi_tools.run(root / "scripts/deploy/run_pi_validation.sh", FAKE_PYTEST_EXIT=pytest_exit,
+                        SOAK_MINUTES="0")
+    assert done.returncode == expected_rc, done.stdout + done.stderr
+    summary = done.stdout[done.stdout.index("== Summary"):]
+    assert ("FAIL  test suite" in summary) == (expected_rc == 1)
 
 
 def test_setup_without_the_flag_names_both_choices(root):

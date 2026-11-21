@@ -242,6 +242,36 @@ def test_second_use_of_a_phrase_needs_no_synthesis(engine):
     assert len(engine._engines[0].calls) == 1
 
 
+class FailingPlayer(ScriptedPlayer):
+    def __init__(self):
+        super().__init__(result="no_device")
+        self.ok = False
+
+
+@pytest.mark.parametrize("player, expected", [(ScriptedPlayer, 0), (FailingPlayer, 1)])
+def test_say_command_exit_status_reports_playback(tmp_path, monkeypatch, player, expected):
+    """BUG-005 regression: `python -m basira.speech.voice --say` (verify_pi.sh's speaker check)
+    always exited 0, so a Pi with no working audio output passed."""
+    monkeypatch.setattr(Config, "AUDIO_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(Config, "LANGUAGE", "en")
+    monkeypatch.setattr(voice_module, "build_engines", lambda: [WritingEngine()])
+    monkeypatch.setattr(voice_module, "build_player", lambda: player())
+    monkeypatch.setattr("sys.argv", ["voice", "--say", "Basira audio test"])
+    with pytest.raises(SystemExit) as stopped:
+        voice_module.main()
+    assert stopped.value.code == expected
+
+
+def test_say_command_fails_without_any_speech_engine(tmp_path, monkeypatch):
+    monkeypatch.setattr(Config, "AUDIO_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(voice_module, "build_engines", lambda: [])
+    monkeypatch.setattr(voice_module, "build_player", lambda: ScriptedPlayer())
+    monkeypatch.setattr("sys.argv", ["voice", "--say", "Basira audio test"])
+    with pytest.raises(SystemExit) as stopped:
+        voice_module.main()
+    assert stopped.value.code == 1
+
+
 def test_urgent_phrases_are_in_the_prewarm_set(engine, monkeypatch):
     """Regression: 'Danger! ...' and all person phrases used to miss the cache every time."""
     cacheable = engine._cacheable_phrases()

@@ -433,13 +433,22 @@ def main():
         print(f"{generated} new, {total} total phrases in {time.time() - started:.1f}s "
               f"-> {Config.AUDIO_CACHE_DIR}")
     if args.say:
+        # Exit status is what verify_pi.sh checks: 0 only if the sentence was synthesised and
+        # handed to a working audio output. (Whether anyone heard it is a separate question.)
+        if not engine._engines:
+            print("FAIL: no offline speech engine is available (BASIRA_TTS_ENGINE, Piper voices)")
+            raise SystemExit(1)
         engine.start()
         engine.read_aloud(args.say, args.lang)
-        while engine._queue.qsize() or engine._playing_priority != 999:
-            time.sleep(0.1)
-        time.sleep(0.3)
+        deadline = time.monotonic() + 60
+        while engine.spoken_count + engine.failed_count == 0 and time.monotonic() < deadline:
+            time.sleep(0.05)
         engine.stop()
-        print(engine.status())
+        status = engine.status()
+        print(status)
+        ok = status["spoken"] >= 1 and status["failed"] == 0 and status["audio_output_ok"]
+        print("RESULT: " + ("PASS" if ok else f"FAIL ({status['last_error'] or 'nothing was played'})"))
+        raise SystemExit(0 if ok else 1)
 
 
 if __name__ == "__main__":
