@@ -18,6 +18,25 @@ export function cancelErrorMessage(error) {
   return `Could not cancel: ${error?.message ?? 'unknown error'}`;
 }
 
+// What to tell the user when talking to the glasses failed. A rejected token needs a new pairing
+// code, which the bare server message ("unauthorized") does not say.
+export function connectionErrorMessage(error) {
+  if (error?.status === 401) {
+    return 'The glasses rejected the saved connection. Run pair_phone.sh on the glasses and enter the new code.';
+  }
+  return error?.message ?? 'Cannot reach the glasses';
+}
+
+// Header pill. "Connecting" while the saved connection is read and until the glasses first answer
+// or fail, so a slow or absent Pi is never shown as an empty screen.
+export function connectionState({ restoring, client, online, answered }) {
+  if (online) return { text: 'Online', label: 'Glasses connected', style: null };
+  if (restoring || (client && !answered)) {
+    return { text: 'Connecting', label: 'Connecting to the glasses', style: 'wait' };
+  }
+  return { text: 'Offline', label: 'Glasses not connected', style: 'off' };
+}
+
 // level: "danger" (no warning can be heard), "warning" (some speech is off), "ok".
 export function audioStatus(status) {
   const voice = status?.voice;

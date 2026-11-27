@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "main": "index.js",
   "dependencies": {
-    "expo": "~57.0.1",
-    "expo-build-properties": "~57.0.23",
+    "expo": "~57.0.34",
+    "expo-build-properties": "~57.0.24",
     "expo-secure-store": "~57.0.4",
-    "expo-status-bar": "~57.0.0",
+    "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
-    "react-native": "0.86.0",
+    "react-native": "0.86.3",
     "react-native-safe-area-context": "~5.7.0"
   },
   "scripts": {
@@ -16,7 +16,9 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node --test tests/api.test.mjs"
+    "test": "node --test tests/api.test.mjs tests/connection.test.mjs",
+    "start:tunnel": "expo start --tunnel",
+    "start:offline": "expo start --offline"
   },
   "private": true
 }

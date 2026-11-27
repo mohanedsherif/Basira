@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { AppState, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 
@@ -12,28 +12,38 @@ import {
   normaliseBaseUrl,
   pairWithCode,
 } from './src/api';
-import { audioStatus, canCancelSos, cancelErrorMessage, sosHistoryRows } from './src/status';
+import { startPolling } from './src/poller';
+import {
+  audioStatus,
+  canCancelSos,
+  cancelErrorMessage,
+  connectionErrorMessage,
+  connectionState,
+  sosHistoryRows,
+} from './src/status';
+import { markTiming } from './src/devTiming';
 
-const POLL_MS = 2000;
 const LANGUAGES = ['en', 'ar', 'both'];
 const LANGUAGE_NAMES = { en: 'English', ar: 'Arabic', both: 'Both' };
 const LEVEL_STYLE = { danger: 'danger', high: 'warning', medium: 'warning', low: 'safe' };
 
-function ControlButton({ label, hint, onPress }) {
+function ControlButton({ label, hint, onPress, disabled = false }) {
   return (
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={styles.controlButton}
+      style={[styles.controlButton, disabled && styles.controlButtonOff]}
     >
       <Text style={styles.controlText}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
-function ConnectionForm({ address, code, token, onChangeAddress, onChangeCode, onChangeToken, onConnect, error }) {
+function ConnectionForm({ address, code, token, onChangeAddress, onChangeCode, onChangeToken, onConnect, error, busy }) {
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Connect to the glasses</Text>
@@ -73,7 +83,7 @@ function ConnectionForm({ address, code, token, onChangeAddress, onChangeCode, o
         value={token}
       />
       {error ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text> : null}
-      <ControlButton label="Connect" onPress={onConnect} />
+      <ControlButton disabled={busy} label={busy ? 'Connecting...' : 'Connect'} onPress={onConnect} />
     </View>
   );
 }
@@ -93,7 +103,13 @@ function Screen() {
   const [sosBusy, setSosBusy] = useState(false);
   const [sosEvents, setSosEvents] = useState([]);
   const [sosNotice, setSosNotice] = useState('');
+  const [restoring, setRestoring] = useState(true);   // reading the saved connection
+  const [answered, setAnswered] = useState(false);    // the current client has had a reply or a failure
+  const [connecting, setConnecting] = useState(false);
   const pendingRequest = useRef(null);
+  const connectingRef = useRef(false);
+
+  useEffect(() => { markTiming('first render'); }, []);
 
   const client = useMemo(
     () => (connection ? createClient(connection) : null),
@@ -111,10 +127,18 @@ function Screen() {
       if (savedAddress && savedToken) {
         setConnection({ baseUrl: normaliseBaseUrl(savedAddress), token: savedToken });
       }
-    })().catch(() => setError('Could not read the saved connection.'));
+    })()
+      .catch(() => setError('Could not read the saved connection.'))
+      .finally(() => {
+        setRestoring(false);
+        markTiming('saved connection read');
+      });
   }, []);
 
   const connect = useCallback(async () => {
+    if (connectingRef.current) return;     // a pairing code works once: never send it twice
+    connectingRef.current = true;
+    setConnecting(true);
     try {
       let next;
       if (code.trim()) {
@@ -136,38 +160,54 @@ function Screen() {
       setConnection(next);
     } catch (e) {
       setError(e.status === 401 ? 'The API token was rejected.' : e.message);
+    } finally {
+      connectingRef.current = false;
+      setConnecting(false);
     }
   }, [address, code, token]);
 
   useEffect(() => {
     if (!client) return undefined;
-    let stopped = false;
+    let facesLoaded = false;
+    setAnswered(false);
+    setOnline(false);
+    const started = Date.now();
 
-    async function poll() {
-      try {
+    const poller = startPolling({
+      tick: async () => {
         const [nextStatus, nextDetections, nextSos] = await Promise.all([
           client.status(), client.detections(), client.sosList(),
         ]);
-        if (stopped) return;
+        return { nextStatus, nextDetections, nextSos };
+      },
+      onSuccess: ({ nextStatus, nextDetections, nextSos }) => {
+        if (!facesLoaded) {
+          markTiming(`first answer from the glasses (${Date.now() - started} ms after connecting)`);
+          facesLoaded = true;            // also retried after the glasses come back
+          client.faces().then((body) => setFaces(body.faces)).catch(() => { facesLoaded = false; });
+        }
         setStatus(nextStatus);
         setBoxes(nextDetections.boxes);
         setAlerts(nextDetections.alerts);
         setSosEvents(nextSos.events);
         setOnline(true);
+        setAnswered(true);
         setError('');
-      } catch (e) {
-        if (stopped) return;
+      },
+      onFailure: (e) => {
         setOnline(false);
-        setError(e.message);
-      }
-    }
+        setAnswered(true);
+        setError(connectionErrorMessage(e));
+      },
+    });
 
-    poll();
-    client.faces().then((body) => !stopped && setFaces(body.faces)).catch(() => {});
-    const timer = setInterval(poll, POLL_MS);
+    // iOS suspends the app in the background; check at once on return instead of showing old data.
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') poller.pollNow();
+    });
     return () => {
-      stopped = true;
-      clearInterval(timer);
+      poller.stop();
+      subscription.remove();
     };
   }, [client]);
 
@@ -176,10 +216,8 @@ function Screen() {
   const sosStatus = sosEvent?.status;
   useEffect(() => {
     if (!client || !sosId || TERMINAL_SOS_STATES.includes(sosStatus)) return undefined;
-    const timer = setInterval(() => {
-      client.sosEvent(sosId).then(setSosEvent).catch(() => {});
-    }, POLL_MS);
-    return () => clearInterval(timer);
+    const poller = startPolling({ tick: () => client.sosEvent(sosId), onSuccess: setSosEvent });
+    return () => poller.stop();
   }, [client, sosId, sosStatus]);
 
   const run = useCallback(
@@ -227,28 +265,34 @@ function Screen() {
   const detectionOk = status?.detector?.detection_state === 'ACTIVE';
   const audio = audioStatus(status);
   const history = sosHistoryRows(sosEvents);
+  const pill = connectionState({ restoring, client, online, answered });
+  const showForm = !restoring && (!client || (!online && answered && error));
 
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar style="light" />
-      <ScrollView contentContainerStyle={styles.content}>
+      {/* "handled": a tap on Connect (or SOS) while the keyboard is open acts at once. By default
+          the first tap only closed the keyboard, so Connect needed two taps (seen on Android). */}
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>Basira Mobile</Text>
             <Text style={styles.title}>Smart glasses control</Text>
           </View>
           <View
-            accessibilityLabel={online ? 'Glasses connected' : 'Glasses not connected'}
-            style={[styles.statusPill, !online && styles.statusPillOff]}
+            accessibilityLabel={pill.label}
+            accessibilityLiveRegion="polite"
+            style={[styles.statusPill, pill.style === 'off' && styles.statusPillOff, pill.style === 'wait' && styles.statusPillWait]}
           >
-            <View style={[styles.statusDot, !online && styles.statusDotOff]} />
-            <Text style={styles.statusText}>{online ? 'Online' : 'Offline'}</Text>
+            <View style={[styles.statusDot, pill.style === 'off' && styles.statusDotOff, pill.style === 'wait' && styles.statusDotWait]} />
+            <Text style={styles.statusText}>{pill.text}</Text>
           </View>
         </View>
 
-        {!client || (!online && error) ? (
+        {showForm ? (
           <ConnectionForm
             address={address}
+            busy={connecting}
             code={code}
             error={error}
             onChangeAddress={setAddress}
@@ -421,6 +465,12 @@ const styles = StyleSheet.create({
   statusPillOff: {
     backgroundColor: '#4a2323',
   },
+  statusPillWait: {
+    backgroundColor: '#3d3a1f',
+  },
+  statusDotWait: {
+    backgroundColor: '#f2b84b',
+  },
   statusDot: {
     backgroundColor: '#46f2a7',
     borderRadius: 5,
@@ -579,6 +629,9 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 48,
     justifyContent: 'center',
+  },
+  controlButtonOff: {
+    opacity: 0.6,
   },
   controlText: {
     color: '#ffffff',

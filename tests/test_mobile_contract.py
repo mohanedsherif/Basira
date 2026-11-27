@@ -37,7 +37,7 @@ pytestmark = pytest.mark.skipif(NODE is None or not MOBILE.is_dir(), reason="Nod
 
 
 def test_mobile_unit_tests(root):
-    done = subprocess.run([NODE, "--test", "tests/api.test.mjs"], cwd=root / "mobile",
+    done = subprocess.run([NODE, "--test", "tests/api.test.mjs", "tests/connection.test.mjs"], cwd=root / "mobile",
                           capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stdout + done.stderr
 

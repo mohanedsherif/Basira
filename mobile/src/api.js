@@ -87,21 +87,25 @@ export async function pairWithCode({ address, code, fetchImpl = fetch, timeoutMs
   }
 }
 
-export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 5000 }) {
+// Reads that the app repeats every couple of seconds use readTimeoutMs: the glasses answer them in
+// well under a second on the local network (measured 80-260 ms), so waiting longer only delays
+// noticing that they are off. Actions (commands, settings, SOS) keep the longer timeoutMs.
+export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 5000, readTimeoutMs = 3000 }) {
   const request = (method, path, body) => send({ baseUrl, token, fetchImpl, timeoutMs }, method, path, body);
+  const read = (path) => send({ baseUrl, token, fetchImpl, timeoutMs: readTimeoutMs }, 'GET', path);
 
   return {
-    health: () => request('GET', '/health'),
+    health: () => read('/health'),
     // Opens a pairing window for another phone; answers { pin, expires_in }.
     startPairing: () => request('POST', '/pairing/start'),
-    status: () => request('GET', '/status'),
-    detections: () => request('GET', '/detections'),
+    status: () => read('/status'),
+    detections: () => read('/detections'),
     command: (name) => request('POST', `/commands/${name}`),
     settings: (values) => request('POST', '/settings', values),
-    faces: () => request('GET', '/faces'),
+    faces: () => read('/faces'),
     deleteFace: (id) => request('DELETE', `/faces/${encodeURIComponent(id)}`),
-    sosList: () => request('GET', '/sos'),
-    sosEvent: (id) => request('GET', `/sos/${encodeURIComponent(id)}`),
+    sosList: () => read('/sos'),
+    sosEvent: (id) => read(`/sos/${encodeURIComponent(id)}`),
     sosCancel: (id) => request('POST', `/sos/${encodeURIComponent(id)}/cancel`),
     // Reuse the same requestId when retrying, so a lost reply cannot raise a second alert.
     sos: ({ requestId, message, latitude, longitude }) =>

@@ -1,3 +1,4 @@
+import './src/devTiming'; // first, so its clock starts as the bundle starts (dev builds only)
 import { registerRootComponent } from 'expo';
 
 import App from './App';
