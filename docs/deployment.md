@@ -129,6 +129,19 @@ service runs. It prints the Pi's address and a 6-digit pairing code; enter both
 in the app, which exchanges the code for the token. The code works once, for two minutes, and five
 wrong codes close it. Neither the code nor the token is written to the journal.
 
+### Expo Web development CORS
+
+CORS is off by default. Android Expo Go is a native client and needs no CORS setting. For local
+Expo Web development only, add this exact allowlist entry to `~/basira/.env` (never `*`):
+
+```bash
+BASIRA_API_DEV_CORS_ORIGINS=http://localhost:8081
+```
+
+The setting permits only that origin to preflight and read API replies; it does not bypass Bearer
+authentication or change pairing, SOS, or private-network checks. Remove the line (or leave it
+empty) to disable browser access again.
+
 Limits of plain HTTP: anyone on the same network who captures the traffic can read the token, and
 with it mute the glasses, change the detection threshold, delete enrolled faces or raise an SOS.
 Use a home network or the phone's own hotspot, never public Wi-Fi, and never forward port 8765

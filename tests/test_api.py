@@ -330,6 +330,75 @@ def test_pairing_needs_the_token_to_open(api):
     assert requests.post(f"{base}/pairing/start").status_code == 401
 
 
+@pytest.fixture
+def cors_api(tmp_path):
+    """A server with the one Expo Web development origin explicitly enabled."""
+    sos = S.SosService(S.SosStore(tmp_path / "db.sqlite3"), None)
+    sos.start()
+    controller = Controller(StubCamera(), StubDetector(), StubVoice(), sos, ocr_reader=StubOcr())
+    server = ApiServer(
+        controller, host="127.0.0.1", port=0, token=TOKEN,
+        cors_origins=("http://localhost:8081",),
+    )
+    server.start()
+    base = f"http://127.0.0.1:{server.port}"
+    session = requests.Session()
+    session.headers["Authorization"] = f"Bearer {TOKEN}"
+    yield base, session
+    server.stop()
+    controller.close()
+    sos.stop()
+
+
+def test_cors_preflight_allows_the_configured_expo_web_origin(cors_api):
+    base, _ = cors_api
+    r = requests.options(f"{base}/pair", headers={
+        "Origin": "http://localhost:8081",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert r.status_code == 204
+    assert r.headers["Access-Control-Allow-Origin"] == "http://localhost:8081"
+    assert set(r.headers["Access-Control-Allow-Methods"].replace(" ", "").split(",")) == {"GET", "POST", "DELETE"}
+    assert set(r.headers["Access-Control-Allow-Headers"].replace(" ", "").lower().split(",")) == {"authorization", "content-type"}
+    assert r.headers["Vary"] == "Origin"
+
+
+def test_cors_rejects_untrusted_origin_without_consuming_the_pairing_pin(cors_api):
+    base, session = cors_api
+    opened = start_pairing(base, session)
+    r = requests.options(f"{base}/pair", headers={
+        "Origin": "http://attacker.invalid",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert r.status_code == 403 and "Access-Control-Allow-Origin" not in r.headers
+    r = requests.post(f"{base}/pair", json={"pin": opened["pin"]}, headers={"Origin": "http://attacker.invalid"})
+    assert r.status_code == 403 and "Access-Control-Allow-Origin" not in r.headers
+    # The rejected cross-origin request cannot use up a valid, one-time code.
+    assert requests.post(
+        f"{base}/pair", json={"pin": opened["pin"]}, headers={"Origin": "http://localhost:8081"}
+    ).json() == {"token": TOKEN}
+
+
+def test_cors_actual_pairing_response_is_exposed_only_to_the_configured_origin(cors_api):
+    base, session = cors_api
+    opened = start_pairing(base, session)
+    r = requests.post(
+        f"{base}/pair", json={"pin": opened["pin"]}, headers={"Origin": "http://localhost:8081"}
+    )
+    assert r.status_code == 200 and r.json() == {"token": TOKEN}
+    assert r.headers["Access-Control-Allow-Origin"] == "http://localhost:8081"
+    assert r.headers["Vary"] == "Origin"
+
+
+def test_cors_does_not_bypass_bearer_authentication(cors_api):
+    base, _ = cors_api
+    r = requests.get(f"{base}/status", headers={"Origin": "http://localhost:8081"})
+    assert r.status_code == 401
+    assert r.headers["Access-Control-Allow-Origin"] == "http://localhost:8081"
+
+
 def test_pairing_with_the_right_pin_gives_the_token_once(api):
     base, s, _ = api
     opened = start_pairing(base, s)

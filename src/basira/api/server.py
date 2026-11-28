@@ -47,6 +47,8 @@ MAX_BODY_BYTES = 64 * 1024
 FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 PIN_FORMAT = re.compile(r"^\d{6}$")
 PAIRING_MAX_ATTEMPTS = 5
+CORS_METHODS = frozenset(("GET", "POST", "DELETE"))
+CORS_HEADERS = frozenset(("authorization", "content-type"))
 
 
 def json_safe(value):
@@ -139,14 +141,51 @@ class Handler(BaseHTTPRequestHandler):
     def controller(self):
         return self.server.controller
 
+    def _cors_origin(self):
+        """Return the request's explicitly trusted browser origin, if any."""
+        origin = self.headers.get("Origin")
+        if origin and origin in self.server.cors_origins:
+            return origin
+        return None
+
+    def _cors_headers(self):
+        origin = self._cors_origin()
+        if not origin:
+            return ()
+        # Vary prevents a proxy from reusing an allowlisted response for another origin.
+        return (("Access-Control-Allow-Origin", origin), ("Vary", "Origin"))
+
     def _reply(self, status, body):
         # allow_nan=False: a bare NaN is not JSON, and the app's JSON parser rejects the whole reply.
         payload = json.dumps(json_safe(body), ensure_ascii=False, default=str, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
+        for name, value in self._cors_headers():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(payload)
+
+    def _preflight(self):
+        """Answer a trusted browser's CORS preflight without weakening API auth."""
+        if not client_allowed(self.client_address[0]):
+            return self._reply(403, {"error": "private network clients only"})
+        origin = self.headers.get("Origin")
+        requested_method = self.headers.get("Access-Control-Request-Method", "").upper()
+        requested_headers = {
+            header.strip().lower()
+            for header in self.headers.get("Access-Control-Request-Headers", "").split(",")
+            if header.strip()
+        }
+        if origin not in self.server.cors_origins or requested_method not in CORS_METHODS or not requested_headers <= CORS_HEADERS:
+            return self._reply(403, {"error": "CORS origin, method, or headers not allowed"})
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Methods", ", ".join(sorted(CORS_METHODS)))
+        self.send_header("Access-Control-Allow-Headers", ", ".join(sorted(CORS_HEADERS)))
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _read_json(self):
         try:
@@ -175,6 +214,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not client_allowed(self.client_address[0]):
                 return self._reply(403, {"error": "private network clients only"})
+            # Once development CORS is enabled, reject an Origin header outside its explicit
+            # allowlist. Requests without Origin (Expo Go, curl, the pairing utility) retain
+            # the existing native-client behavior.
+            if self.headers.get("Origin") and self.headers.get("Origin") not in self.server.cors_origins:
+                return self._reply(403, {"error": "CORS origin not allowed"})
             if method == "GET" and path == "/health":
                 return self._reply(200, {"ok": True})
             if method == "POST" and path == "/pair":
@@ -298,15 +342,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self._dispatch("DELETE")
 
+    def do_OPTIONS(self):
+        self._preflight()
+
 
 class ApiServer:
-    def __init__(self, controller, host=None, port=None, token=None):
+    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None):
         self._server = ThreadingHTTPServer(
             (bind_address(host or Config.API_HOST), Config.API_PORT if port is None else port), Handler)
         self._server.daemon_threads = True
         self._server.controller = controller
         self._server.token = Config.API_TOKEN if token is None else token
         self._server.pairing = Pairing()
+        # Empty is the secure default: CORS support is a local development opt-in only.
+        self._server.cors_origins = frozenset(
+            Config.API_DEV_CORS_ORIGINS if cors_origins is None else cors_origins)
         self._thread = None
 
     @property

@@ -3,6 +3,7 @@ Basira runtime configuration.
 """
 
 import os
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from .env import PROFILES, load_environment, profile_path
@@ -40,6 +41,24 @@ def _env_path(name, default, root):
     if not p.is_absolute() and not p.exists():
         p = root / p
     return str(p)
+
+
+def _env_origins(name):
+    """Comma-separated web origins. Empty means browser CORS stays disabled."""
+    return tuple(origin.strip().rstrip("/") for origin in os.getenv(name, "").split(",") if origin.strip())
+
+
+def _valid_origin(origin):
+    """An HTTP Origin has a scheme and host, but no path, query, or credentials."""
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https") and bool(parsed.netloc) and
+        not parsed.username and not parsed.password and
+        parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+    )
 
 
 class Config:
@@ -321,6 +340,9 @@ class Config:
     API_PORT    = _env_int("BASIRA_API_PORT", 8765)
     API_TOKEN   = os.getenv("BASIRA_API_TOKEN", "")           # required on every request except /health, /pair
     API_PAIRING_SECONDS = _env_float("BASIRA_API_PAIRING_SECONDS", 120.0)   # PIN pairing window
+    # Development browser access only. This is deliberately opt-in and never accepts '*'.
+    # Native Expo Go does not need CORS and keeps working when this is empty.
+    API_DEV_CORS_ORIGINS = _env_origins("BASIRA_API_DEV_CORS_ORIGINS")
 
     # ── SOS ───────────────────────────────────────────
     # Dry run records the alert but sends nothing. Real sends need all three of: dry run
@@ -403,6 +425,12 @@ class Config:
                 problems.append(f"BASIRA_API_HOST={cls.API_HOST!r} must be lan, localhost or an IP address")
         if cls.API_ENABLED and not cls.API_TOKEN:
             problems.append("BASIRA_API_ENABLED needs BASIRA_API_TOKEN (see .env.example)")
+        for origin in cls.API_DEV_CORS_ORIGINS:
+            if not _valid_origin(origin):
+                problems.append(
+                    f"BASIRA_API_DEV_CORS_ORIGINS contains invalid origin {origin!r}; "
+                    "use comma-separated http(s) origins without paths"
+                )
         if not cls.SOS_DRY_RUN and not (cls.TELEGRAM_BOT_TOKEN and cls.TELEGRAM_CHAT_ID):
             problems.append("BASIRA_SOS_DRY_RUN=false needs BASIRA_TELEGRAM_BOT_TOKEN and BASIRA_TELEGRAM_CHAT_ID")
         return problems
