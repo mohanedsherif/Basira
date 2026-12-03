@@ -1,0 +1,187 @@
+{
+  "created": "2026-12-03 15:33",
+  "measured_on": "PC (AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD, cuda); held-out ROD test split (grouped by source photo/video/session). NOT measured on the glasses.",
+  "dataset": "ROD-Dataset, huggingface.co/datasets/Abtinzandi/Obstacle-Detection-Dataset-YOLO (MIT)",
+  "model": "hazard_yolo11n_416.pt",
+  "input_size": 416,
+  "confidence": 0.35,
+  "confidence_chosen_on": "validation split",
+  "validation_at_confidence": {
+    "threshold": 0.35,
+    "tp": 830,
+    "fp": 138,
+    "fn": 478,
+    "objects": 1308,
+    "precision": 0.857,
+    "recall": 0.635,
+    "f1": 0.729,
+    "false_negative_rate": 0.365,
+    "false_positives_per_image": 0.057
+  },
+  "gate": {
+    "precision": 0.75,
+    "recall": 0.5,
+    "min_test_objects": 30,
+    "required_on": "validation and test"
+  },
+  "classes": {
+    "stairs": {
+      "precision": 0.843,
+      "recall": 0.78,
+      "ap50": 0.839,
+      "test_objects": 254,
+      "false_negatives": 56,
+      "validation_precision": 0.934,
+      "validation_recall": 0.84,
+      "recall_low_light": 0.622,
+      "recall_motion_blur": 0.571,
+      "status": "experimental",
+      "why_not": []
+    },
+    "pole": {
+      "precision": 0.554,
+      "recall": 0.391,
+      "ap50": 0.379,
+      "test_objects": 92,
+      "false_negatives": 56,
+      "validation_precision": 0.491,
+      "validation_recall": 0.429,
+      "recall_low_light": 0.228,
+      "recall_motion_blur": 0.12,
+      "status": "unreliable",
+      "why_not": [
+        "validation precision 0.491 < 0.75",
+        "validation recall 0.429 < 0.5",
+        "test precision 0.554 < 0.75",
+        "test recall 0.391 < 0.5"
+      ]
+    },
+    "manhole": {
+      "precision": 0.41,
+      "recall": 0.043,
+      "ap50": 0.184,
+      "test_objects": 375,
+      "false_negatives": 359,
+      "validation_precision": 0.542,
+      "validation_recall": 0.052,
+      "recall_low_light": 0.027,
+      "recall_motion_blur": 0.0,
+      "status": "unreliable",
+      "why_not": [
+        "validation precision 0.542 < 0.75",
+        "validation recall 0.052 < 0.5",
+        "test precision 0.41 < 0.75",
+        "test recall 0.043 < 0.5"
+      ]
+    },
+    "guard rail": {
+      "precision": 0.677,
+      "recall": 0.283,
+      "ap50": 0.314,
+      "test_objects": 237,
+      "false_negatives": 170,
+      "validation_precision": 0.617,
+      "validation_recall": 0.362,
+      "recall_low_light": 0.245,
+      "recall_motion_blur": 0.076,
+      "status": "unreliable",
+      "why_not": [
+        "validation precision 0.617 < 0.75",
+        "validation recall 0.362 < 0.5",
+        "test precision 0.677 < 0.75",
+        "test recall 0.283 < 0.5"
+      ]
+    },
+    "trash bin": {
+      "precision": 0.89,
+      "recall": 0.909,
+      "ap50": 0.889,
+      "test_objects": 231,
+      "false_negatives": 21,
+      "validation_precision": 0.938,
+      "validation_recall": 0.981,
+      "recall_low_light": 0.84,
+      "recall_motion_blur": 0.792,
+      "status": "experimental",
+      "why_not": []
+    },
+    "traffic cone": {
+      "precision": 0.888,
+      "recall": 0.957,
+      "ap50": 0.957,
+      "test_objects": 141,
+      "false_negatives": 6,
+      "validation_precision": 0.958,
+      "validation_recall": 0.968,
+      "recall_low_light": 0.936,
+      "recall_motion_blur": 0.922,
+      "status": "experimental",
+      "why_not": []
+    },
+    "traffic barrel": {
+      "precision": 1.0,
+      "recall": 0.774,
+      "ap50": 0.879,
+      "test_objects": 84,
+      "false_negatives": 19,
+      "validation_precision": 1.0,
+      "validation_recall": 0.984,
+      "recall_low_light": 0.762,
+      "recall_motion_blur": 0.81,
+      "status": "experimental",
+      "why_not": []
+    },
+    "plant pot": {
+      "precision": 0.988,
+      "recall": 0.923,
+      "ap50": 0.966,
+      "test_objects": 91,
+      "false_negatives": 7,
+      "validation_precision": 0.903,
+      "validation_recall": 0.824,
+      "recall_low_light": 0.56,
+      "recall_motion_blur": 0.802,
+      "status": "experimental",
+      "why_not": []
+    },
+    "electrical box": {
+      "precision": 0.947,
+      "recall": 0.922,
+      "ap50": 0.922,
+      "test_objects": 77,
+      "false_negatives": 6,
+      "validation_precision": 0.869,
+      "validation_recall": 1.0,
+      "recall_low_light": 0.909,
+      "recall_motion_blur": 0.857,
+      "status": "experimental",
+      "why_not": []
+    },
+    "bicycle rack": {
+      "precision": 0.872,
+      "recall": 0.919,
+      "ap50": 0.937,
+      "test_objects": 37,
+      "false_negatives": 3,
+      "validation_precision": 1.0,
+      "validation_recall": 0.96,
+      "recall_low_light": 0.622,
+      "recall_motion_blur": 0.297,
+      "status": "experimental",
+      "why_not": []
+    },
+    "tree": {
+      "precision": 0.831,
+      "recall": 0.81,
+      "ap50": 0.817,
+      "test_objects": 310,
+      "false_negatives": 59,
+      "validation_precision": 0.86,
+      "validation_recall": 0.737,
+      "recall_low_light": 0.532,
+      "recall_motion_blur": 0.335,
+      "status": "experimental",
+      "why_not": []
+    }
+  }
+}

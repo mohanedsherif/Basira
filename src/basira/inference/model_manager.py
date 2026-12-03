@@ -496,8 +496,9 @@ class ModelManager:
             backend.output_details = interp.get_output_details()
 
     # ── inference ──
-    def predict(self, image, conf=0.25, classes=None, max_det=100) -> InferenceResult:
-        """Run detection on a BGR uint8 image. Boxes are returned in that image's pixels."""
+    def predict(self, image, conf=0.25, classes=None, max_det=100, iou=0.7, agnostic=False) -> InferenceResult:
+        """Run detection on a BGR uint8 image. Boxes are returned in that image's pixels.
+        iou/agnostic are the NMS settings (Ultralytics defaults: 0.7, per class)."""
         if self._active is None:
             raise ModelUnavailableError("No detection model is loaded", self.load_errors)
         model, info = self._active.model, self._active.info
@@ -511,6 +512,8 @@ class ModelManager:
                 conf=conf,
                 classes=classes,
                 max_det=max_det,
+                iou=iou,
+                agnostic_nms=agnostic,
                 verbose=False,
             )
         except Exception as e:

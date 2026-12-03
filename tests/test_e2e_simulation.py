@@ -18,6 +18,7 @@ from basira.config import Config
 from basira.camera.sources import OpenCVCamera
 from basira.control.controller import Controller
 from basira.perception.detector import DetectorThread
+from basira.speech import phrases
 from basira.speech.voice import VoiceEngine
 from basira.services import sos as S
 
@@ -106,7 +107,9 @@ def test_scene_summary_on_request(pipeline):
     _, detector, voice, _ = pipeline
     assert wait_for(lambda: detector.get_boxes())
     detector.request_scene_summary()
-    assert wait_for(lambda: any(t.startswith("I can see") for t in voice.spoken_log))
+    # Confirmed objects only ("I can detect a person and a bus."), or the honest "nothing".
+    assert wait_for(lambda: any(t.startswith("I can detect") or t == phrases.NOTHING_AHEAD[0]
+                                for t in voice.spoken_log))
 
 
 def test_slow_voice_does_not_slow_detection(pipeline):

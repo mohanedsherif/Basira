@@ -41,6 +41,8 @@ export function newRequestId() {
 async function send({ baseUrl, token, fetchImpl, timeoutMs }, method, path, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Expo Web's JSON POST causes a browser OPTIONS preflight. The Pi only permits it for
+  // explicit development origins; Android Expo Go has no browser CORS enforcement.
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   let response;
@@ -100,6 +102,8 @@ export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 50
     startPairing: () => request('POST', '/pairing/start'),
     status: () => read('/status'),
     detections: () => read('/detections'),
+    // Demonstration view: models, objects with track ids, alert reasons, measured performance.
+    diagnostics: () => read('/diagnostics'),
     command: (name) => request('POST', `/commands/${name}`),
     settings: (values) => request('POST', '/settings', values),
     faces: () => read('/faces'),
@@ -107,6 +111,10 @@ export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 50
     sosList: () => read('/sos'),
     sosEvent: (id) => read(`/sos/${encodeURIComponent(id)}`),
     sosCancel: (id) => request('POST', `/sos/${encodeURIComponent(id)}/cancel`),
+    // Voice assistant: the glasses record and transcribe; the app starts it and follows its state.
+    voiceStatus: () => read('/voice'),
+    voiceStart: () => request('POST', '/voice/start'),
+    voiceCancel: () => request('POST', '/voice/cancel'),
     // Reuse the same requestId when retrying, so a lost reply cannot raise a second alert.
     sos: ({ requestId, message, latitude, longitude }) =>
       request('POST', '/sos', { request_id: requestId, message, latitude, longitude }),

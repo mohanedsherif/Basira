@@ -4,7 +4,8 @@ Ground-truth accuracy of Basira's detection path on labelled images.
 Runs every image through ModelManager.predict, the call the detector makes, keeps all
 detections down to a low confidence, and computes metrics offline at each threshold:
 
-    precision, recall, F1, false positives per image, false-negative rate, AP50
+    precision, recall, F1, false positives per image, false-negative rate, AP50, mAP50-95,
+    and cross-class duplicates (one object reported as two classes, e.g. car + truck)
 
 The operating confidence is chosen on one half of the images and reported on the other half,
 so it is not tuned on its own test data. Results are accuracy only; speed lives in the
@@ -50,6 +51,8 @@ HAZARD_CLASSES = GROUPS["people"] + GROUPS["animals"] + GROUPS["vehicles"] + GRO
 THRESHOLDS = [round(t, 2) for t in np.arange(0.10, 0.96, 0.05)]
 LOW_CONF = 0.05
 IOU_MATCH = 0.5
+IOU_RANGE = [round(0.5 + 0.05 * i, 2) for i in range(10)]   # COCO mAP50-95
+DUPLICATE_IOU = 0.7      # two kept boxes of different classes overlapping this much: one object
 # An object filling this share of the frame is close enough to matter to someone walking.
 # COCO also labels tiny background objects, which would otherwise dominate recall.
 NEAR_AREA = 0.05
@@ -161,8 +164,29 @@ def iou_matrix(a, b):
 
 def match_image(dets, gts, frame_area):
     """Greedy matching per class, highest confidence first. Returns (class, confidence, is_tp)
-    for every detection, the ground-truth count per class, and (class, confidence it was
-    found at, 0 if missed) for each near object."""
+    for every detection, the ground-truth count per class, (class, confidence it was found at,
+    0 if missed) for each near object, records at every IoU of IOU_RANGE, and the
+    cross-class duplicate pairs as (confidence of the weaker box)."""
+    base = _match_at(dets, gts, frame_area, IOU_MATCH)
+    by_iou = {t: _match_at(dets, gts, frame_area, t)[0] for t in IOU_RANGE}
+    return (*base, by_iou, cross_class_duplicates(dets))
+
+
+def cross_class_duplicates(dets):
+    """min(confidence) of each pair of boxes with different classes and IoU >= DUPLICATE_IOU."""
+    if len(dets) < 2:
+        return []
+    boxes = [d[2] for d in dets]
+    ious = iou_matrix(boxes, boxes)
+    pairs = []
+    for i in range(len(dets)):
+        for j in range(i + 1, len(dets)):
+            if dets[i][0] != dets[j][0] and ious[i, j] >= DUPLICATE_IOU:
+                pairs.append(min(dets[i][1], dets[j][1]))
+    return pairs
+
+
+def _match_at(dets, gts, frame_area, iou_match):
     records = []
     near = []
     counts = defaultdict(int)
@@ -186,7 +210,7 @@ def match_image(dets, gts, frame_area):
         for i, (confidence, _) in enumerate(items):
             row = np.where(taken, -1.0, ious[i])
             j = int(row.argmax())
-            hit = row[j] >= IOU_MATCH
+            hit = row[j] >= iou_match
             if hit:
                 taken[j] = True
                 found_at[j] = confidence
@@ -228,7 +252,7 @@ def average_precision(records, counts, class_id):
     return float(np.sum((recall[1:] - recall[:-1]) * precision[1:]))
 
 
-def evaluate_images(manager, images, condition, preprocess, seed):
+def evaluate_images(manager, images, condition, preprocess, seed, agnostic=False):
     """All (record list, counts) per image, for one condition and preprocessing mode."""
     rng = np.random.default_rng(seed)
     per_image = []
@@ -241,13 +265,13 @@ def evaluate_images(manager, images, condition, preprocess, seed):
         gts = read_labels(path, w, h)
         img, gts = apply_condition(condition, img, gts, rng)
         if preprocess == "squash":
-            result = manager.predict(cv2.resize(img, (size, size)), conf=LOW_CONF, max_det=100)
+            result = manager.predict(cv2.resize(img, (size, size)), conf=LOW_CONF, max_det=100, agnostic=agnostic)
             sx, sy = w / size, h / size
             dets = [(d.class_id, d.confidence, (d.bbox_xyxy[0] * sx, d.bbox_xyxy[1] * sy,
                                                 d.bbox_xyxy[2] * sx, d.bbox_xyxy[3] * sy))
                     for d in result.detections]
         else:
-            result = manager.predict(img, conf=LOW_CONF, max_det=100)
+            result = manager.predict(img, conf=LOW_CONF, max_det=100, agnostic=agnostic)
             dets = [(d.class_id, d.confidence, d.bbox_xyxy) for d in result.detections]
         per_image.append(match_image(dets, gts, w * h))
     return per_image
@@ -255,7 +279,7 @@ def evaluate_images(manager, images, condition, preprocess, seed):
 
 def combine(per_image):
     records, counts = [], defaultdict(int)
-    for r, c, _ in per_image:
+    for r, c, *_ in per_image:
         records += r
         for k, v in c.items():
             counts[k] += v
@@ -263,7 +287,7 @@ def combine(per_image):
 
 
 def near_recall(per_image, class_ids, threshold):
-    found = [conf for _, _, near in per_image for c, conf in near if c in class_ids]
+    found = [conf for _, _, near, *_ in per_image for c, conf in near if c in class_ids]
     if not found:
         return float("nan"), 0
     return sum(1 for conf in found if conf >= threshold) / len(found), len(found)
@@ -275,9 +299,17 @@ def summarise(per_image, operating_conf):
     ids = {n: i for i, n in enumerate(COCO_NAMES)}
     hazard = {ids[n] for n in HAZARD_CLASSES}
     aps = [average_precision(records, counts, c) for c in range(len(COCO_NAMES)) if counts.get(c)]
+    present = [c for c in range(len(COCO_NAMES)) if counts.get(c)]
+    ap_range = []
+    for t in IOU_RANGE:
+        recs = [r for item in per_image for r in item[3][t]]
+        ap_range.append(np.mean([average_precision(recs, counts, c) for c in present]))
+    duplicates = sum(1 for item in per_image for conf in item[4] if conf >= operating_conf)
     out = {
         "images": images,
         "mAP50_all_classes": float(np.mean(aps)) if aps else float("nan"),
+        "mAP50_95_all_classes": float(np.mean(ap_range)) if present else float("nan"),
+        "cross_class_duplicates_per_100_images": 100 * duplicates / images if images else float("nan"),
         "hazard": metrics_at(records, counts, hazard, operating_conf, images),
         "near_hazard_recall": near_recall(per_image, hazard, operating_conf)[0],
         "near_hazard_objects": near_recall(per_image, hazard, operating_conf)[1],
@@ -328,23 +360,31 @@ def run(args):
             manager = ModelManager(input_size=imgsz, device=args.device, warmup_runs=1, logger=lambda *_: None)
             info = manager.load(model)
             for preprocess in args.preprocess:
+              for nms in args.nms:
+                agnostic = nms == "agnostic"
                 started = time.time()
-                tuning = evaluate_images(manager, tune, "clean", preprocess, 1)
+                tuning = evaluate_images(manager, tune, "clean", preprocess, 1, agnostic)
                 threshold, sweep = choose_threshold(tuning, args.min_precision)
                 entry = {"model": Path(model).name, "format": info.format, "input_size": info.input_size,
-                         "preprocess": preprocess, "chosen_confidence": threshold, "sweep_on_tuning_half": sweep,
-                         "conditions": {}}
-                conditions = args.conditions if preprocess == args.preprocess[0] else ["clean"]
+                         "preprocess": preprocess, "nms": nms, "chosen_confidence": threshold,
+                         "sweep_on_tuning_half": sweep, "conditions": {}}
+                first = preprocess == args.preprocess[0] and nms == args.nms[0]
+                conditions = args.conditions if first else ["clean"]
+                clean = None
                 for condition in conditions:
-                    entry["conditions"][condition] = summarise(
-                        evaluate_images(manager, test, condition, preprocess, 2), threshold)
-                    hazard = entry["conditions"][condition]["hazard"]
-                    print(f"{Path(model).name} {info.input_size}px {preprocess} {condition}: conf {threshold} "
+                    per_image = evaluate_images(manager, test, condition, preprocess, 2, agnostic)
+                    if condition == "clean":
+                        clean = per_image
+                    entry["conditions"][condition] = summarise(per_image, threshold)
+                    c = entry["conditions"][condition]
+                    hazard = c["hazard"]
+                    print(f"{Path(model).name} {info.input_size}px {preprocess} nms={nms} {condition}: conf {threshold} "
                           f"P {fmt(hazard['precision'])} R {fmt(hazard['recall'])} "
-                          f"mAP50 {fmt(entry['conditions'][condition]['mAP50_all_classes'])}", flush=True)
+                          f"mAP50 {fmt(c['mAP50_all_classes'])} mAP50-95 {fmt(c['mAP50_95_all_classes'])} "
+                          f"dup/100 {fmt(c['cross_class_duplicates_per_100_images'], 1)}", flush=True)
                 # What the shipped default of 0.85 costs, on the same test images.
                 for legacy in args.compare_conf:
-                    summary = summarise(evaluate_images(manager, test, "clean", preprocess, 2), legacy)
+                    summary = summarise(clean or evaluate_images(manager, test, "clean", preprocess, 2, agnostic), legacy)
                     entry.setdefault("legacy_confidence", {})[str(legacy)] = {
                         **summary["hazard"], "near_hazard_recall": summary["near_hazard_recall"]}
                 entry["seconds"] = round(time.time() - started, 1)
@@ -371,15 +411,17 @@ def write_markdown(out, report):
         "",
         f"Near = objects covering at least {NEAR_AREA:.0%} of the frame.",
         "",
-        "| Model | Runtime | Input | Preprocess | Conf | mAP50 (80 classes) | Hazard P | Hazard R | Near R | Hazard F1 | FN rate | FP / image |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Model | Runtime | Input | Preprocess | NMS | Conf | mAP50 (80) | mAP50-95 (80) | Hazard P | Hazard R | Near R | Hazard F1 | FN rate | FP / image | Dup / 100 img |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in report["runs"]:
         c = r["conditions"]["clean"]
         h = c["hazard"]
-        lines.append(f"| {r['model']} | {r['format']} | {r['input_size']} | {r['preprocess']} | {r['chosen_confidence']} | "
-                     f"{fmt(c['mAP50_all_classes'])} | {fmt(h['precision'])} | {fmt(h['recall'])} | {fmt(c['near_hazard_recall'])} | {fmt(h['f1'])} | "
-                     f"{fmt(h['false_negative_rate'])} | {fmt(h['false_positives_per_image'], 2)} |")
+        lines.append(f"| {r['model']} | {r['format']} | {r['input_size']} | {r['preprocess']} | {r.get('nms', 'class')} | {r['chosen_confidence']} | "
+                     f"{fmt(c['mAP50_all_classes'])} | {fmt(c.get('mAP50_95_all_classes'))} | {fmt(h['precision'])} | {fmt(h['recall'])} | "
+                     f"{fmt(c['near_hazard_recall'])} | {fmt(h['f1'])} | "
+                     f"{fmt(h['false_negative_rate'])} | {fmt(h['false_positives_per_image'], 2)} | "
+                     f"{fmt(c.get('cross_class_duplicates_per_100_images'), 1)} |")
     legacy = [(r, k, v) for r in report["runs"] for k, v in r.get("legacy_confidence", {}).items()]
     if legacy:
         lines += ["", "## Effect of the original 0.85 confidence default", "",
@@ -418,6 +460,8 @@ def main():
     ap.add_argument("--min-precision", type=float, default=0.85)
     ap.add_argument("--compare-conf", nargs="*", type=float, default=[0.85])
     ap.add_argument("--out", default="benchmarks/results/accuracy")
+    ap.add_argument("--nms", nargs="+", default=["class"], choices=("class", "agnostic"),
+                    help="NMS per class (Ultralytics default, the shipped behaviour) or class-agnostic")
     run(ap.parse_args())
 
 

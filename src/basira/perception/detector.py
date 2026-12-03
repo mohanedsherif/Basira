@@ -11,7 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from ..config import Config
 from ..speech import phrases
-from .alerts import TemporalConfirmer, rank_key
+from .alerts import PRIORITY_RANK, rank_key
+from .hazard_specialist import HazardSpecialist
+from .tracking import ObjectTracker, merge_cross_class_duplicates
 
 # Keep third-party runtime files inside the project so the app can run from
 # restricted environments without writing to the user's AppData/home folders.
@@ -42,8 +44,18 @@ class DetectorThread:
         self._last_frame_id   = -1
         self._last_detect_ts  = 0
         self._calibration     = load_calibration()   # None = no metres are ever spoken
-        self._confirmer       = TemporalConfirmer(
+        self._tracker         = ObjectTracker(
+            lambda label: Config.OBJECTS.get(label, ("low",))[0],
             Config.ALERT_CONFIRM_WINDOW, Config.ALERT_CONFIRM_REQUIRED, Config.ALERT_INSTANT_CONFIDENCE)
+        # Separate tracker for the hazard specialist: it runs on every Nth frame only, so its
+        # confirmation counts its own runs. Its ids are "H1", "H2"...
+        self._hazard_tracker  = ObjectTracker(
+            lambda label: Config.OBJECTS.get(label, ("low",))[0],
+            Config.ALERT_CONFIRM_WINDOW, Config.ALERT_CONFIRM_REQUIRED, Config.ALERT_INSTANT_CONFIDENCE,
+            id_prefix="H")
+        self._hazard          = None
+        self._hazard_load_error = None
+        self.last_frame_info  = None                 # timings of the last processed frame
         self.recent_alerts    = deque(maxlen=50)     # what was said, for the status API
         self._started_at      = time.monotonic()
         self._last_tick       = self._started_at
@@ -75,6 +87,11 @@ class DetectorThread:
         self._last_currency        = 0
         self._last_currency_scan   = 0   # throttles CV work, not just speech
         self._scene_requested      = False
+        self._scene_english        = False   # the voice assistant asked: answer in English only
+        # The last summary actually spoken, for the voice assistant to show in the app.
+        # summary_count only grows, so a caller can tell a new summary from an old one.
+        self.summary_count         = 0
+        self.last_summary          = None
 
         # One face crop is shared between identity and optional emotion work.
         self._emotion_pool    = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face")
@@ -108,6 +125,7 @@ class DetectorThread:
         self._running = True
         self._active_objects, self._spoken_objects = self._select_active_objects()
         self._class_filter = self._select_class_filter()
+        self._load_hazard_specialist()
         self._warn_unsupported_labels()
         if info.is_fallback:
             print(f"[YOLO] WARNING: running FALLBACK model {info.path} "
@@ -145,7 +163,11 @@ class DetectorThread:
         with self.lock:
             return list(self.latest_boxes)
 
-    def request_scene_summary(self):
+    def request_scene_summary(self, english_only=False):
+        """english_only: the voice assistant asked, and it always answers in English, whatever
+        Config.LANGUAGE (which keeps controlling the automatic alerts and the summary button)."""
+        if english_only:
+            self._scene_english = True
         self._scene_requested = True
 
     @property
@@ -174,6 +196,55 @@ class DetectorThread:
             distance_mode="metric" if self._calibration else "direction only",
         )
 
+    def diagnostics(self):
+        """Everything the demonstration view shows, from live state only: where frames come
+        from, which models run, every object of the last processed frame (with track id and
+        whether it is supported or experimental), recent alerts with the rule that fired, and
+        measured performance. Nothing here is estimated or simulated."""
+        from ..camera.sources import source_mode
+        status = self.status()
+        info = self._models.info
+        frame = dict(self.last_frame_info) if self.last_frame_info else None
+        if frame:
+            frame["age_s"] = round(time.time() - frame["processed_at"], 2)
+        objects = []
+        for b in self.get_boxes():
+            objects.append({
+                "label": b["label"], "confidence": round(float(b["conf"]), 3),
+                "bbox": list(b["coords"]), "track_id": b.get("track_id"),
+                "confirmed": bool(b.get("confirmed")), "direction": b.get("direction"),
+                "priority": b.get("priority"), "source": b.get("source", "coco"),
+                "status": b.get("status", "supported"),
+            })
+        if self._hazard is not None:
+            hazard = self._hazard.describe()
+        else:
+            hazard = {"enabled": bool(Config.HAZARD_MODEL_PATH), "loaded": False,
+                      "error": self._hazard_load_error}
+        return {
+            "source": source_mode(self.streamer),
+            "camera": status.get("camera"),
+            "detector": {
+                "state": status.get("detection_state"),
+                "model": info.model_name if info else None,
+                "format": info.format if info else None,
+                "input_size": info.input_size if info else None,
+                "fallback_active": bool(info and info.is_fallback),
+                "confidence_threshold": Config.CONFIDENCE,
+                "confirmation": f"{Config.ALERT_CONFIRM_REQUIRED} of {Config.ALERT_CONFIRM_WINDOW} frames, "
+                                f"or once at >= {Config.ALERT_INSTANT_CONFIDENCE:.2f}",
+            },
+            "hazard_model": hazard,
+            "frame": frame,
+            "objects": objects,
+            "alerts": list(self.recent_alerts)[-15:],
+            "performance": {k: status.get(k) for k in (
+                "inference_fps", "capture_fps", "latency_median_ms", "latency_p95_ms",
+                "e2e_median_ms", "e2e_p95_ms", "cpu_system_percent", "cpu_process_normalized_percent",
+                "rss_mb", "temperature_c", "throttled", "frames_processed", "stale_results",
+                "failures", "environment") if k in status},
+        }
+
     def _update_capture_fps(self, frame_id):
         t0, id0 = self._capture_ref
         now = time.monotonic()
@@ -195,9 +266,30 @@ class DetectorThread:
             self.voice.say(*phrases.DETECTION_DOWN, "danger")
             self._unhealthy_announced = True
 
+    def _load_hazard_specialist(self):
+        """Optional and experimental: a failure is logged and the COCO detector runs as before."""
+        if not Config.HAZARD_MODEL_PATH:
+            return
+        specialist = HazardSpecialist(
+            Config.HAZARD_MODEL_PATH, Config.HAZARD_INPUT_SIZE, Config.HAZARD_EVERY,
+            Config.HAZARD_CONFIDENCE, Config.HAZARD_REPORT, Config.INFERENCE_THREADS, Config.DEVICE)
+        try:
+            specialist.load()
+        except Exception as e:
+            self._hazard_load_error = f"{type(e).__name__}: {e}"
+            print(f"[Hazard] EXPERIMENTAL hazard model not loaded, continuing without it: {self._hazard_load_error}")
+            return
+        self._hazard = specialist
+        if specialist.report is None:
+            print(f"[Hazard] No held-out report at {Config.HAZARD_REPORT}: its detections are shown, never spoken")
+        spoken = sorted(label for label in specialist.names if specialist.speakable(label))
+        print(f"[Hazard] EXPERIMENTAL hazard model loaded: {Config.HAZARD_MODEL_PATH}; "
+              f"spoken classes (passed held-out gate): {', '.join(spoken) or 'none'}")
+
     def _warn_unsupported_labels(self):
         """Say which configured objects this model cannot produce, instead of implying it can."""
-        missing = sorted(set(Config.OBJECTS) - set(self._models.names.values()))
+        produced = set(self._models.names.values()) | (self._hazard.names if self._hazard else set())
+        missing = sorted(set(Config.OBJECTS) - produced)
         if missing:
             print(f"[YOLO] Not detectable with this model (no such class): {', '.join(missing)}")
 
@@ -379,10 +471,11 @@ class DetectorThread:
         self._last_obstacle = now
 
     # ── Danger zone check ─────────────────────────────
-    def _check_danger_zone(self, label, x1, y1, x2, y2, frame_w, frame_h, priority, direction=None):
+    def _check_danger_zone(self, label, x1, y1, x2, y2, frame_w, frame_h, priority, direction=None, track=None):
         """Speak "Danger! <object> is very close" when the box fills its class's share of the
-        frame. Each hazard (label + direction) has its own cooldown, so a second close hazard is
-        not hidden behind the first one; a short global gap keeps two alerts from overlapping."""
+        frame. Each hazard (tracked object, and label + direction) has its own cooldown, so a
+        second close hazard is not hidden behind the first one. The short gap only applies to
+        the same kind of object; a different hazard is never held back."""
         threshold = Config.DANGER_ZONE_RATIOS.get(priority)
         if threshold is None:
             return False
@@ -393,36 +486,205 @@ class DetectorThread:
         key = (label, direction)
         if (now - self._last_danger_by_key.get(key, 0)) < Config.DANGER_COOLDOWN:
             return False
-        if (now - self._last_danger) < Config.DANGER_MIN_GAP:
+        if track is not None and track.danger_warned_at and now - track.danger_warned_at < Config.DANGER_COOLDOWN:
+            return False
+        if (now - self._last_danger_by_key.get(label, 0)) < Config.DANGER_MIN_GAP:
             return False
         en_msg, ar_msg = phrases.danger_phrase(label)
-        self._say(en_msg, ar_msg, "danger", label, "very close")
+        self._say(en_msg, ar_msg, "danger", label, "very close",
+                  reason=f"box covers {ratio:.0%} of the view (rule: >= {threshold:.0%} for {priority} objects)",
+                  track_id=track.id if track is not None else None)
         self._last_danger = now
         self._last_danger_by_key[key] = now
+        self._last_danger_by_key[label] = now
+        if track is not None:
+            track.danger_warned_at = now
         return True
 
-    def _say(self, en_msg, ar_msg, priority, label, where):
+    def _check_approach(self, track, label, priority, direction, box, frame_w, frame_h, mono_now):
+        """'Caution! <object> approaching' for a vehicle/person/dog in the walking corridor
+        whose box grows fast enough to reach the camera within APPROACH_TTC_SECONDS."""
+        if not Config.APPROACH_WARNINGS or priority not in Config.APPROACH_PRIORITIES:
+            return False
+        x1, y1, x2, y2 = box
+        if (x2 - x1) * (y2 - y1) / (frame_w * frame_h) < Config.APPROACH_MIN_AREA:
+            return False
+        left, right = Config.PATH_CORRIDOR
+        if x2 < left * frame_w or x1 > right * frame_w:
+            return False                                   # beside the path, not in it
+        ttc = track.time_to_contact(mono_now)
+        if ttc is None or ttc > Config.APPROACH_TTC_SECONDS:
+            return False
+        if track.approach_warned_at is not None and mono_now - track.approach_warned_at < Config.DANGER_COOLDOWN:
+            return False
+        en_msg, ar_msg = phrases.approach_phrase(label, direction)
+        self._say(en_msg, ar_msg, priority, label, f"approaching {direction[0]}",
+                  reason=f"box growing in the walking path: time to contact {ttc:.1f} s "
+                         f"(rule: <= {Config.APPROACH_TTC_SECONDS:g} s)", track_id=track.id)
+        track.approach_warned_at = mono_now
+        return True
+
+    def _say(self, en_msg, ar_msg, priority, label, where, reason=None, track_id=None, source="coco"):
         self.voice.say(en_msg, ar_msg, priority)
         self.recent_alerts.append({"time": time.time(), "label": label, "where": where,
-                                   "priority": priority, "text": en_msg})
+                                   "priority": priority, "text": en_msg, "reason": reason,
+                                   "track_id": track_id, "source": source,
+                                   "experimental": source == "hazard"})
+
+    def _priority_rank(self, label):
+        return PRIORITY_RANK.get(Config.OBJECTS.get(label, ("low",))[0], 3)
+
+    def _handle_object(self, det, track, tracker, frame, orig_w, orig_h, now, mono_now,
+                       alerts_allowed, depth_map, experimental=False):
+        """Decide what to say about one detected object and return its display/API record.
+        `experimental`: from the hazard specialist. Spoken only if its class passed the held-out
+        gate, always as "Possible ...", and never through the box-size danger or approach rules,
+        which were not validated for these classes."""
+        label  = track.label if track.label in self._active_objects else det.label
+        conf   = det.confidence
+
+        priority, _, _, cooldown = Config.OBJECTS[label]
+        x1, y1, x2, y2 = det.bbox_xyxy
+        cx1, cy1, cx2, cy2 = int(x1), int(y1), int(x2), int(y2)
+
+        direction = phrases.DIRECTIONS[track.direction]
+        dir_en    = direction[0]
+        dist      = None if experimental else self._distance(
+            label, (x1 / orig_w, y1 / orig_h, x2 / orig_w, y2 / orig_h), depth_map)
+
+        confirmed = tracker.confirmed(track)
+        status = self._hazard.status_of(label) if experimental else "supported"
+        speakable = not experimental or self._hazard.speakable(label)
+        spoken = alerts_allowed and label in self._spoken_objects and confirmed and speakable
+        in_danger = False
+        if spoken and not experimental:
+            in_danger = self._check_danger_zone(
+                label, cx1, cy1, cx2, cy2, orig_w, orig_h, priority, dir_en, track)
+            if not in_danger:
+                in_danger = self._check_approach(track, label, priority, direction,
+                                                 (x1, y1, x2, y2), orig_w, orig_h, mono_now)
+
+        # ── Color detection (fast — stays synchronous) ──
+        color_en, color_ar = None, None
+        if Config.COLOR_DETECTION and label in Config.COLOR_DESCRIBE_OBJECTS:
+            color_en, color_ar = get_dominant_color(frame, cx1, cy1, cx2, cy2)
+
+        # ── One YuNet crop supplies identity and optional emotion ──
+        object_key = f"{label}_{dir_en}"
+        emotion_en, emotion_ar = self._fresh(self._latest_emotion, object_key, now)
+        name_en, name_ar = self._fresh(self._latest_identity, object_key, now)
+        if (Config.FACE_RECOGNITION or Config.EMOTION_DETECTION) \
+                and label == "person" and not self._emotion_busy:
+            self._submit_face(frame, cx1, cy1, cx2, cy2, object_key)
+
+        # ── Build announcement ─────────────────
+        if in_danger:
+            self._last_spoken[object_key] = now     # the danger alert already covered it
+        last = self._last_spoken.get(object_key, 0)
+        # The same object drifting sideways is not news; moving into the path ahead is.
+        moved_ahead = (track.announced_direction is not None and track.direction != track.announced_direction
+                       and dir_en == "ahead")
+        # ...and an object now recognised as something else (chair -> person) is new.
+        already_said = (track.announced_at is not None and now - track.announced_at < cooldown
+                        and track.announced_label == label and not moved_ahead)
+        if spoken and not in_danger and not already_said and ((now - last) >= cooldown or moved_ahead):
+            reason = self._announce_reason(track, tracker, label, conf, moved_ahead, experimental)
+            # Core phrase — always in prewarm cache → instant playback
+            if label == "person":
+                # Do not substitute a near match: unknown faces stay anonymous.
+                en_msg, ar_msg = phrases.person_phrase(direction, dist, name_en, name_ar)
+            else:
+                en_msg, ar_msg = phrases.object_phrase(label, direction, dist)
+            face_recent = bool(name_en) and (
+                now - self._last_face_spoken.get(name_en, 0) < Config.FACE_ANNOUNCEMENT_COOLDOWN)
+            if not face_recent:
+                self._say(en_msg, ar_msg, priority, label, dir_en, reason=reason, track_id=track.id,
+                          source="hazard" if experimental else "coco")
+                if name_en:
+                    self._last_face_spoken[name_en] = now
+
+            # Color and emotion as short standalone phrases
+            # (also pre-warmed → instant, never cause a cache miss)
+            if color_en:
+                self.voice.say(f"It's {color_en}", f"لونه {color_ar}", "low")
+            if emotion_en and not face_recent:
+                en_subject = f"{name_en}, looks" if name_en else "Looks"
+                ar_subject = f"{name_ar} يبدو" if name_ar else "يبدو"
+                self.voice.say(f"{en_subject} {emotion_en}",
+                               f"{ar_subject} {emotion_ar}", "low")
+
+            self._last_spoken[object_key] = now
+            track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+        elif in_danger:
+            track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+
+        return {
+            "label":      label,
+            "conf":       conf,
+            "priority":   priority,
+            "coords":     (cx1, cy1, cx2, cy2),
+            "dist":       dist,
+            "direction":  dir_en,
+            "color_en":   color_en,
+            "emotion_en": emotion_en,
+            "name_en":    name_en,
+            "track_id":   track.id,
+            "confirmed":  confirmed,
+            "source":     "hazard" if experimental else "coco",
+            "status":     status,
+        }
+
+    def _announce_reason(self, track, tracker, label, conf, moved_ahead, experimental):
+        """Why this object is being announced now, in words shown in the diagnostics view."""
+        if moved_ahead:
+            reason = "moved into the path ahead"
+        elif track.announced_label not in (None, label):
+            reason = f"re-recognised as {label} (was {track.announced_label})"
+        elif conf >= tracker.instant_confidence:
+            reason = f"new object, confidence {conf:.2f} >= {tracker.instant_confidence:.2f}"
+        else:
+            seen = sum(list(track.seen_frames)[-tracker.confirm_window:])
+            reason = f"new object, seen in {seen} of the last {tracker.confirm_window} frames"
+        if experimental:
+            entry = ((self._hazard.report or {}).get("classes") or {}).get(label) or {}
+            metrics = ""
+            if entry.get("precision") is not None and entry.get("recall") is not None:
+                metrics = f", held-out precision {entry['precision']:.2f} recall {entry['recall']:.2f}"
+            reason = f"EXPERIMENTAL hazard model{metrics}; {reason}"
+        return reason
 
     # ── Scene summary ─────────────────────────────────
     def _speak_scene_summary(self, boxes):
-        if not boxes:
-            self.voice.say(*phrases.NOTHING_AHEAD, "low")
+        """`boxes`: confirmed objects of the current frame. Supported (COCO) objects are listed
+        with counts; experimental hazards that passed the held-out gate are added as "possibly",
+        so the two are never confused."""
+        english_only, self._scene_english = self._scene_english, False
+        supported = [b for b in boxes if b.get("source", "coco") == "coco"]
+        possible = sorted({b["label"] for b in boxes if b.get("source") == "hazard"
+                           and self._hazard is not None and self._hazard.speakable(b["label"])})
+        extra_en, extra_ar = phrases.possible_hazards_sentence(possible)
+        if not supported:
+            en_text, ar_text = phrases.NOTHING_AHEAD
+            if extra_en:
+                en_text, ar_text = f"{en_text}. {extra_en}", f"{ar_text}. {extra_ar}"
+            self.voice.say(en_text, None if english_only else ar_text, "low")
+            self._summary_spoken(en_text)
             return
 
-        counts = Counter(b["label"] for b in boxes)
-        parts_en, parts_ar = [], []
-
+        counts = Counter(b["label"] for b in supported)
+        parts_ar = []
         for label, count in counts.most_common(5):
-            en_name, ar_name = phrases.spoken_name(label)
-            n = f"{count} " if count > 1 else ""
-            parts_en.append(f"{n}{en_name}")
-            parts_ar.append(f"{n}{ar_name}")
+            _, ar_name = phrases.spoken_name(label)
+            parts_ar.append(f"{count} {ar_name}" if count > 1 else ar_name)
 
-        self.voice.say("I can see: " + ", ".join(parts_en),
-                       "أمامك: " + "، ".join(parts_ar), "medium")
+        en_text = phrases.summary_sentence(counts.most_common(5)) + (" " + extra_en if extra_en else "")
+        ar_text = "أمامك: " + "، ".join(parts_ar) + (" " + extra_ar if extra_ar else "")
+        self.voice.say(en_text, None if english_only else ar_text, "medium")
+        self._summary_spoken(en_text)
+
+    def _summary_spoken(self, en_text):
+        self.last_summary = {"time": time.time(), "text": en_text}
+        self.summary_count += 1
 
     # ── Main loop ─────────────────────────────────────
     def _run(self):
@@ -516,84 +778,45 @@ class DetectorThread:
             area = (x2 - x1) * (y2 - y1) / (orig_w * orig_h)
             return rank_key(Config.OBJECTS[det.label][0], (x1 + x2) / 2 / orig_w, area)
 
+        # One object reported as two classes (car + truck): one announcement, safest label.
+        detections = merge_cross_class_duplicates(detections, lambda label: Config.OBJECTS[label][0])
         detections.sort(key=urgency)
 
-        seen = {}
-        for det in detections:
-            key = (det.label, self._direction(det.x_center, orig_w)[0])
-            seen[key] = max(det.confidence, seen.get(key, 0.0))
-        confirmed = self._confirmer.update(seen)
+        # One identity per object across frames: stable label (no car/truck flicker), stable
+        # direction near the third boundaries, and how fast its box grows. Only objects the
+        # model detected in THIS frame are used; history never fills in a miss.
+        mono_now = time.monotonic()
+        tracks = self._tracker.update(
+            [(d.label, d.confidence, d.bbox_xyxy) for d in detections], orig_w, orig_h, mono_now)
+        for det, track in zip(detections, tracks):
+            boxes.append(self._handle_object(det, track, self._tracker, frame, orig_w, orig_h,
+                                             now, mono_now, alerts_allowed, depth_map))
 
-        for det in detections:
-            label  = det.label
-            conf   = det.confidence
+        # Experimental hazard specialist. It runs after every COCO alert of this frame has been
+        # queued, so a supported warning is never delayed by the second model. Only objects it
+        # detected in THIS run are reported; nothing is carried over from an earlier run.
+        hazard_ran, hazard_ms = False, None
+        if self._hazard is not None and self._hazard.loaded and self._hazard.due(force=self._scene_requested):
+            hazard_ran = True
+            hazard_dets = [d for d in self._hazard.detect(frame, detections, self._priority_rank)
+                           if d.label in self._active_objects]
+            hazard_ms = self._hazard.last_ms
+            hazard_dets.sort(key=urgency)
+            # The second inference took time: check freshness again before speaking.
+            hazard_fresh = alerts_allowed and (time.monotonic() - frame_ts) <= Config.MAX_FRAME_AGE
+            mono_now = time.monotonic()
+            hazard_tracks = self._hazard_tracker.update(
+                [(d.label, d.confidence, d.bbox_xyxy) for d in hazard_dets], orig_w, orig_h, mono_now)
+            for det, track in zip(hazard_dets, hazard_tracks):
+                boxes.append(self._handle_object(det, track, self._hazard_tracker, frame, orig_w, orig_h,
+                                                 time.time(), mono_now, hazard_fresh, None, experimental=True))
 
-            priority, _, _, cooldown = Config.OBJECTS[label]
-            x1, y1, x2, y2 = det.bbox_xyxy
-            cx1, cy1, cx2, cy2 = int(x1), int(y1), int(x2), int(y2)
-
-            direction = self._direction(det.x_center, orig_w)
-            dir_en    = direction[0]
-            dist      = self._distance(label, (x1 / orig_w, y1 / orig_h, x2 / orig_w, y2 / orig_h), depth_map)
-
-            spoken = alerts_allowed and label in self._spoken_objects and (label, dir_en) in confirmed
-            in_danger = spoken and self._check_danger_zone(
-                label, cx1, cy1, cx2, cy2, orig_w, orig_h, priority, dir_en)
-
-            # ── Color detection (fast — stays synchronous) ──
-            color_en, color_ar = None, None
-            if Config.COLOR_DETECTION and label in Config.COLOR_DESCRIBE_OBJECTS:
-                color_en, color_ar = get_dominant_color(frame, cx1, cy1, cx2, cy2)
-
-            # ── One YuNet crop supplies identity and optional emotion ──
-            object_key = f"{label}_{dir_en}"
-            emotion_en, emotion_ar = self._fresh(self._latest_emotion, object_key, now)
-            name_en, name_ar = self._fresh(self._latest_identity, object_key, now)
-            if (Config.FACE_RECOGNITION or Config.EMOTION_DETECTION) \
-                    and label == "person" and not self._emotion_busy:
-                self._submit_face(frame, cx1, cy1, cx2, cy2, object_key)
-
-            # ── Build announcement ─────────────────
-            if in_danger:
-                self._last_spoken[object_key] = now     # the danger alert already covered it
-            last = self._last_spoken.get(object_key, 0)
-            if spoken and not in_danger and (now - last) >= cooldown:
-                # Core phrase — always in prewarm cache → instant playback
-                if label == "person":
-                    # Do not substitute a near match: unknown faces stay anonymous.
-                    en_msg, ar_msg = phrases.person_phrase(direction, dist, name_en, name_ar)
-                else:
-                    en_msg, ar_msg = phrases.object_phrase(label, direction, dist)
-                face_recent = bool(name_en) and (
-                    now - self._last_face_spoken.get(name_en, 0) < Config.FACE_ANNOUNCEMENT_COOLDOWN)
-                if not face_recent:
-                    self._say(en_msg, ar_msg, priority, label, dir_en)
-                    if name_en:
-                        self._last_face_spoken[name_en] = now
-
-                # Color and emotion as short standalone phrases
-                # (also pre-warmed → instant, never cause a cache miss)
-                if color_en:
-                    self.voice.say(f"It's {color_en}", f"لونه {color_ar}", "low")
-                if emotion_en and not face_recent:
-                    en_subject = f"{name_en}, looks" if name_en else "Looks"
-                    ar_subject = f"{name_ar} يبدو" if name_ar else "يبدو"
-                    self.voice.say(f"{en_subject} {emotion_en}",
-                                   f"{ar_subject} {emotion_ar}", "low")
-
-                self._last_spoken[object_key] = now
-
-            boxes.append({
-                "label":      label,
-                "conf":       conf,
-                "priority":   priority,
-                "coords":     (cx1, cy1, cx2, cy2),
-                "dist":       dist,
-                "direction":  dir_en,
-                "color_en":   color_en,
-                "emotion_en": emotion_en,
-                "name_en":    name_en,
-            })
+        self.last_frame_info = {
+            "frame_id": frame_id, "width": orig_w, "height": orig_h, "processed_at": time.time(),
+            "frame_age_ms": round(frame_age_ms, 1), "inference_ms": round(result.total_ms, 1),
+            "hazard_ran": hazard_ran, "hazard_ms": None if hazard_ms is None else round(hazard_ms, 1),
+            "alerts_allowed": alerts_allowed,
+        }
 
         # ── Currency scan: submit to background thread if idle ──
         # Throttle CV work to every 3 s — contour detection on full frame is CPU-heavy
@@ -620,7 +843,8 @@ class DetectorThread:
             self.latest_boxes = boxes
 
         if self._scene_requested and alerts_allowed:
-            self._speak_scene_summary(boxes)
+            # Only objects confirmed across frames: one stray frame is not "what I can see".
+            self._speak_scene_summary([b for b in boxes if b["confirmed"]])
             self._scene_requested = False
 
     @staticmethod

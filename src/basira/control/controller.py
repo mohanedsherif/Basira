@@ -5,6 +5,8 @@ The keyboard window, the GPIO buttons and the HTTP API all call these methods. S
 (OCR, scene description) runs on its own worker so it never touches the detection loop.
 """
 
+import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,6 +17,8 @@ from ..speech import phrases
 from ..services import sos as sos_states
 from .. import settings_store
 from ..settings_store import CONFIDENCE_MAX, CONFIDENCE_MIN, LANGUAGES  # noqa: F401 (re-exported)
+
+ARABIC_SCRIPT = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 
 
 class Controller:
@@ -28,13 +32,26 @@ class Controller:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="on-demand")
         self._busy = False
         self.started_at = time.time()
+        # Outcome of the last read/describe task, for the voice assistant to show in the app.
+        # result_count only grows, so a caller can tell a new result from an old one.
+        self._result_lock = threading.Lock()
+        self.result_count = 0
+        self.last_result = None
 
     def close(self):
         self._pool.shutdown(wait=False)
 
     # ── Speech controls ───────────────────────────────
-    def request_summary(self):
-        self.detector.request_scene_summary()
+    # english=True: asked by the voice assistant, which speaks English only whatever
+    # Config.LANGUAGE says. The app's buttons and the automatic alerts keep following it.
+    def _say(self, pair, priority, english=False):
+        self.voice.say(pair[0], None if english else pair[1], priority)
+
+    def request_summary(self, english=False):
+        if english:
+            self.detector.request_scene_summary(english_only=True)
+        else:
+            self.detector.request_scene_summary()
 
     def toggle_mute(self):
         self.voice.toggle_mute()
@@ -71,6 +88,15 @@ class Controller:
         return Config.CONFIDENCE
 
     # ── On-demand tasks ───────────────────────────────
+    @property
+    def describer_enabled(self):
+        return bool(self._describer.enabled)
+
+    def _record_result(self, action, text, ok):
+        with self._result_lock:
+            self.last_result = {"action": action, "text": text, "ok": ok, "time": time.time()}
+            self.result_count += 1
+
     def _run_exclusive(self, task):
         """One slow task at a time. Returns False if another is still running."""
         if self._busy:
@@ -86,10 +112,11 @@ class Controller:
         self._pool.submit(wrapped)
         return True
 
-    def request_read(self):
-        """Capture a high-resolution still and read any text in it aloud."""
+    def request_read(self, english=False):
+        """Capture a high-resolution still and read any text in it aloud. english=True reads only
+        English text (an English voice cannot pronounce Arabic) and says so if any was skipped."""
         if not Config.OCR_ENABLED:
-            self.voice.say(*phrases.READING_OFF, "medium")
+            self._say(phrases.READING_OFF, "medium", english)
             return False
 
         def task():
@@ -97,41 +124,54 @@ class Controller:
                 image = self.camera.capture_high_resolution()
                 lines = self._ocr_reader.read(image)
                 if not lines:
-                    self.voice.say(*phrases.NO_TEXT, "medium")
+                    self._say(phrases.NO_TEXT, "medium", english)
+                    self._record_result("read", phrases.NO_TEXT[0], True)
                     return
+                if english:
+                    skipped = [l for l in lines if l.language == "ar" or ARABIC_SCRIPT.search(l.text)]
+                    lines = [l for l in lines if l not in skipped]
+                    if not lines:
+                        self._say(phrases.TEXT_NOT_ENGLISH, "medium", True)
+                        self._record_result("read", phrases.TEXT_NOT_ENGLISH[0], True)
+                        return
                 print(f"[OCR] Read {len(lines)} line(s)")
                 for line in lines:
-                    self.voice.read_aloud(line.text, line.language)
+                    self.voice.read_aloud(line.text, "en" if english else line.language)
+                self._record_result("read", "\n".join(line.text for line in lines), True)
             except Exception as exc:
                 print(f"[OCR] Failed: {exc}")
-                self.voice.say(*phrases.READ_FAILED, "medium")
+                self._say(phrases.READ_FAILED, "medium", english)
+                self._record_result("read", phrases.READ_FAILED[0], False)
 
         if not self._run_exclusive(task):
-            self.voice.say(*phrases.READING_BUSY, "low")
+            self._say(phrases.READING_BUSY, "low", english)
             return False
         # Button feedback, not a hazard: "high" would interrupt and drop queued obstacle alerts.
-        self.voice.say(*phrases.READING, "medium")
+        self._say(phrases.READING, "medium", english)
         return True
 
-    def request_description(self):
+    def request_description(self, english=False):
         """Detailed scene description from the local vision-language model. Falls back to
         the YOLO summary when that model is off or fails, so the user always gets an answer."""
         if not self._describer.enabled:
-            self.request_summary()
+            self.request_summary(english)
             return False
 
         def task():
             try:
                 frame = self.camera.get_frame()
-                language = "ar" if Config.LANGUAGE == "ar" else "en"
-                self.voice.read_aloud(self._describer.describe(frame, language), language)
+                language = "en" if english else ("ar" if Config.LANGUAGE == "ar" else "en")
+                text = self._describer.describe(frame, language)
+                self.voice.read_aloud(text, language)
+                self._record_result("describe", text, True)
             except Exception as exc:
                 print(f"[Scene] Failed, using the object summary: {exc}")
-                self.request_summary()
+                self._record_result("describe", "The scene description failed; giving the object summary instead.", False)
+                self.request_summary(english)
 
         if not self._run_exclusive(task):
             return False
-        self.voice.say(*phrases.DESCRIBING, "medium")
+        self._say(phrases.DESCRIBING, "medium", english)
         return True
 
     # ── SOS ───────────────────────────────────────────
@@ -176,3 +216,34 @@ class Controller:
 
     def detections(self):
         return {"boxes": self.detector.get_boxes(), "alerts": list(self.detector.recent_alerts)}
+
+    def diagnostics(self, voice_assistant=None):
+        """Live state for the demonstration view (GET /diagnostics)."""
+        out = self.detector.diagnostics()
+        out["server_time"] = time.time()
+        out["voice_output"] = self.voice.status()
+        out["voice_assistant"] = None
+        if voice_assistant is not None:
+            snap = voice_assistant.snapshot()
+            session = snap.get("session") or None
+            timings = None
+            if session:
+                def span(a, b):
+                    return round(session[b] - session[a], 2) if session.get(a) and session.get(b) else None
+                timings = {
+                    "transcription_s": span("recorded_at", "transcribed_at"),
+                    "answer_s": span("transcribed_at", "answered_at"),
+                    "end_of_recording_to_answer_s": span("recorded_at", "answered_at"),
+                }
+            out["voice_assistant"] = {
+                "available": snap.get("available"), "problems": snap.get("problems"),
+                "state": session.get("state") if session else "idle",
+                "question": session.get("transcript") if session else None,
+                "recognition_confidence": session.get("confidence") if session else None,
+                "action": session.get("action_label") if session else None,
+                "response": session.get("response") if session else None,
+                "notes": session.get("notes") if session else [],
+                "error": session.get("error") if session else None,
+                "timings": timings,
+            }
+        return out

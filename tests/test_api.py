@@ -35,6 +35,10 @@ class StubDetector:
     def get_boxes(self):
         return [{"label": "car", "conf": 0.9}]
 
+    def diagnostics(self):
+        return {"source": {"mode": "LIVE"}, "objects": [{"label": "car", "track_id": 3}],
+                "performance": {"latency_p95_ms": float("nan")}}
+
     def request_scene_summary(self):
         self.summaries += 1
 
@@ -88,7 +92,7 @@ def test_health_needs_no_token_and_reveals_nothing(api):
     assert r.status_code == 200 and r.json() == {"ok": True}
 
 
-@pytest.mark.parametrize("path", ["/status", "/detections", "/sos", "/faces"])
+@pytest.mark.parametrize("path", ["/status", "/detections", "/diagnostics", "/sos", "/faces"])
 def test_everything_else_requires_the_token(api, path):
     base, _, _ = api
     assert requests.get(base + path).status_code == 401
@@ -488,3 +492,15 @@ def test_status_is_strict_json_before_any_measurement(api, monkeypatch):
     body = strict_json(s.get(f"{base}/status").text)
     assert body["voice"]["start_latency_ms"] == {"median_ms": None, "fps": None}
     assert body["camera"]["connected"] is True
+
+
+def test_diagnostics_combine_detector_and_voice_state(api):
+    base, session, _ = api
+    r = session.get(f"{base}/diagnostics")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["source"] == {"mode": "LIVE"}
+    assert body["objects"] == [{"label": "car", "track_id": 3}]
+    assert body["performance"]["latency_p95_ms"] is None        # strict JSON, never NaN
+    assert body["voice_assistant"] is None                      # no assistant running: not invented
+    assert body["voice_output"] == {"running": True}

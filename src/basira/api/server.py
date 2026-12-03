@@ -20,6 +20,7 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
     POST /pair                   {"pin"} -> {"token"} while a window is open, no auth
     GET  /status                 camera, detector, voice and SOS state
     GET  /detections             current boxes and recent spoken alerts
+    GET  /diagnostics            demonstration view: models, tracked objects, alert reasons, timings
     POST /commands/<name>        read | summary | describe | mute
     POST /settings               {"language": ..., "confidence": ..., "voice_rate": ...}
     POST /sos                    {"request_id", "message", "latitude", "longitude"}
@@ -28,6 +29,9 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
     POST /sos/<id>/cancel
     GET  /faces                  enrolled people
     DELETE /faces/<id>           forget a person
+    GET  /voice                  voice assistant: availability and the current/last question
+    POST /voice/start            record a spoken question on the glasses (409 while one runs)
+    POST /voice/cancel           stop the current question
 """
 
 import hmac
@@ -239,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.controller.status()
         if method == "GET" and path == "/detections":
             return self.controller.detections()
+        if method == "GET" and path == "/diagnostics":
+            return self.controller.diagnostics(self.server.voice_assistant)
         if method == "POST" and len(parts) == 2 and parts[0] == "commands":
             return self._command(parts[1])
         if method == "POST" and path == "/settings":
@@ -251,6 +257,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._sos(method, parts[1:])
         if parts[0] == "faces":
             return self._faces(method, parts[1:])
+        if parts[0] == "voice":
+            return self._voice(method, parts[1:])
+        raise ApiError(404, "not found")
+
+    def _voice(self, method, rest):
+        from ..voice_assistant.assistant import Busy, Unavailable
+        assistant = self.server.voice_assistant
+        if assistant is None:
+            raise ApiError(503, "voice assistant is not running")
+        if method == "GET" and not rest:
+            return assistant.snapshot()
+        if method == "POST" and rest == ["start"]:
+            try:
+                return {"started": True, "session": assistant.start()}
+            except Busy as e:
+                raise ApiError(409, "a voice question is already in progress") from e
+            except Unavailable as e:
+                raise ApiError(503, f"voice assistant unavailable: {e}") from e
+        if method == "POST" and rest == ["cancel"]:
+            session = assistant.cancel()
+            return {"cancelled": session is not None, "session": session}
         raise ApiError(404, "not found")
 
     def _pair(self, body):
@@ -347,13 +374,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class ApiServer:
-    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None):
+    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None, voice_assistant=None):
         self._server = ThreadingHTTPServer(
             (bind_address(host or Config.API_HOST), Config.API_PORT if port is None else port), Handler)
         self._server.daemon_threads = True
         self._server.controller = controller
         self._server.token = Config.API_TOKEN if token is None else token
         self._server.pairing = Pairing()
+        self._server.voice_assistant = voice_assistant
         # Empty is the secure default: CORS support is a local development opt-in only.
         self._server.cors_origins = frozenset(
             Config.API_DEV_CORS_ORIGINS if cors_origins is None else cors_origins)

@@ -180,8 +180,37 @@ class Config:
     # larger threshold than vehicles and people; low-priority objects (a cup, a phone in your
     # hand) never trigger it. Provisional values: tune them on head-mounted Pi footage.
     DANGER_ZONE_RATIOS = {"danger": DANGER_ZONE_RATIO, "high": DANGER_ZONE_RATIO, "medium": 0.40}
-    DANGER_COOLDOWN   = 8      # seconds before the SAME hazard (label + direction) is repeated
-    DANGER_MIN_GAP    = 1.0    # seconds between any two danger alerts, so they never overlap
+    DANGER_COOLDOWN   = 8      # seconds before the SAME hazard (object or label + direction) is repeated
+    # Seconds between two danger alerts for the SAME kind of object (one object seen as two, or
+    # crossing a third). A different hazard is never held back: the voice queue already plays
+    # danger alerts one after the other, so they cannot overlap.
+    DANGER_MIN_GAP    = 1.0
+    # ── Approach (box growth -> time to contact; perception/tracking.py) ──
+    # Relative motion, no metres: an object whose image grows fast enough to reach the camera
+    # within APPROACH_TTC_SECONDS, in the walking corridor, gets "Caution! <object> approaching".
+    # Provisional until validated on recorded Pi sequences (see docs).
+    APPROACH_WARNINGS   = _env_bool("BASIRA_APPROACH_WARNINGS", True)
+    APPROACH_TTC_SECONDS = _env_float("BASIRA_APPROACH_TTC_SECONDS", 2.5)
+    APPROACH_MIN_AREA   = 0.02         # ignore boxes smaller than 2% of the frame (far, noisy)
+    APPROACH_PRIORITIES = ("danger", "high")   # vehicles, people, dogs; not furniture
+    PATH_CORRIDOR       = (0.25, 0.75) # share of the width counted as the walking path
+
+    # ── Hazard specialist (EXPERIMENTAL, off by default) ──
+    # A second, separately trained detector for walking hazards COCO has no class for (stairs,
+    # poles, manholes...), see scripts/models/train_hazard.py and docs/graduation_report.md.
+    # The COCO model is never retrained, so nothing it detects is lost. The specialist's
+    # labels are always spoken as "Possible ...", never trigger "Danger! very close" or approach
+    # warnings (box-size rules were never validated for them), and only classes that passed the
+    # held-out gate in HAZARD_REPORT are spoken at all. Empty path = off.
+    HAZARD_MODEL_PATH   = _env_path("BASIRA_HAZARD_MODEL", "", PROJECT_ROOT) if os.getenv("BASIRA_HAZARD_MODEL") else ""
+    HAZARD_INPUT_SIZE   = _env_int("BASIRA_HAZARD_INPUT_SIZE", 416)
+    HAZARD_EVERY        = max(1, _env_int("BASIRA_HAZARD_EVERY", 2))   # run on every Nth detector frame
+    HAZARD_CONFIDENCE   = _env_float("BASIRA_HAZARD_CONFIDENCE", 0.0)  # 0 = the value chosen in HAZARD_REPORT
+    HAZARD_REPORT       = _env_path("BASIRA_HAZARD_REPORT", MODELS_DIR / "hazard" / "hazard_classes.json", PROJECT_ROOT)
+    # Labels only the specialist produces. They exist in OBJECTS so wording, priority and the
+    # "not detectable with this model" start-up log work as for every other class.
+    EXPERIMENTAL_OBJECTS = ("stairs", "pole", "manhole", "guard rail", "trash bin", "traffic cone",
+                            "traffic barrel", "plant pot", "electrical box", "bicycle rack", "tree")
 
     # ── Color detection ───────────────────────────────
     COLOR_DETECTION        = _env_bool("BASIRA_COLOR_DETECTION", not LOW_LATENCY)
@@ -284,7 +313,19 @@ class Config:
         "backpack":      ("low",    "Backpack",           "شنطة",               20),
         "suitcase":      ("low",    "Suitcase",           "حقيبة سفر",          20),
         "umbrella":      ("low",    "Umbrella",           "شمسية",              20),
-        "stairs":        ("high",   "Stairs, careful",    "درج، انتبه",          8),
+        # Experimental: produced only by the optional hazard specialist (HAZARD_MODEL_PATH).
+        # Always worded "Possible ...": its accuracy is measured on photographs, not on the glasses.
+        "stairs":        ("high",   "Possible stairs",          "درج محتمل",            8),
+        "manhole":       ("high",   "Possible manhole",         "فتحة صرف محتملة",      8),
+        "pole":          ("medium", "Possible pole",            "عمود محتمل",           10),
+        "guard rail":    ("medium", "Possible railing",         "حاجز محتمل",           12),
+        "trash bin":     ("medium", "Possible trash bin",       "سلة مهملات محتملة",    12),
+        "traffic cone":  ("medium", "Possible traffic cone",    "قمع مروري محتمل",      12),
+        "traffic barrel":("medium", "Possible traffic barrel",  "برميل مروري محتمل",    12),
+        "plant pot":     ("medium", "Possible plant pot",       "أصيص نبات محتمل",      12),
+        "electrical box":("medium", "Possible electrical box",  "صندوق كهرباء محتمل",   12),
+        "bicycle rack":  ("medium", "Possible bicycle rack",    "حامل دراجات محتمل",    12),
+        "tree":          ("medium", "Possible tree",            "شجرة محتملة",          12),
         "traffic light": ("high",   "Traffic light",      "إشارة مرور",          8),
         "stop sign":     ("high",   "Stop sign",          "لافتة توقف",          8),
         "fire hydrant":  ("medium", "Fire hydrant",       "صنبور إطفاء",         15),
@@ -370,6 +411,21 @@ class Config:
     OLLAMA_URL        = os.getenv("BASIRA_OLLAMA_URL", "http://127.0.0.1:11434")
     OLLAMA_MODEL      = os.getenv("BASIRA_OLLAMA_MODEL", "qwen2.5vl:3b")
     SCENE_VLM_TIMEOUT = _env_float("BASIRA_SCENE_VLM_TIMEOUT", 120.0)
+
+    # ── Voice assistant (one-tap question from the mobile app, voice_assistant/) ──
+    # Records from a PipeWire source on the glasses (the Bluetooth headset microphone), turns it
+    # into text with offline Vosk in its own Python environment, and runs the matching action.
+    # Problems here are reported by GET /voice; they never stop the service (not in validate()).
+    VOICE_ASSISTANT_ENABLED = _env_bool("BASIRA_VOICE_ASSISTANT_ENABLED", False)
+    # PipeWire node name, e.g. bluez_input.AA:BB:CC:DD:EE:FF. Empty: the default source.
+    VOICE_MIC_SOURCE     = os.getenv("BASIRA_VOICE_MIC_SOURCE", "").strip()
+    VOICE_RECORD_SECONDS = _env_float("BASIRA_VOICE_RECORD_SECONDS", 7.0)   # clamped to 2..15
+    VOICE_RECORDER       = os.getenv("BASIRA_VOICE_RECORDER", "pw-record")
+    VOICE_STT_PYTHON     = os.path.expanduser(os.getenv("BASIRA_VOICE_STT_PYTHON", "~/basira-stt/venv/bin/python"))
+    VOICE_STT_MODEL      = os.path.expanduser(
+        os.getenv("BASIRA_VOICE_STT_MODEL", "~/basira-stt/vosk-model-small-en-us-0.15"))
+    VOICE_STT_TIMEOUT    = _env_float("BASIRA_VOICE_STT_TIMEOUT", 45.0)
+    VOICE_CUE            = _env_bool("BASIRA_VOICE_CUE", True)    # say "Listening" before recording
 
     @classmethod
     def validate(cls):

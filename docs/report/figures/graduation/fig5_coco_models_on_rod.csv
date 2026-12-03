@@ -1,0 +1,4 @@
+condition,yolo11n.pt@416,yolo11s.pt@416
+Clean,0.625,0.673
+Low light,0.617,0.671
+Motion blur,0.475,0.541

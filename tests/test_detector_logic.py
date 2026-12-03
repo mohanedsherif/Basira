@@ -139,26 +139,25 @@ def test_second_hazard_gets_its_own_danger_warning(detector, monkeypatch):
                                  "Danger! Person is very close, stop immediately"]
 
 
-def test_second_hazard_waits_only_for_the_short_gap(detector, monkeypatch):
-    monkeypatch.setattr(Config, "DANGER_MIN_GAP", 0.2, raising=False)
+def test_different_hazard_is_never_held_back(detector, monkeypatch):
+    """A second, different hazard gets "stop immediately" in the same frame as the first. The
+    voice queue plays danger alerts one after the other, so they never overlap; holding the
+    second back only delayed its warning (it used to wait for a global 1 s gap)."""
+    monkeypatch.setattr(Config, "DANGER_MIN_GAP", 1.0)
     process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
-    assert len(dangers(detector)) == 1                    # never two danger alerts at once
-    time.sleep(0.25)
-    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
-    assert len(dangers(detector)) == 2                    # the person got its own, well before 8 s
+    assert dangers(detector) == ["Danger! Car is very close, stop immediately",
+                                 "Danger! Person is very close, stop immediately"]
 
 
-def test_hazard_held_back_by_the_gap_is_never_silent(detector, monkeypatch):
-    """Phase 1 review: during the global gap the second hazard still gets its ordinary
-    warning at once, and its danger alert on the first frame after the gap."""
+def test_same_kind_of_hazard_waits_only_for_the_short_gap(detector, monkeypatch):
+    """Two boxes of the same class in one moment are often one object seen twice: the gap
+    keeps that from becoming two identical alarms, and the second still comes soon after."""
     monkeypatch.setattr(Config, "DANGER_MIN_GAP", 0.3)
-    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
-    assert dangers(detector) == ["Danger! Car is very close, stop immediately"]
-    assert "Someone is to your right" in detector.voice.texts()
+    process(detector, det("car", 0, 0, 310, 470), det("car", 330, 0, 640, 470))
+    assert len([t for t in dangers(detector) if t.startswith('Danger!')]) == 1
     time.sleep(0.35)
-    process(detector, det("car", 0, 0, 320, 470), det("person", 330, 0, 640, 470))
-    assert dangers(detector)[-1] == "Danger! Person is very close, stop immediately"
-    assert [s[2] for s in detector.voice.said if s[0].startswith("Danger!")] == ["danger", "danger"]
+    process(detector, det("car", 0, 0, 310, 470), det("car", 330, 0, 640, 470))
+    assert len([t for t in dangers(detector) if t.startswith('Danger!')]) == 2
 
 
 def test_same_hazard_still_waits_for_its_cooldown(detector, monkeypatch):
@@ -201,10 +200,20 @@ def test_low_priority_objects_are_listed_but_not_auto_announced(detector):
 
 
 def test_scene_summary_includes_everyday_objects(detector):
+    process(detector, det("bottle", 280, 200, 320, 300), det("car", 10, 100, 100, 200, conf=0.5))
     detector.request_scene_summary()
     process(detector, det("bottle", 280, 200, 320, 300), det("car", 10, 100, 100, 200, conf=0.5))
-    summary = [t for t in detector.voice.texts() if t.startswith("I can see")][0]
-    assert "Bottle" in summary and "car" in summary
+    summary = [t for t in detector.voice.texts() if t.startswith("I can detect")][0]
+    assert summary == "I can detect a car and a bottle."
+
+
+def test_scene_summary_leaves_out_a_single_weak_frame(detector):
+    """What the user is told is "in front of them" must have been seen more than once (or
+    confidently): one stray weak box is not reported."""
+    detector.request_scene_summary()
+    process(detector, det("bottle", 280, 200, 320, 300), det("car", 10, 100, 100, 200, conf=0.5))
+    summary = [t for t in detector.voice.texts() if t.startswith("I can detect")][0]
+    assert summary == "I can detect a bottle."
 
 
 def test_most_urgent_object_is_spoken_first(detector):

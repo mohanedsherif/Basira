@@ -3,20 +3,23 @@
   "version": "1.0.0",
   "main": "index.js",
   "dependencies": {
+    "@expo/metro-runtime": "~57.0.19",
     "expo": "~57.0.34",
     "expo-build-properties": "~57.0.24",
     "expo-secure-store": "~57.0.4",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
+    "react-dom": "19.2.3",
     "react-native": "0.86.3",
-    "react-native-safe-area-context": "~5.7.0"
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-web": "^0.21.2"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node --test tests/api.test.mjs tests/connection.test.mjs",
+    "test": "node --test tests/api.test.mjs tests/connection.test.mjs tests/credentials.test.mjs tests/voice.test.mjs tests/diagnostics.test.mjs",
     "start:tunnel": "expo start --tunnel",
     "start:offline": "expo start --offline"
   },

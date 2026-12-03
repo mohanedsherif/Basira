@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { AppState, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { AppState, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
+
+import { createCredentialStore } from './src/credentials';
+import DiagnosticsPanel from './src/DiagnosticsPanel';
 
 import {
   TERMINAL_SOS_STATES,
@@ -22,10 +25,22 @@ import {
   sosHistoryRows,
 } from './src/status';
 import { markTiming } from './src/devTiming';
+import {
+  isActive,
+  microphoneLine,
+  runVoiceQuestion,
+  startErrorMessage,
+  voiceButton,
+  voiceErrorMessage,
+} from './src/voice';
 
 const LANGUAGES = ['en', 'ar', 'both'];
 const LANGUAGE_NAMES = { en: 'English', ar: 'Arabic', both: 'Both' };
 const LEVEL_STYLE = { danger: 'danger', high: 'warning', medium: 'warning', low: 'safe' };
+// SecureStore on Android/iOS; memory only on web (see src/credentials.js).
+const credentials = createCredentialStore({ platform: Platform.OS, secureStore: SecureStore });
+const WEB_SESSION_NOTE = 'In the browser the connection is kept only until this page is reloaded. '
+  + 'After a reload, pair again with a new code.';
 
 function ControlButton({ label, hint, onPress, disabled = false }) {
   return (
@@ -82,8 +97,109 @@ function ConnectionForm({ address, code, token, onChangeAddress, onChangeCode, o
         style={styles.input}
         value={token}
       />
+      {credentials.persistent ? null : <Text style={styles.detectionDetail}>{WEB_SESSION_NOTE}</Text>}
       {error ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text> : null}
       <ControlButton disabled={busy} label={busy ? 'Connecting...' : 'Connect'} onPress={onConnect} />
+    </View>
+  );
+}
+
+// One-tap spoken question: the glasses record from the headset microphone, recognise the speech
+// offline and answer through the headset. Everything shown here is the state the glasses report.
+function VoicePanel({ client, online }) {
+  const [info, setInfo] = useState(null);           // GET /voice: availability and problems
+  const [infoError, setInfoError] = useState('');
+  const [session, setSession] = useState(null);
+  const [starting, setStarting] = useState(false);
+  const [notice, setNotice] = useState('');
+  const run = useRef(null);
+
+  useEffect(() => {
+    if (!client || !online) return undefined;
+    let cancelled = false;
+    client.voiceStatus()
+      .then((body) => {
+        if (cancelled) return;
+        setInfo(body);
+        setInfoError('');
+        if (body.session) setSession((current) => current ?? body.session);
+      })
+      .catch((e) => {
+        if (!cancelled) setInfoError(e.status === 404 ? startErrorMessage(e) : '');
+      });
+    return () => { cancelled = true; };
+  }, [client, online]);
+
+  useEffect(() => () => run.current?.stop(), [client]);
+
+  const start = useCallback(() => {
+    if (!client || starting || isActive(session)) return;   // never two at once
+    setStarting(true);
+    setNotice('');
+    setSession(null);                     // the last question's answer is not this one's
+    run.current?.stop();
+    const current = runVoiceQuestion({
+      client,
+      onSession: (next) => { setSession(next); setStarting(false); },
+      onLost: (message) => { setNotice(message); setSession(null); setStarting(false); },
+    });
+    run.current = current;
+    current.started.catch((e) => {
+      setNotice(startErrorMessage(e));
+      setStarting(false);
+      if (e.status === 503) client.voiceStatus().then(setInfo).catch(() => {});
+    });
+  }, [client, starting, session]);
+
+  const cancel = useCallback(() => {
+    client?.voiceCancel().then((body) => body.session && setSession(body.session)).catch((e) => setNotice(e.message));
+  }, [client]);
+
+  const available = info ? info.available : !infoError;
+  const button = voiceButton({ session, starting, online: Boolean(client && online), available });
+  const failure = voiceErrorMessage(session);
+  const showResult = session && !isActive(session) && session.state !== 'failed';
+
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>Ask Basira</Text>
+      <TouchableOpacity
+        accessibilityHint="The glasses record your question for a few seconds through the headset microphone, then answer in the headset"
+        accessibilityLabel={button.label}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: button.disabled, busy: button.active }}
+        disabled={button.disabled}
+        onPress={start}
+        style={[styles.voiceButton, button.active && styles.voiceButtonActive, button.disabled && !button.active && styles.controlButtonOff]}
+      >
+        <Text style={styles.voiceButtonText}>{button.active ? button.label : `\u{1F3A4} ${button.label}`}</Text>
+      </TouchableOpacity>
+      <Text accessibilityLiveRegion="polite" style={[styles.detectionDetail, styles.voiceLine]}>
+        {microphoneLine(session, starting)}
+      </Text>
+      {isActive(session) && ['starting', 'recording', 'transcribing'].includes(session.state) ? (
+        <ControlButton hint="Stops the recording on the glasses" label="Cancel question" onPress={cancel} />
+      ) : null}
+      {info && !info.available ? (
+        <Text style={styles.noticeText}>Voice questions are not available: {info.problems.join('; ')}.</Text>
+      ) : null}
+      {infoError ? <Text style={styles.noticeText}>{infoError}</Text> : null}
+      {notice ? <Text accessibilityLiveRegion="assertive" style={styles.errorText}>{notice}</Text> : null}
+      {failure ? <Text accessibilityLiveRegion="assertive" style={styles.errorText}>{failure}</Text> : null}
+      {session?.transcript ? (
+        <View style={styles.historyRow}>
+          <Text style={styles.detectionDetail}>You said</Text>
+          <Text style={styles.detectionLabel}>"{session.transcript}"</Text>
+          {session.action_label ? <Text style={styles.detectionDetail}>Action: {session.action_label}</Text> : null}
+        </View>
+      ) : null}
+      {showResult ? (
+        <View accessibilityLiveRegion="polite" style={styles.historyRow}>
+          <Text style={styles.detectionDetail}>{session.state === 'cancelled' ? 'Cancelled' : 'Basira answered'}</Text>
+          {session.response ? <Text style={styles.detectionLabel}>{session.response}</Text> : null}
+          {(session.notes ?? []).map((note) => <Text key={note} style={styles.detectionDetail}>{note}</Text>)}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -106,6 +222,9 @@ function Screen() {
   const [restoring, setRestoring] = useState(true);   // reading the saved connection
   const [answered, setAnswered] = useState(false);    // the current client has had a reply or a failure
   const [connecting, setConnecting] = useState(false);
+  // Storage problems are shown apart from network errors, so they never read as "Offline".
+  const [storageNotice, setStorageNotice] = useState('');
+  const [showDiagnostics, setShowDiagnostics] = useState(false);   // demo view, polls only while open
   const pendingRequest = useRef(null);
   const connectingRef = useRef(false);
 
@@ -117,18 +236,15 @@ function Screen() {
   );
 
   useEffect(() => {
-    (async () => {
-      const [savedAddress, savedToken] = await Promise.all([
-        SecureStore.getItemAsync('basira.address'),
-        SecureStore.getItemAsync('basira.token'),
-      ]);
-      if (savedAddress) setAddress(savedAddress);
-      if (savedToken) setToken(savedToken);
-      if (savedAddress && savedToken) {
-        setConnection({ baseUrl: normaliseBaseUrl(savedAddress), token: savedToken });
-      }
-    })()
-      .catch(() => setError('Could not read the saved connection.'))
+    credentials.load()
+      .then(({ address: savedAddress, token: savedToken }) => {
+        if (savedAddress) setAddress(savedAddress);
+        if (savedToken) setToken(savedToken);
+        if (savedAddress && savedToken) {
+          setConnection({ baseUrl: normaliseBaseUrl(savedAddress), token: savedToken });
+        }
+      })
+      .catch((e) => setStorageNotice(`${e.message} Pair again with a new code.`))
       .finally(() => {
         setRestoring(false);
         markTiming('saved connection read');
@@ -152,8 +268,14 @@ function Screen() {
         next = { baseUrl, token };
       }
       await createClient(next).status();
-      await SecureStore.setItemAsync('basira.address', address.trim());
-      await SecureStore.setItemAsync('basira.token', next.token);
+      // The pairing code is now used up, so a storage failure must not undo the connection:
+      // stay connected for this session and say it will not survive a restart.
+      try {
+        await credentials.save({ address: address.trim(), token: next.token });
+        setStorageNotice('');
+      } catch (e) {
+        setStorageNotice(`${e.message} Connected for now; after restarting the app, pair again.`);
+      }
       setCode('');
       setToken(next.token);
       setError('');
@@ -289,6 +411,10 @@ function Screen() {
           </View>
         </View>
 
+        {storageNotice ? (
+          <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{storageNotice}</Text>
+        ) : null}
+
         {showForm ? (
           <ConnectionForm
             address={address}
@@ -343,6 +469,18 @@ function Screen() {
             />
           ) : null}
           {sosNotice ? <Text accessibilityLiveRegion="assertive" style={styles.heroText}>{sosNotice}</Text> : null}
+        </View>
+
+        <VoicePanel client={client} online={online} />
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Demonstration view</Text>
+          <ControlButton
+            hint="Shows what the glasses detect, why each warning fired, and measured performance"
+            label={showDiagnostics ? 'Hide diagnostics' : 'Show diagnostics'}
+            onPress={() => setShowDiagnostics((v) => !v)}
+          />
+          {showDiagnostics && client ? <DiagnosticsPanel client={client} /> : null}
         </View>
 
         {history.length ? (
@@ -509,6 +647,11 @@ const styles = StyleSheet.create({
     lineHeight: 23,
     marginTop: 12,
   },
+  noticeText: {
+    color: '#f2b84b',
+    fontSize: 15,
+    marginBottom: 14,
+  },
   warningText: {
     color: '#a51616',
     fontSize: 16,
@@ -629,6 +772,26 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 48,
     justifyContent: 'center',
+  },
+  voiceButton: {
+    alignItems: 'center',
+    backgroundColor: '#64d8cb',
+    borderRadius: 8,
+    justifyContent: 'center',
+    minHeight: 64,
+    paddingHorizontal: 16,
+  },
+  voiceButtonActive: {
+    backgroundColor: '#f2b84b',
+  },
+  voiceButtonText: {
+    color: '#101820',
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  voiceLine: {
+    marginBottom: 10,
+    marginTop: 8,
   },
   controlButtonOff: {
     opacity: 0.6,

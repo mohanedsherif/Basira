@@ -828,6 +828,23 @@ def test_archive_refuses_uncommitted_code(tmp_path):
         build_release.write_archive(out, "core", root=repo)
 
 
+def test_archive_refuses_untracked_file_in_shipped_code(tmp_path):
+    repo = git_repo(tmp_path)
+    (repo / "src" / "basira" / "new_module.py").write_text("y = 1\n", encoding="utf-8")
+    out = tmp_path / "dist" / "release"
+    build_release.build(out, "core", root=repo)
+    with pytest.raises(SystemExit, match="commit the code first"):
+        build_release.write_archive(out, "core", root=repo)
+
+
+def test_archive_ignores_unrelated_untracked_files(tmp_path):
+    repo = git_repo(tmp_path)
+    (repo / "notes.md").write_text("scratch\n", encoding="utf-8")       # never shipped
+    archive, _, manifest = build_archive(tmp_path, repo)
+    assert "dirty" not in manifest["source_revision"]
+    assert "notes.md" not in {f["path"] for f in manifest["app_files"]}
+
+
 def test_archive_records_commit_pins_and_checksums(tmp_path):
     import hashlib
     import tarfile

@@ -1,0 +1,95 @@
+{
+  "category": "scripted test (hand-written model outputs; real decision code of both pipelines)",
+  "legacy_revision": "c44a260",
+  "frame_interval_s": 0.132,
+  "rows": [
+    {
+      "scenario": "Class flicker: one car read as car/truck/car...",
+      "metric": "announcements (ideal 1)",
+      "legacy": 2,
+      "legacy_said": [
+        "0.264s Warning, car, ahead",
+        "0.396s Warning, truck, ahead"
+      ],
+      "new": 1,
+      "new_said": [
+        "0.132s Warning, car, ahead"
+      ]
+    },
+    {
+      "scenario": "Boundary jitter: a person standing on the left/ahead border",
+      "metric": "announcements (ideal 1)",
+      "legacy": 2,
+      "legacy_said": [
+        "0.000s Someone is to your left",
+        "0.132s Someone is ahead of you"
+      ],
+      "new": 1,
+      "new_said": [
+        "0.000s Someone is to your left"
+      ]
+    },
+    {
+      "scenario": "Duplicate boxes: one vehicle reported as car AND truck in every frame",
+      "metric": "announcements (ideal 1)",
+      "legacy": 2,
+      "legacy_said": [
+        "0.000s Warning, truck, ahead",
+        "0.000s Warning, car, ahead"
+      ],
+      "new": 1,
+      "new_said": [
+        "0.000s Warning, car, ahead"
+      ]
+    },
+    {
+      "scenario": "Two critical hazards at once: car and person both very close",
+      "metric": "delay of the SECOND danger warning, s (ideal 0)",
+      "legacy": null,
+      "legacy_said": [
+        "0.000s Danger! Car is very close, stop immediately",
+        "0.000s Someone is to your right"
+      ],
+      "new": 0.0,
+      "new_said": [
+        "0.000s Danger! Car is very close, stop immediately",
+        "0.000s Danger! Person is very close, stop immediately"
+      ]
+    },
+    {
+      "scenario": "Approaching car: box grows from 3% to 25% of the view in 1.6 s",
+      "metric": "first warning that mentions danger/approach, s after it appeared",
+      "legacy": null,
+      "legacy_said": [
+        "0.000s Warning, car, ahead"
+      ],
+      "new": 0.528,
+      "new_said": [
+        "0.000s Warning, car, ahead",
+        "0.528s Caution! Car approaching ahead"
+      ]
+    },
+    {
+      "scenario": "Re-recognition: a chair re-read as a person in the same place",
+      "metric": "person announced? (ideal yes)",
+      "legacy": true,
+      "legacy_said": [
+        "0.000s Chair, ahead",
+        "0.396s Someone is ahead of you"
+      ],
+      "new": true,
+      "new_said": [
+        "0.000s Chair, ahead",
+        "0.396s Someone is ahead of you"
+      ]
+    },
+    {
+      "scenario": "One-frame false positive at confidence 0.5",
+      "metric": "announcements (ideal 0)",
+      "legacy": 0,
+      "legacy_said": [],
+      "new": 0,
+      "new_said": []
+    }
+  ]
+}

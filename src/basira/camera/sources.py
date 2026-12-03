@@ -329,3 +329,25 @@ def create_camera(backend=None, source=None):
     if backend == "synthetic":
         return SyntheticCamera()
     raise ValueError(f"Unknown camera backend {backend!r}")
+
+
+def source_mode(camera):
+    """What the frames are, for the diagnostics view: LIVE (a camera looking at the world now),
+    RECORDED (a video file or image folder being replayed) or SIMULATED (generated test frames); UNVERIFIED for a network stream.
+    Decided from the adapter actually in use, never from a setting the user could leave wrong."""
+    from .streamer import StreamerThread
+    if isinstance(camera, Picamera2Camera):
+        return {"mode": "LIVE", "backend": "picamera2", "source": "Raspberry Pi camera"}
+    if isinstance(camera, OpenCVCamera):
+        if camera.is_file:
+            return {"mode": "RECORDED", "backend": "video file", "source": Path(str(camera.source)).name}
+        return {"mode": "LIVE", "backend": "webcam", "source": f"webcam {camera.source}"}
+    if isinstance(camera, ImageFolderCamera):
+        return {"mode": "RECORDED", "backend": "image folder", "source": Path(str(camera.path)).name}
+    if isinstance(camera, SyntheticCamera):
+        return {"mode": "SIMULATED", "backend": "synthetic", "source": "generated test frames"}
+    if isinstance(camera, StreamerThread):
+        # Could be a phone camera or a replayed file (scripts/benchmarks/fake_mjpeg_server.py):
+        # the glasses cannot tell, so they do not claim LIVE.
+        return {"mode": "UNVERIFIED", "backend": "network stream", "source": "MJPEG stream"}
+    return {"mode": "UNKNOWN", "backend": type(camera).__name__, "source": None}

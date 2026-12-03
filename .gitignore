@@ -54,3 +54,7 @@ runs/
 # Raspberry Pi inspection reports: contain hostnames, IP addresses and Wi-Fi names
 pi_inspection*.txt
 pi_preinstall*.txt
+
+# Candidate and specialist weights: copied to the Pi separately (docs/graduation_report.md), not stored in git
+models/yolo11s.pt
+models/hazard/*.pt

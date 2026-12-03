@@ -1,0 +1,12 @@
+class,test_objects,precision,recall,ap50,status
+traffic cone,141,0.888,0.957,0.957,experimental
+plant pot,91,0.988,0.923,0.966,experimental
+electrical box,77,0.947,0.922,0.922,experimental
+bicycle rack,37,0.872,0.919,0.937,experimental
+trash bin,231,0.89,0.909,0.889,experimental
+tree,310,0.831,0.81,0.817,experimental
+stairs,254,0.843,0.78,0.839,experimental
+traffic barrel,84,1.0,0.774,0.879,experimental
+pole,92,0.554,0.391,0.379,unreliable
+guard rail,237,0.677,0.283,0.314,unreliable
+manhole,375,0.41,0.043,0.184,unreliable

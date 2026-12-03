@@ -39,7 +39,8 @@ ROOT = Path(__file__).resolve().parents[2]
 EDITIONS = ("core", "full")
 
 APP_INCLUDE = [
-    "src", "scripts/deploy", "scripts/benchmarks", "scripts/evaluation", "tests", "config", "deployment",
+    "src", "scripts/deploy", "scripts/benchmarks", "scripts/evaluation", "scripts/models", "tests", "config",
+    "deployment",
     ".env.example", "requirements.txt", "requirements-pi.txt", "pyproject.toml",
     "README.md", "docs/deployment.md",
 ]
@@ -185,13 +186,17 @@ def stage(source_root, entries, target, optional=False, scan=False):
     return len(lines)
 
 
-def git_revision(root):
-    """'<commit>' or '<commit>+dirty', so a release can be traced to the code it came from."""
+def git_revision(root, paths=APP_INCLUDE):
+    """'<commit>' or '<commit>+dirty', so a release can be traced to the code it came from.
+
+    Only the paths that are shipped count: a modified, staged or untracked file under any of them
+    makes the revision dirty, while unrelated work elsewhere in the checkout (notes, stray
+    downloads) does not, because none of it can reach the archive."""
     try:
         rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True,
                              text=True, check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True,
-                               text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", *paths],
+                               cwd=root, capture_output=True, text=True, check=True).stdout.strip()
         return rev + ("+dirty" if dirty else "")
     except (OSError, subprocess.CalledProcessError):
         return "unknown"

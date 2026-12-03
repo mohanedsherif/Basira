@@ -71,6 +71,7 @@ def main():
     sos._on_change = control.on_sos_change
     buttons = ButtonPanel(control)
     api     = None
+    assistant = None
     exit_code = 0
 
     try:
@@ -82,7 +83,12 @@ def main():
         buttons.start()
         if Config.API_ENABLED:
             from .api.server import ApiServer
-            api = ApiServer(control)
+            from .voice_assistant.assistant import VoiceAssistant
+            # Always created: when off or misconfigured it says why on GET /voice.
+            assistant = VoiceAssistant(control)
+            problems = assistant.problems()
+            print("[VoiceAssistant] " + ("ready" if not problems else "unavailable: " + "; ".join(problems)))
+            api = ApiServer(control, voice_assistant=assistant)
             api.start()
 
         if show_window:
@@ -109,6 +115,8 @@ def main():
     finally:
         if api:
             api.stop()
+        if assistant:
+            assistant.close()
         buttons.stop()
         detect.stop()
         camera.stop()

@@ -17,7 +17,9 @@ EMOTIONS = (("happy", "سعيد"), ("sad", "حزين"), ("angry", "غاضب"), (
             ("scared", "خائف"), ("disgusted", "متضايق"), ("neutral", "محايد"))
 
 READY              = ("Smart glasses are ready", "النظارة الذكية جاهزة")
-NOTHING_AHEAD      = ("No objects detected ahead", "لا يوجد عوائق أمامك")
+# Never "the path is clear": the detector knows a fixed list of objects and misses some of them.
+NOTHING_AHEAD      = ("I don't detect any objects I know. That does not mean the path is clear",
+                      "لا أكتشف أي أشياء أعرفها، وهذا لا يعني أن الطريق خالٍ")
 DETECTION_DOWN     = ("Warning, obstacle detection is not working", "تحذير، كشف العوائق لا يعمل")
 DETECTION_UP       = ("Obstacle detection is working again", "كشف العوائق يعمل من جديد")
 CAMERA_DOWN        = ("Warning, camera lost, obstacle warnings have stopped",
@@ -38,9 +40,25 @@ SOS_NOT_CONFIGURED = ("Emergency alerts are in test mode, nothing was sent",
 MUTED              = ("Voice muted. Danger warnings stay on", "تم كتم الصوت. تحذيرات الخطر تبقى مفعلة")
 UNMUTED            = ("Voice on", "تم تشغيل الصوت")
 
+# Voice assistant (one-tap question from the app).
+LISTENING          = ("Listening", "أستمع إليك")
+VOICE_NO_SPEECH    = ("I did not hear a question", "لم أسمع سؤالاً")
+VOICE_UNKNOWN      = ("Sorry, I can answer what can you see, describe my surroundings, or read this text",
+                      "عذراً، يمكنني الإجابة عن ماذا ترى، أو وصف المكان، أو قراءة النص")
+VOICE_MIC_FAILED   = ("The microphone is not available", "الميكروفون غير متاح")
+VOICE_SOS_REFUSED  = ("Emergency alerts are not sent by voice. Hold the SOS button",
+                      "لا يتم إرسال الطوارئ بالصوت. اضغط مطولاً على زر الطوارئ")
+TEXT_NOT_ENGLISH   = ("The text is not in English, so it was not read", "النص ليس بالإنجليزية فلم تتم قراءته")
+# Everything the voice assistant can say. It speaks English only (whatever Config.LANGUAGE), so
+# these are pre-synthesised in English even when the glasses are set to Arabic.
+VOICE_ASSISTANT_PHRASES = (LISTENING, VOICE_NO_SPEECH, VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED,
+                           TEXT_NOT_ENGLISH, NOTHING_AHEAD, READING, READING_OFF, READING_BUSY, NO_TEXT,
+                           READ_FAILED, DESCRIBING)
+
 SYSTEM_PHRASES = (READY, NOTHING_AHEAD, DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, READING,
                   READING_OFF, READING_BUSY, NO_TEXT, READ_FAILED, DESCRIBING, SOS_SENT, SOS_QUEUED,
-                  SOS_FAILED, SOS_NOT_CONFIGURED, MUTED, UNMUTED)
+                  SOS_FAILED, SOS_NOT_CONFIGURED, MUTED, UNMUTED, LISTENING, VOICE_NO_SPEECH,
+                  VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED, TEXT_NOT_ENGLISH)
 
 # Status messages about the device itself. Mute is for everyday chatter only: a muted user must
 # still hear every danger alert (any message said at "danger" priority), that obstacle warnings
@@ -84,6 +102,57 @@ def danger_phrase(label):
     return f"Danger! {name_en.capitalize()} is very close, stop immediately", f"خطر! {name_ar} قريب جداً، توقف فوراً"
 
 
+def approach_phrase(label, direction):
+    """Relative motion only (the box grows quickly): no distance, no speed in units."""
+    name_en, name_ar = spoken_name(label)
+    dir_en, dir_ar = direction
+    return f"Caution! {name_en.capitalize()} approaching {dir_en}", f"انتبه! {name_ar} يقترب {dir_ar}"
+
+
+_NUMBER_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+_PLURALS = {"person": "people", "knife": "knives", "mouse": "mice", "skis": "skis", "sheep": "sheep",
+            "scissors": "scissors", "bus": "buses", "couch": "couches", "bench": "benches",
+            "wine glass": "wine glasses", "sandwich": "sandwiches", "toothbrush": "toothbrushes"}
+
+
+def _plural(name):
+    if name in _PLURALS:
+        return _PLURALS[name]
+    if name.endswith(("s", "x", "ch", "sh")):
+        return name + "es"
+    return name + "s"
+
+
+def summary_sentence(counts):
+    """[(label, count), ...] -> "I can detect a person and two chairs." Only names and counts:
+    no positions or distances, which a summary of detections cannot vouch for."""
+    parts = []
+    for label, count in counts:
+        name = spoken_name(label)[0].lower()
+        if count == 1:
+            parts.append(("an " if name[0] in "aeiou" else "a ") + name)
+        else:
+            parts.append(f"{_NUMBER_WORDS.get(count, count)} {_plural(name)}")
+    if not parts:
+        return NOTHING_AHEAD[0]
+    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"I can detect {listed}."
+
+
+def possible_hazards_sentence(labels):
+    """Experimental hazards for the scene summary, kept apart from confirmed COCO objects:
+    ["stairs", "pole"] -> ("Possibly also stairs and a pole.", ...). Empty list -> ("", "")."""
+    if not labels:
+        return "", ""
+    names = []
+    for label in labels:
+        name = spoken_name(label)[0].lower().replace("possible ", "")
+        names.append(name if name.endswith("s") else ("an " if name[0] in "aeiou" else "a ") + name)
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    ar = "، ".join(spoken_name(label)[1] for label in labels)
+    return f"Possibly also {listed}.", f"وربما أيضاً: {ar}"
+
+
 def obstacle_phrase(direction):
     dir_en, dir_ar = direction
     return f"Obstacle {dir_en}", f"عائق {dir_ar}"
@@ -104,6 +173,8 @@ def all_fixed_phrases(active_objects, distances=()):
             pairs += [object_phrase(label, direction, d) for d in distances]
         if Config.OBJECTS[label][0] in Config.DANGER_ZONE_RATIOS:    # can trigger the danger zone
             pairs.append(danger_phrase(label))
+        if Config.APPROACH_WARNINGS and Config.OBJECTS[label][0] in Config.APPROACH_PRIORITIES:
+            pairs += [approach_phrase(label, direction) for direction in DIRECTIONS]
     if Config.COLOR_DETECTION:
         pairs += [(f"It's {en}", f"لونه {ar}") for en, ar in COLORS]
     if Config.EMOTION_DETECTION:

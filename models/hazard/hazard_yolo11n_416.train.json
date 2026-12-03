@@ -1,0 +1,15 @@
+{
+  "created": "2026-12-03 15:22",
+  "train_minutes": 87.6,
+  "base_weights": "yolo11n.pt",
+  "base_sha256_unchanged": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+  "data": "datasets\\basira_hazard\\data.yaml",
+  "imgsz": 416,
+  "epochs_requested": 50,
+  "batch": 48,
+  "seed": 0,
+  "patience": 12,
+  "run_dir": "runs\\hazard\\hazard_yolo11n_416",
+  "weights": "hazard_yolo11n_416.pt",
+  "weights_sha256": "92c1b512348a5878efe1a0e24836c0d4a460b39ebfea8c2585f7fcd984adf348"
+}

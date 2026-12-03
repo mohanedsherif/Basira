@@ -552,7 +552,11 @@ class VoiceEngine:
     def prewarm_offline(self, languages=None):
         """Synthesise every fixed phrase of the languages in use (or `languages`) now, so
         alerts play instantly. Returns (new, total)."""
-        phrase_list = sorted(self._cacheable_phrases(languages or self._languages_in_use()))
+        phrase_set = self._cacheable_phrases(languages or self._languages_in_use())
+        if Config.VOICE_ASSISTANT_ENABLED:
+            # The voice assistant answers in English even when the glasses speak Arabic.
+            phrase_set |= {(en, Config.VOICE_EN) for en, _ in phrases.VOICE_ASSISTANT_PHRASES}
+        phrase_list = sorted(phrase_set)
         generated = 0
         for text, voice in phrase_list:
             lang = LANG_OF_VOICE.get(voice, "en")
