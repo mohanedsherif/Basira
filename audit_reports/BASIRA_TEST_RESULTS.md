@@ -49,3 +49,15 @@ No linter or type checker is configured in `pyproject.toml`; none was run.
   lateral move, approach, leave/re-enter. **Not run.**
 * Human listening on the JBL for the single danger alert and for the escalation alert. **Not done.**
 * Thresholds are provisional; not fitted to recorded Pi footage (none exists in the repo).
+
+## 2026-12-04 23:33 — Pi install of 07e46d1 (run by the user, output pasted)
+
+| Step | Result |
+|---|---|
+| `sha256sum -c`, `install_release.sh --check` | OK; first check FAILED only because basira.service was running; after `systemctl stop basira` → `inactive`, preflight passed |
+| `install_release.sh --install` | backup `~/basira/backups/20261204_233341` (previous app 644541e, .env copy, SOS DB integrity ok, 1 model file); manifests match |
+| `release-tool.sh --start` | HEALTHY: active and answering for 20 s |
+| `/diagnostics` `alert_policy.mode` | `event` |
+| `alert_repeat_check.py --seconds 60` | **INCONCLUSIVE** (script said PASS; that was a script flaw): 0 alerts in the window and `tracked_objects: 0` at the end, so no object was being detected for most of the run. Counters were totals since start (close_new 2, describe_new 1 before the run). Script fixed to report in-view share and per-run deltas. |
+
+Pi live verified: install + service health + event mode only. Stationary P0 behaviour: not yet. Human audio: not yet.
