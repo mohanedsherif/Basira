@@ -93,6 +93,8 @@ def test_object_moving_into_the_path_is_announced_again(run):
 
 
 def test_object_moving_out_of_the_path_is_not_news(run):
+    # Event alerts: a side change is news only once it has held DIRECTION_DWELL_SECONDS (here
+    # about 0.4 s on the right). A settled move IS announced: tests/test_alert_policy.py A05/A06.
     xs = [320, 320, 320, 360, 400, 440, 480, 520, 560, 560]
     said = run([[det("car", x - 40, 150, x + 40, 230)] for x in xs])
     assert said == ["Warning, car, ahead"]

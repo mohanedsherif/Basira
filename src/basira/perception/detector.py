@@ -12,6 +12,7 @@ from dataclasses import replace
 from ..config import Config
 from ..speech import phrases
 from .alerts import PRIORITY_RANK, rank_key
+from .alert_policy import AlertParams, AlertPolicy
 from .hazard_specialist import HazardSpecialist
 from .tracking import ObjectTracker, merge_cross_class_duplicates
 
@@ -55,6 +56,10 @@ class DetectorThread:
             id_prefix="H")
         self._hazard          = None
         self._hazard_load_error = None
+        # Event-based alert state per tracked object (one policy per tracker: ids differ)
+        self._policy          = self._new_policy()
+        self._hazard_policy   = self._new_policy()
+        self._last_danger_mono = {}       # label -> monotonic time of its last close-range alert
         self.last_frame_info  = None                 # timings of the last processed frame
         self.recent_alerts    = deque(maxlen=50)     # what was said, for the status API
         self._started_at      = time.monotonic()
@@ -238,6 +243,8 @@ class DetectorThread:
             "frame": frame,
             "objects": objects,
             "alerts": list(self.recent_alerts)[-15:],
+            "alert_policy": {"mode": "event" if Config.EVENT_ALERTS else "legacy timers",
+                             **self._policy.snapshot()},
             "performance": {k: status.get(k) for k in (
                 "inference_fps", "capture_fps", "latency_median_ms", "latency_p95_ms",
                 "e2e_median_ms", "e2e_p95_ms", "cpu_system_percent", "cpu_process_normalized_percent",
@@ -531,6 +538,20 @@ class DetectorThread:
                                    "track_id": track_id, "source": source,
                                    "experimental": source == "hazard"})
 
+    @staticmethod
+    def _new_policy():
+        params = AlertParams(
+            exit_factor=Config.DANGER_EXIT_FACTOR, exit_seconds=Config.DANGER_EXIT_SECONDS,
+            escalation_growth=Config.DANGER_ESCALATION_GROWTH,
+            escalation_frames=Config.DANGER_ESCALATION_FRAMES,
+            reminder_seconds=Config.DANGER_REMINDER_SECONDS,
+            direction_dwell=Config.DIRECTION_DWELL_SECONDS,
+            direction_update_gap=Config.DIRECTION_UPDATE_GAP,
+            label_dwell=Config.LABEL_DWELL_SECONDS, reassoc_seconds=Config.ALERT_REASSOC_SECONDS,
+            approach_clear_seconds=Config.APPROACH_CLEAR_SECONDS,
+            approach_min_gap=Config.DANGER_COOLDOWN)
+        return AlertPolicy(params, lambda label: Config.OBJECTS.get(label, ("low",))[0])
+
     def _priority_rank(self, label):
         return PRIORITY_RANK.get(Config.OBJECTS.get(label, ("low",))[0], 3)
 
@@ -557,7 +578,15 @@ class DetectorThread:
         speakable = not experimental or self._hazard.speakable(label)
         spoken = alerts_allowed and label in self._spoken_objects and confirmed and speakable
         in_danger = False
-        if spoken and not experimental:
+        policy = self._hazard_policy if experimental else self._policy
+        state = policy.observe(track, mono_now) if Config.EVENT_ALERTS else None
+        if spoken and not experimental and state is not None:
+            in_danger = self._check_close_event(state, label, (x1, y1, x2, y2), orig_w, orig_h,
+                                                priority, track, mono_now)
+            if not in_danger:
+                in_danger = self._check_approach_event(state, track, label, priority, direction,
+                                                       (x1, y1, x2, y2), orig_w, orig_h, mono_now)
+        elif spoken and not experimental:
             in_danger = self._check_danger_zone(
                 label, cx1, cy1, cx2, cy2, orig_w, orig_h, priority, dir_en, track)
             if not in_danger:
@@ -578,45 +607,15 @@ class DetectorThread:
             self._submit_face(frame, cx1, cy1, cx2, cy2, object_key)
 
         # ── Build announcement ─────────────────
-        if in_danger:
-            self._last_spoken[object_key] = now     # the danger alert already covered it
-        last = self._last_spoken.get(object_key, 0)
-        # The same object drifting sideways is not news; moving into the path ahead is.
-        moved_ahead = (track.announced_direction is not None and track.direction != track.announced_direction
-                       and dir_en == "ahead")
-        # ...and an object now recognised as something else (chair -> person) is new.
-        already_said = (track.announced_at is not None and now - track.announced_at < cooldown
-                        and track.announced_label == label and not moved_ahead)
-        if spoken and not in_danger and not already_said and ((now - last) >= cooldown or moved_ahead):
-            reason = self._announce_reason(track, tracker, label, conf, moved_ahead, experimental)
-            # Core phrase — always in prewarm cache → instant playback
-            if label == "person":
-                # Do not substitute a near match: unknown faces stay anonymous.
-                en_msg, ar_msg = phrases.person_phrase(direction, dist, name_en, name_ar)
-            else:
-                en_msg, ar_msg = phrases.object_phrase(label, direction, dist)
-            face_recent = bool(name_en) and (
-                now - self._last_face_spoken.get(name_en, 0) < Config.FACE_ANNOUNCEMENT_COOLDOWN)
-            if not face_recent:
-                self._say(en_msg, ar_msg, priority, label, dir_en, reason=reason, track_id=track.id,
-                          source="hazard" if experimental else "coco")
-                if name_en:
-                    self._last_face_spoken[name_en] = now
-
-            # Color and emotion as short standalone phrases
-            # (also pre-warmed → instant, never cause a cache miss)
-            if color_en:
-                self.voice.say(f"It's {color_en}", f"لونه {color_ar}", "low")
-            if emotion_en and not face_recent:
-                en_subject = f"{name_en}, looks" if name_en else "Looks"
-                ar_subject = f"{name_ar} يبدو" if name_ar else "يبدو"
-                self.voice.say(f"{en_subject} {emotion_en}",
-                               f"{ar_subject} {emotion_ar}", "low")
-
-            self._last_spoken[object_key] = now
-            track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
-        elif in_danger:
-            track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+        if state is not None:
+            self._announce_event(state, policy, track, tracker, label, conf, priority, direction,
+                                 dist, (name_en, name_ar), (color_en, color_ar),
+                                 (emotion_en, emotion_ar), spoken, in_danger, experimental,
+                                 now, mono_now)
+        else:
+            self._announce_legacy(track, tracker, label, conf, priority, cooldown, direction, dist,
+                                  (name_en, name_ar), (color_en, color_ar), (emotion_en, emotion_ar),
+                                  spoken, in_danger, experimental, object_key, now)
 
         return {
             "label":      label,
@@ -633,6 +632,139 @@ class DetectorThread:
             "source":     "hazard" if experimental else "coco",
             "status":     status,
         }
+
+    def _speak_object(self, track, label, priority, direction, dist, names, colors, emotions,
+                      reason, experimental, now):
+        """The descriptive announcement for one object: core phrase, then colour and emotion as
+        short standalone phrases (pre-warmed, so they never cause a cache miss)."""
+        name_en, name_ar = names
+        color_en, color_ar = colors
+        emotion_en, emotion_ar = emotions
+        # Core phrase — always in prewarm cache → instant playback
+        if label == "person":
+            # Do not substitute a near match: unknown faces stay anonymous.
+            en_msg, ar_msg = phrases.person_phrase(direction, dist, name_en, name_ar)
+        else:
+            en_msg, ar_msg = phrases.object_phrase(label, direction, dist)
+        face_recent = bool(name_en) and (
+            now - self._last_face_spoken.get(name_en, 0) < Config.FACE_ANNOUNCEMENT_COOLDOWN)
+        if not face_recent:
+            self._say(en_msg, ar_msg, priority, label, direction[0], reason=reason, track_id=track.id,
+                      source="hazard" if experimental else "coco")
+            if name_en:
+                self._last_face_spoken[name_en] = now
+        if color_en:
+            self.voice.say(f"It's {color_en}", f"لونه {color_ar}", "low")
+        if emotion_en and not face_recent:
+            en_subject = f"{name_en}, looks" if name_en else "Looks"
+            ar_subject = f"{name_ar} يبدو" if name_ar else "يبدو"
+            self.voice.say(f"{en_subject} {emotion_en}", f"{ar_subject} {emotion_ar}", "low")
+
+    def _announce_legacy(self, track, tracker, label, conf, priority, cooldown, direction, dist,
+                         names, colors, emotions, spoken, in_danger, experimental, object_key, now):
+        """BASIRA_EVENT_ALERTS=0: the earlier timer rules, unchanged (rollback path). An unchanged
+        object is announced again whenever its cooldown has passed."""
+        if in_danger:
+            self._last_spoken[object_key] = now     # the danger alert already covered it
+        last = self._last_spoken.get(object_key, 0)
+        # The same object drifting sideways is not news; moving into the path ahead is.
+        moved_ahead = (track.announced_direction is not None and track.direction != track.announced_direction
+                       and direction[0] == "ahead")
+        # ...and an object now recognised as something else (chair -> person) is new.
+        already_said = (track.announced_at is not None and now - track.announced_at < cooldown
+                        and track.announced_label == label and not moved_ahead)
+        if spoken and not in_danger and not already_said and ((now - last) >= cooldown or moved_ahead):
+            reason = self._announce_reason(track, tracker, label, conf, moved_ahead, experimental)
+            self._speak_object(track, label, priority, direction, dist, names, colors, emotions,
+                               reason, experimental, now)
+            self._last_spoken[object_key] = now
+            track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+        elif in_danger:
+            track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+
+    _EVENT_REASONS = {
+        "relabel_urgent": "re-recognised as a more urgent class ({label}, was {was})",
+        "relabel": "class settled on {label} (was {was})",
+        "moved_ahead": "moved into the path ahead",
+        "moved_side": "settled on a new side: {where}",
+    }
+
+    def _announce_event(self, state, policy, track, tracker, label, conf, priority, direction, dist,
+                        names, colors, emotions, spoken, in_danger, experimental, now, mono_now):
+        """BASIRA_EVENT_ALERTS=1: announce an object once, then again only on a change the
+        policy recognises (never because a timer ran out)."""
+        if in_danger:
+            # The close-range or approach alert already named this object here.
+            policy.described(state, track, mono_now)
+            track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+            return
+        if not spoken:
+            return
+        kind = policy.describe_reason(state, track, mono_now)
+        if kind is None:
+            return
+        if kind == "new":
+            reason = self._announce_reason(track, tracker, label, conf, False, experimental)
+        else:
+            reason = self._EVENT_REASONS[kind].format(label=label, was=state.spoken_label,
+                                                      where=direction[0])
+            if experimental:
+                reason = f"EXPERIMENTAL hazard model; {reason}"
+        self._speak_object(track, label, priority, direction, dist, names, colors, emotions,
+                           reason, experimental, now)
+        policy.described(state, track, mono_now, kind)
+        track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+
+    def _check_close_event(self, state, label, box, frame_w, frame_h, priority, track, mono_now):
+        """Close range from the box's share of the view (a proxy, NOT a distance): said once per
+        episode, again on marked growth (escalation). Returns True if an alert was queued."""
+        threshold = Config.DANGER_ZONE_RATIOS.get(priority)
+        if threshold is None:
+            return False
+        x1, y1, x2, y2 = box
+        ratio = (x2 - x1) * (y2 - y1) / (frame_w * frame_h)
+        kind = self._policy.close_update(state, ratio, threshold, mono_now)
+        if kind is None:
+            return False
+        # Two boxes of one class at the same moment are often one object seen twice: a short
+        # per-label gap. The pending alert stays due and is said on a following frame.
+        if mono_now - self._last_danger_mono.get(label, float("-inf")) < Config.DANGER_MIN_GAP:
+            self._policy.suppressed["close: same-kind short gap (deferred)"] += 1
+            return False
+        was = state.close_announced_ratio
+        en_msg, ar_msg = phrases.danger_phrase(label)
+        rule = f"box covers {ratio:.0%} of the view (rule: >= {threshold:.0%} for {priority} objects)"
+        reason = {"new": f"entered close range: {rule}",
+                  "escalation": f"box grew from {was:.0%} to {ratio:.0%} while close",
+                  "reminder": f"reminder after {Config.DANGER_REMINDER_SECONDS:g} s: {rule}"}[kind]
+        self._say(en_msg, ar_msg, "danger", label, "very close", reason=reason, track_id=track.id)
+        self._policy.close_announced(state, ratio, mono_now, kind)
+        self._last_danger_mono[label] = mono_now
+        self._last_danger = time.time()
+        track.danger_warned_at = mono_now
+        return True
+
+    def _check_approach_event(self, state, track, label, priority, direction, box, frame_w, frame_h,
+                              mono_now):
+        """The time-to-contact rule of _check_approach, said once per approach episode."""
+        if not Config.APPROACH_WARNINGS or priority not in Config.APPROACH_PRIORITIES:
+            return False
+        x1, y1, x2, y2 = box
+        ttc = None
+        left, right = Config.PATH_CORRIDOR
+        if (x2 - x1) * (y2 - y1) / (frame_w * frame_h) >= Config.APPROACH_MIN_AREA \
+                and not (x2 < left * frame_w or x1 > right * frame_w):
+            ttc = track.time_to_contact(mono_now)
+        approaching = ttc is not None and ttc <= Config.APPROACH_TTC_SECONDS
+        if not self._policy.approach_update(state, approaching, mono_now):
+            return False
+        en_msg, ar_msg = phrases.approach_phrase(label, direction)
+        self._say(en_msg, ar_msg, priority, label, f"approaching {direction[0]}",
+                  reason=f"box growing in the walking path: time to contact {ttc:.1f} s "
+                         f"(rule: <= {Config.APPROACH_TTC_SECONDS:g} s)", track_id=track.id)
+        self._policy.approach_announced(state, mono_now)
+        track.approach_warned_at = mono_now
+        return True
 
     def _announce_reason(self, track, tracker, label, conf, moved_ahead, experimental):
         """Why this object is being announced now, in words shown in the diagnostics view."""
@@ -788,6 +920,7 @@ class DetectorThread:
         mono_now = time.monotonic()
         tracks = self._tracker.update(
             [(d.label, d.confidence, d.bbox_xyxy) for d in detections], orig_w, orig_h, mono_now)
+        self._policy.begin_frame(mono_now, {t.id for t in self._tracker.tracks})
         for det, track in zip(detections, tracks):
             boxes.append(self._handle_object(det, track, self._tracker, frame, orig_w, orig_h,
                                              now, mono_now, alerts_allowed, depth_map))
@@ -807,6 +940,7 @@ class DetectorThread:
             mono_now = time.monotonic()
             hazard_tracks = self._hazard_tracker.update(
                 [(d.label, d.confidence, d.bbox_xyxy) for d in hazard_dets], orig_w, orig_h, mono_now)
+            self._hazard_policy.begin_frame(mono_now, {t.id for t in self._hazard_tracker.tracks})
             for det, track in zip(hazard_dets, hazard_tracks):
                 boxes.append(self._handle_object(det, track, self._hazard_tracker, frame, orig_w, orig_h,
                                                  time.time(), mono_now, hazard_fresh, None, experimental=True))

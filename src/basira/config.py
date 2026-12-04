@@ -185,6 +185,25 @@ class Config:
     # crossing a third). A different hazard is never held back: the voice queue already plays
     # danger alerts one after the other, so they cannot overlap.
     DANGER_MIN_GAP    = 1.0
+    # ── Event-based alerts (perception/alert_policy.py, docs/alert_policy.md) ──
+    # On (default): an unchanged object is said once; it is said again only on a change (new
+    # class, moved into the path, settled on a new side, close range entered again, box grown
+    # markedly while close). Off: the earlier timer rules (DANGER_COOLDOWN and the per-object
+    # cooldown repeat the same alert for an unchanged scene). Kept as a rollback switch.
+    EVENT_ALERTS = _env_bool("BASIRA_EVENT_ALERTS", True)
+    # Provisional values, chosen from the 7.6 Hz detector rate; tune on recorded Pi sequences.
+    DANGER_EXIT_FACTOR       = 0.8   # close range ends below T * 0.8 ...
+    DANGER_EXIT_SECONDS      = 1.0   # ... held this long (hysteresis: no enter/exit bursts)
+    DANGER_ESCALATION_GROWTH = 1.5   # box share 1.5x the last spoken one, while close: say again
+    DANGER_ESCALATION_FRAMES = 2
+    # Timed reminder for an unchanged close object. 0 = none (the user asked for one alert per
+    # unchanged scene; walking towards the object grows its box, which IS spoken again).
+    DANGER_REMINDER_SECONDS  = _env_float("BASIRA_DANGER_REMINDER_SECONDS", 0.0)
+    DIRECTION_DWELL_SECONDS  = 0.6   # a new side must hold this long before it is announced
+    DIRECTION_UPDATE_GAP     = 4.0   # at most one side update per object per this many seconds
+    LABEL_DWELL_SECONDS      = 0.4   # a new class must hold this long (no person/dog ping-pong)
+    ALERT_REASSOC_SECONDS    = 3.0   # a lost object re-detected within this is the same object
+    APPROACH_CLEAR_SECONDS   = 1.0   # growth must stop this long before a new approach episode
     # ── Approach (box growth -> time to contact; perception/tracking.py) ──
     # Relative motion, no metres: an object whose image grows fast enough to reach the camera
     # within APPROACH_TTC_SECONDS, in the walking corridor, gets "Caution! <object> approaching".
