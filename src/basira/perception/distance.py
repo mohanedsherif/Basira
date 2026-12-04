@@ -5,6 +5,13 @@ A pinhole estimate needs the focal length of the actual camera at the actual res
 It is stored as a ratio (focal length in pixels / frame height), so it stays valid when the
 capture resolution changes but not when the lens or the crop changes.
 
+Two ways to a validated calibration:
+  fit   three or more tape-measured distances; the focal ratio is fitted to them and each one
+        is scored with a ratio fitted on the others (leave-one-out).
+  spec  the focal ratio is CALCULATED from the lens datasheet and the sensor area libcamera
+        reports for the running mode (ScalerCrop); one or more tape-measured distances only
+        CHECK it. A crop or mode that differs from the checked one turns metres off again.
+
 Without a validated calibration every function here returns None and Basira speaks
 direction only. It never guesses a number.
 """
@@ -23,7 +30,17 @@ from ..config import Config
 # anything. Dogs, chairs and tables vary too much between individual objects.
 RELIABLE_HEIGHT_LABELS = {"person", "car", "bus", "truck", "bicycle", "motorcycle"}
 
-MIN_CALIBRATION_DISTANCES = 3
+MIN_CALIBRATION_DISTANCES = 3     # fit method
+MIN_SPEC_CHECKS = 1               # spec method: the ratio is not fitted, only checked
+
+# Raspberry Pi Camera Module 3 datasheet: focal length (mm) per lens, pixel pitch 1.4 um.
+# Keyed by the libcamera model name. Other sensors have no entry: no spec-based distance.
+LENS_SPECS = {
+    "imx708":           {"focal_mm": 4.74, "pixel_um": 1.4},
+    "imx708_noir":      {"focal_mm": 4.74, "pixel_um": 1.4},
+    "imx708_wide":      {"focal_mm": 2.75, "pixel_um": 1.4},
+    "imx708_wide_noir": {"focal_mm": 2.75, "pixel_um": 1.4},
+}
 MAX_HOLDOUT_ERROR = 0.15       # mean leave-one-out error above this fails validation
 MIN_DISTANCE_M, MAX_DISTANCE_M = 0.5, 15.0
 
@@ -38,11 +55,68 @@ class CameraCalibration:
     camera: str = "unknown"
     frame_size: tuple = (0, 0)
     created: str = ""
+    method: str = "fit"          # "fit" or "spec"
+    scaler_crop: tuple = ()      # sensor area (x, y, w, h) the samples were taken with; () = unknown
 
     @property
     def validated(self):
+        if self.method == "spec":
+            return len(self.samples) >= MIN_SPEC_CHECKS and 0 <= self.holdout_error <= MAX_HOLDOUT_ERROR
         return (len(self.samples) >= MIN_CALIBRATION_DISTANCES
                 and 0 < self.holdout_error <= MAX_HOLDOUT_ERROR)
+
+    def matches(self, optics):
+        """False if the camera now runs with another sensor area than the one checked: the
+        image is then magnified differently and the focal ratio is wrong."""
+        if not self.scaler_crop or not optics or not optics.get("scaler_crop"):
+            return True          # unknown on either side: nothing to compare
+        return tuple(self.scaler_crop) == tuple(optics["scaler_crop"])
+
+
+def spec_focal_ratio(optics):
+    """Focal length in output pixels / frame height, from the lens datasheet and the sensor
+    rows (ScalerCrop height) scaled into each frame. None if any input is unknown."""
+    if not optics:
+        return None
+    lens = LENS_SPECS.get(str(optics.get("model", "")).lower())
+    crop = optics.get("scaler_crop")
+    if lens is None or not crop or crop[3] <= 0:
+        return None
+    return lens["focal_mm"] / (lens["pixel_um"] / 1000.0 * crop[3])
+
+
+def field_of_view(optics):
+    """(horizontal, vertical) degrees of the frames, or None. For reporting only."""
+    import math
+    ratio = spec_focal_ratio(optics)
+    if ratio is None:
+        return None
+    w, h = optics.get("frame_size") or (4, 3)
+    vertical = 2 * math.degrees(math.atan(0.5 / ratio))
+    horizontal = 2 * math.degrees(math.atan(0.5 * (w / h) / ratio))
+    return round(horizontal, 1), round(vertical, 1)
+
+
+def check_spec_calibration(optics, samples, camera="unknown", frame_size=(0, 0)):
+    """Spec focal ratio checked against tape-measured (distance m, box ratio, height m)
+    samples. holdout_error is the mean relative error of the spec prediction (no fitting)."""
+    ratio = spec_focal_ratio(optics)
+    if ratio is None:
+        raise ValueError("No lens data or sensor area for this camera; use the fit method.")
+    samples = tuple(tuple(float(v) for v in s) for s in samples)
+    if len(samples) < MIN_SPEC_CHECKS:
+        raise ValueError("Need at least one measured distance to check the spec.")
+    errors = [abs(h * ratio / b - d) / d for d, b, h in samples]
+    return CameraCalibration(
+        focal_ratio=ratio,
+        holdout_error=sum(errors) / len(errors),
+        samples=samples,
+        camera=camera,
+        frame_size=tuple(frame_size),
+        created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        method="spec",
+        scaler_crop=tuple(optics.get("scaler_crop") or ()),
+    )
 
 
 def _focal_ratio(sample):
@@ -50,7 +124,7 @@ def _focal_ratio(sample):
     return true_m * box_ratio / height_m
 
 
-def fit_calibration(samples, camera="unknown", frame_size=(0, 0)):
+def fit_calibration(samples, camera="unknown", frame_size=(0, 0), scaler_crop=()):
     """Fit from (true distance m, box height ratio, real object height m) measurements,
     scoring each one with a focal ratio fitted on the others."""
     samples = tuple(tuple(float(v) for v in s) for s in samples)
@@ -68,6 +142,7 @@ def fit_calibration(samples, camera="unknown", frame_size=(0, 0)):
         camera=camera,
         frame_size=tuple(frame_size),
         created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        scaler_crop=tuple(scaler_crop or ()),
     )
 
 
@@ -102,6 +177,8 @@ def load_calibration(path=None):
             camera=str(data.get("camera", "unknown")),
             frame_size=tuple(data.get("frame_size", (0, 0))),
             created=str(data.get("created", "")),
+            method=str(data.get("method", "fit")),
+            scaler_crop=tuple(data.get("scaler_crop") or ()),
         )
         if calibration.validated:
             value = calibration

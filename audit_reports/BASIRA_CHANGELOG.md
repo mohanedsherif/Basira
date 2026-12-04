@@ -29,3 +29,35 @@ No restart-free option: both need a service restart.
 2. Code: on the dev PC `git checkout d7f57cc -- src/basira/perception/detector.py src/basira/config.py`
    and delete the new files; on the Pi reinstall the previous release with the existing
    `install_release.sh` backup flow.
+
+## 2026-12-05 — Full-view camera mode, distance from lens data, spoken distance updates
+
+Base: `693b235`. Pi tested: not yet. Human audio tested: not yet.
+
+Evidence that led to it (user's Pi, `rpicam-hello --list-cameras`): camera is `imx708` (normal
+lens, 4.74 mm). libcamera picked the 1536x864 mode, a centre CROP `(768, 432)/3072x1728`: the
+glasses saw about 38 x 29 degrees instead of 54 x 42. A three-point tape calibration was rejected
+(16.9 % error; the readings were consistent with marks measured from the wrong point).
+
+| File | Change |
+|---|---|
+| `src/basira/config.py` | `CAMERA_SENSOR_SIZE` (`BASIRA_CAMERA_SENSOR_SIZE`, validated); `DISTANCE_CHANGE_M` 1.0, `DISTANCE_CHANGE_SHARE` 0.25, `DISTANCE_DWELL_SECONDS` 0.6 (provisional). |
+| `config/profiles/pi.env` | `BASIRA_CAMERA_SENSOR_SIZE=2304x1296` (whole sensor, binned). |
+| `src/basira/camera/sources.py` | Picamera2 gets `sensor={"output_size": ...}`; reads back the sensor mode and `ScalerCrop` into `camera.optics`; `parse_size`. |
+| `src/basira/perception/distance.py` | `LENS_SPECS` (Camera Module 3 datasheet), `spec_focal_ratio`, `field_of_view`, `check_spec_calibration` (method `spec`: ratio calculated, >= 1 tape check, mean error <= 15 %); calibration records `method` and `scaler_crop`; `matches()`. |
+| `src/basira/tools/calibrate.py` | `--spec` mode; waits for the camera before asking; prints "Measuring..." and the lens-data estimate per distance; says why a person could not be measured. |
+| `src/basira/perception/alert_policy.py` | New descriptive event `distance`: re-announce when the estimate changed by >= 1 m AND >= 25 % for 0.6 s, at most once per 4 s per object. |
+| `src/basira/perception/detector.py` | Metres off (logged) when the camera's sensor area differs from the calibrated one; `distance` block in `/diagnostics`; distance passed to the policy. |
+| `tests/test_spec_distance.py`, `tests/fake_picamera2.py` | NEW tests (25); fake camera models the IMX708 modes and `ScalerCrop`. |
+
+Safety trade-off: the wider view makes every box smaller, so the box-share "very close" rule
+(>= 30 % / 40 % of the view) fires at a closer real distance than before. Estimated from the lens
+data (not measured): a person at about 1.9 m instead of about 2.9 m; a chair at about 1.2 m.
+Must be checked on the Pi before relying on it.
+
+### Rollback
+
+* Camera mode only: add `BASIRA_CAMERA_SENSOR_SIZE=` (empty) to `~/basira/.env`, restart.
+  A spec calibration made in the full mode then switches itself off (sensor area differs).
+* Metres only: `BASIRA_DISTANCE_MODE=off` in `~/basira/.env`, restart.
+* Code: reinstall the previous release from `~/basira/backups/`.

@@ -3,6 +3,7 @@ Basira runtime configuration.
 """
 
 import os
+import re
 from urllib.parse import urlsplit
 from pathlib import Path
 
@@ -81,6 +82,10 @@ class Config:
     CAMERA_HEIGHT       = _env_int("BASIRA_CAMERA_HEIGHT", 480)
     CAMERA_FPS          = _env_int("BASIRA_CAMERA_FPS", 30)
     CAMERA_NUM          = _env_int("BASIRA_CAMERA_NUM", 0)           # CSI port index
+    # CSI sensor mode, e.g. 2304x1296. Empty: libcamera picks the mode nearest the output size,
+    # which on the IMX708 is 1536x864, a centre CROP of the sensor (about 2/3 of the full view).
+    # 2304x1296 reads the whole sensor (binned): a wider view and the spec focal ratio 1.31.
+    CAMERA_SENSOR_SIZE  = os.getenv("BASIRA_CAMERA_SENSOR_SIZE", "").strip().lower()
     CAMERA_STILL_WIDTH  = _env_int("BASIRA_CAMERA_STILL_WIDTH", 2304)   # OCR stills
     CAMERA_STILL_HEIGHT = _env_int("BASIRA_CAMERA_STILL_HEIGHT", 1296)
     CAMERA_READ_TIMEOUT = _env_float("BASIRA_CAMERA_READ_TIMEOUT", 2.0)
@@ -361,6 +366,11 @@ class Config:
     # ── Distance estimation ────────────────────────────
     # Metres are spoken only with a camera calibration file (python -m basira.tools.calibrate).
     DISTANCE_MODE    = os.getenv("BASIRA_DISTANCE_MODE", "auto")     # auto (needs calibration) or off
+    # Re-announce an object's distance when it changed by this much (and at least this share)
+    # since it was last said, for DISTANCE_DWELL_SECONDS. Provisional, not fitted to data.
+    DISTANCE_CHANGE_M       = _env_float("BASIRA_DISTANCE_CHANGE_M", 1.0)
+    DISTANCE_CHANGE_SHARE   = _env_float("BASIRA_DISTANCE_CHANGE_SHARE", 0.25)
+    DISTANCE_DWELL_SECONDS  = _env_float("BASIRA_DISTANCE_DWELL_SECONDS", 0.6)
     CALIBRATION_FILE = _env_path("BASIRA_CALIBRATION_FILE", RUNTIME_DIR / "camera_calibration.json", PROJECT_ROOT)
     REAL_HEIGHTS = {
         "motorcycle": 120, "train": 350, "boat": 150,
@@ -492,6 +502,8 @@ class Config:
             problems.append("BASIRA_CAMERA_BACKEND=images needs BASIRA_CAMERA_SOURCE")
         if cls.CAMERA_WIDTH < 32 or cls.CAMERA_HEIGHT < 32 or cls.CAMERA_FPS < 1:
             problems.append("BASIRA_CAMERA_WIDTH/HEIGHT must be >= 32 and BASIRA_CAMERA_FPS >= 1")
+        if cls.CAMERA_SENSOR_SIZE and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", cls.CAMERA_SENSOR_SIZE):
+            problems.append(f"BASIRA_CAMERA_SENSOR_SIZE must look like 2304x1296, not {cls.CAMERA_SENSOR_SIZE!r}")
         if str(cls.API_HOST).strip().lower() not in ("", "lan", "localhost"):
             import ipaddress
             try:

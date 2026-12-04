@@ -63,6 +63,9 @@ class AlertParams:
     reassoc_iou: float = 0.2
     approach_clear_seconds: float = 1.0
     approach_min_gap: float = 8.0      # guardrail between two approach warnings of one object
+    distance_change_m: float = 1.0     # a spoken distance is news again after changing by at
+    distance_change_share: float = 0.25  # least this many metres AND this share of it,
+    distance_dwell: float = 0.6        # held this long (single-frame estimates jitter)
 
 
 @dataclass
@@ -78,6 +81,8 @@ class AlertState:
     label_since: float = None
     dir_cand: int = None
     dir_since: float = None
+    spoken_dist: float = None          # metres in the last description; None = said without
+    dist_moved_since: float = None     # when the estimate first differed enough from it
     # close range
     close: bool = False
     close_announced: bool = False
@@ -216,10 +221,12 @@ class AlertPolicy:
         self.events["approach"] += 1
 
     # ── Descriptive announcement ────────────────────────
-    def describe_reason(self, state, track, now):
-        """Why this object should be (re)announced now, or None. Never a timer."""
+    def describe_reason(self, state, track, now, dist=None):
+        """Why this object should be (re)announced now, or None. Never a timer. `dist` is this
+        frame's distance estimate in metres (None without a validated calibration)."""
         if state.spoken_at is None:
             return "new"
+        moved = self._distance_moved(state, dist, now)
         if track.label != state.spoken_label:
             if self._rank(track.label) < self._rank(state.spoken_label):
                 return "relabel_urgent"
@@ -231,11 +238,33 @@ class AlertPolicy:
             if now - state.dir_since >= self.p.direction_dwell \
                     and now - state.spoken_at >= self.p.direction_update_gap:
                 return "moved_side"
+        if moved and now - state.spoken_at >= self.p.direction_update_gap:
+            return "distance"
         self.suppressed["describe: unchanged, already said"] += 1
         return None
 
-    def described(self, state, track, now, kind=None):
+    def _distance_moved(self, state, dist, now):
+        """True once the estimate has differed from the spoken distance by the change threshold
+        for distance_dwell seconds. An object first said without metres gets them once known."""
+        if dist is None:
+            state.dist_moved_since = None
+            return False
+        if state.spoken_dist is not None:
+            change = abs(dist - state.spoken_dist)
+            far = (change >= self.p.distance_change_m
+                   and change >= self.p.distance_change_share * state.spoken_dist)
+        else:
+            far = True
+        if not far:
+            state.dist_moved_since = None
+            return False
+        if state.dist_moved_since is None:
+            state.dist_moved_since = now
+        return now - state.dist_moved_since >= self.p.distance_dwell
+
+    def described(self, state, track, now, kind=None, dist=None):
         state.spoken_at, state.spoken_label, state.spoken_direction = now, track.label, track.direction
+        state.spoken_dist, state.dist_moved_since = dist, None
         if kind:
             self.events[f"describe_{kind}"] += 1
 

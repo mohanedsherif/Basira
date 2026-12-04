@@ -239,6 +239,10 @@ class Picamera2Camera(CaptureCamera):
         self._cam       = None
         self._device_lock = threading.Lock()   # capture vs. mode switch for OCR stills
         self._still_config = None
+        # What the live frames are, optically: sensor model, sensor mode and the sensor area
+        # (ScalerCrop, full-resolution pixels) scaled into each frame. Set when the camera opens;
+        # the spec-based distance needs it, because a cropped mode magnifies the image.
+        self.optics = None
 
     def _open(self):
         try:
@@ -255,10 +259,12 @@ class Picamera2Camera(CaptureCamera):
             raise RuntimeError(f"No CSI camera at index {self.camera_num} (found {len(cameras)})")
 
         self._cam = Picamera2(self.camera_num)
+        sensor_size = parse_size(Config.CAMERA_SENSOR_SIZE)
         config = self._cam.create_video_configuration(
             main={"size": (self.width, self.height), "format": "RGB888"},
             controls={"FrameRate": float(self.fps)},
             queue=False,    # always hand back the newest frame, never a queued one
+            sensor={"output_size": sensor_size} if sensor_size else {},
         )
         self._cam.configure(config)
         self._still_config = self._cam.create_still_configuration(
@@ -267,8 +273,31 @@ class Picamera2Camera(CaptureCamera):
         self._cam.start()
         if "AfMode" in self._cam.camera_controls:
             self._cam.set_controls({"AfMode": 2})     # continuous autofocus (Camera Module 3)
-        print(f"[Camera] CSI sensor: {cameras[self.camera_num].get('Model', 'unknown')} "
-              f"{self.width}x{self.height}@{self.fps}")
+        model = str(cameras[self.camera_num].get("Model", "unknown"))
+        self.optics = self._read_optics(model, config)
+        crop = self.optics.get("scaler_crop")
+        print(f"[Camera] CSI sensor: {model} {self.width}x{self.height}@{self.fps}"
+              f" | sensor mode {self.optics.get('sensor_size') or 'auto'}"
+              f" | sensor area {crop[2]}x{crop[3]} at ({crop[0]}, {crop[1]})" if crop else
+              f"[Camera] CSI sensor: {model} {self.width}x{self.height}@{self.fps} | sensor area unknown")
+
+    def _read_optics(self, model, config):
+        """Sensor mode and ScalerCrop actually in use, read back from libcamera (never assumed).
+        Missing values stay None, and the spec-based distance then stays off."""
+        optics = {"model": model, "frame_size": (self.width, self.height),
+                  "sensor_size": None, "scaler_crop": None}
+        try:
+            sensor = (self._cam.camera_configuration() or {}).get("sensor") or {}
+            size = sensor.get("output_size")
+            optics["sensor_size"] = tuple(int(v) for v in size) if size else None
+        except Exception as e:          # an older picamera2: report, do not fail the camera
+            print(f"[Camera] sensor mode unknown: {e}")
+        try:
+            crop = self._cam.capture_metadata().get("ScalerCrop")
+            optics["scaler_crop"] = tuple(int(v) for v in crop) if crop else None
+        except Exception as e:
+            print(f"[Camera] sensor area unknown: {e}")
+        return optics
 
     def _read(self):
         with self._device_lock:
@@ -300,6 +329,15 @@ class Picamera2Camera(CaptureCamera):
             cam.stop()
         finally:
             cam.close()
+
+
+def parse_size(text):
+    """'2304x1296' -> (2304, 1296); empty or malformed -> None."""
+    try:
+        w, h = (int(v) for v in str(text).lower().split("x"))
+    except ValueError:
+        return None
+    return (w, h) if w > 0 and h > 0 else None
 
 
 def create_camera(backend=None, source=None):

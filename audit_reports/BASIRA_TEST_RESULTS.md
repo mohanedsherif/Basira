@@ -61,3 +61,46 @@ No linter or type checker is configured in `pyproject.toml`; none was run.
 | `alert_repeat_check.py --seconds 60` | **INCONCLUSIVE** (script said PASS; that was a script flaw): 0 alerts in the window and `tracked_objects: 0` at the end, so no object was being detected for most of the run. Counters were totals since start (close_new 2, describe_new 1 before the run). Script fixed to report in-view share and per-run deltas. |
 
 Pi live verified: install + service health + event mode only. Stationary P0 behaviour: not yet. Human audio: not yet.
+
+## 2026-12-05 — Pi: YOLO11s 416 NCNN trial (run by the user, output pasted)
+
+* Live check before the switch (YOLO11n 416): chair 0.73/0.67 confirmed, "Chair, ahead" said once; tv 0.84
+  (low priority, not spoken by design); person close alerts said. Headset audio heard by the user.
+* `yolo11s.pt` copied (sha256 85a76fe8…d502d5 matches PC) and exported on the Pi to
+  `~/basira/models/exported/yolo11s/yolo11s_416_ncnn_model`. Ultralytics auto-installed `pnnx`
+  into `~/basira/venv` during export (unplanned change to the venv).
+* Switch: `BASIRA_MODEL_PATH` line in `~/basira/.env`; backup `~/basira/.env.bak_before_yolo11s`.
+  Rollback: `cp -p ~/basira/.env.bak_before_yolo11s ~/basira/.env && sudo systemctl restart basira`.
+
+| Metric (service log, live CSI) | YOLO11n 416 (02:07) | YOLO11s 416 (03:10) |
+|---|---|---|
+| Inference median / p95 | 44.3 / 47.4 ms | 83.5 / 86.7 ms |
+| End-to-end median / p95 | 61.6 / 77.3 ms | 97.1 / 116.8 ms |
+| Inference FPS (capped by the inference interval) | 7.3 | 7.4 |
+| Temp / throttled | 47.4 C / no | 59.5 C / no |
+| RSS | 600.6 MB | 663.5 MB |
+
+Confirmed: status log 03:11 shows `Model: yolo11s_416_ncnn_model  Backend: ncnn  Input: 416`.
+Not yet verified: a
+long soak for heat, and live detection quality with yolo11s.
+
+### 2026-12-05 ~03:15 — YOLO11s, photos shown to the camera (user-run)
+
+Scene: photos held in front of the camera (not a real room), so not comparable with the YOLO11n
+chair/person/tv run. Confirmed detections: dog 0.47–0.88, truck 0.56–0.79, car 0.62–0.86, laptop 0.76,
+bus 0.56 (unconfirmed), tv 0.53–0.58 (unconfirmed). One dog→cow→dog label flip was spoken twice.
+About 30 alerts logged in 20 s: every new box of a class (several cars/dogs per photo, new tracks
+on each photo change) is announced separately. Open design issue: group same-class announcements.
+
+## 2026-12-05 — Full-view camera mode + spec distance (Windows dev PC only)
+
+| Command | Result |
+|---|---|
+| `pytest -q tests/test_spec_distance.py` | 25 passed |
+| `pytest -q` (full) | **839 passed, 4 skipped, 0 failed** (5 min 09 s) |
+
+Proven here: lens arithmetic (imx708: full mode focal ratio 1.306, 54.1 x 41.9 deg; 1536x864 crop
+1.959, 37.6 x 28.6 deg), spec-check gating (<= 15 %), sensor-area veto, sensor mode passed to a
+signature-checked fake Picamera2, distance updates (said once; >= 1 m and >= 25 % for 0.6 s; no
+chatter from 0.5 m jitter). Not proven: that real libcamera reports ScalerCrop as modelled, that
+spoken metres are right on the glasses, CPU cost of the 2304x1296 mode. Pi tested: no.

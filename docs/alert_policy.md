@@ -35,7 +35,9 @@ unseen ─confirmed─▶ announced ─(nothing changes)─▶ silent
                         │  ▲
                         │  └── re-announce on: class settles on another label (0.4 s; at once
                         │      if more urgent) · moves into the path ahead (at once) · settles
-                        │      on a new side (0.6 s dwell, ≤ 1 per 4 s per object)
+                        │      on a new side (0.6 s dwell, ≤ 1 per 4 s per object) · distance
+                        │      changed ≥ 1 m and ≥ 25 % for 0.6 s (only with validated metres;
+                        │      ≤ 1 per 4 s per object)
                         └── lost: state kept 3 s; a new track of the same class overlapping
                             (IoU ≥ 0.2) inherits it; never from an object still in view
 

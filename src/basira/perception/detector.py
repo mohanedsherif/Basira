@@ -45,6 +45,7 @@ class DetectorThread:
         self._last_frame_id   = -1
         self._last_detect_ts  = 0
         self._calibration     = load_calibration()   # None = no metres are ever spoken
+        self._calibration_checked = False            # sensor area compared with the camera's
         self._tracker         = ObjectTracker(
             lambda label: Config.OBJECTS.get(label, ("low",))[0],
             Config.ALERT_CONFIRM_WINDOW, Config.ALERT_CONFIRM_REQUIRED, Config.ALERT_INSTANT_CONFIDENCE)
@@ -245,6 +246,13 @@ class DetectorThread:
             "alerts": list(self.recent_alerts)[-15:],
             "alert_policy": {"mode": "event" if Config.EVENT_ALERTS else "legacy timers",
                              **self._policy.snapshot()},
+            "distance": {
+                "mode": "metric" if self._calibration else "direction only",
+                "method": self._calibration.method if self._calibration else None,
+                "focal_ratio": round(self._calibration.focal_ratio, 3) if self._calibration else None,
+                "checked_error": round(self._calibration.holdout_error, 3) if self._calibration else None,
+                "camera_optics": getattr(self.streamer, "optics", None),
+            },
             "performance": {k: status.get(k) for k in (
                 "inference_fps", "capture_fps", "latency_median_ms", "latency_p95_ms",
                 "e2e_median_ms", "e2e_p95_ms", "cpu_system_percent", "cpu_process_normalized_percent",
@@ -386,6 +394,16 @@ class DetectorThread:
         validated camera calibration this is always None: a wrong number is worse than none."""
         if self._calibration is None:
             return None
+        if not self._calibration_checked:
+            optics = getattr(self.streamer, "optics", None)
+            if optics:
+                self._calibration_checked = True
+                if not self._calibration.matches(optics):
+                    print(f"[Distance] Camera sensor area {optics.get('scaler_crop')} differs from the "
+                          f"calibrated {self._calibration.scaler_crop}; not announcing metres. "
+                          "Re-run python -m basira.tools.calibrate.")
+                    self._calibration = None
+                    return None
         # A box touching the top/bottom edge is cut off, so its pixel height lies.
         truncated = box_frac[1] <= 0.01 or box_frac[3] >= 0.99
         dist_m = estimate_distance(label, box_frac[3] - box_frac[1], truncated, self._calibration)
@@ -549,7 +567,10 @@ class DetectorThread:
             direction_update_gap=Config.DIRECTION_UPDATE_GAP,
             label_dwell=Config.LABEL_DWELL_SECONDS, reassoc_seconds=Config.ALERT_REASSOC_SECONDS,
             approach_clear_seconds=Config.APPROACH_CLEAR_SECONDS,
-            approach_min_gap=Config.DANGER_COOLDOWN)
+            approach_min_gap=Config.DANGER_COOLDOWN,
+            distance_change_m=Config.DISTANCE_CHANGE_M,
+            distance_change_share=Config.DISTANCE_CHANGE_SHARE,
+            distance_dwell=Config.DISTANCE_DWELL_SECONDS)
         return AlertPolicy(params, lambda label: Config.OBJECTS.get(label, ("low",))[0])
 
     def _priority_rank(self, label):
@@ -687,6 +708,7 @@ class DetectorThread:
         "relabel": "class settled on {label} (was {was})",
         "moved_ahead": "moved into the path ahead",
         "moved_side": "settled on a new side: {where}",
+        "distance": "distance changed from {said} m to {dist} m (lens/calibration estimate)",
     }
 
     def _announce_event(self, state, policy, track, tracker, label, conf, priority, direction, dist,
@@ -695,24 +717,25 @@ class DetectorThread:
         policy recognises (never because a timer ran out)."""
         if in_danger:
             # The close-range or approach alert already named this object here.
-            policy.described(state, track, mono_now)
+            policy.described(state, track, mono_now, dist=dist)
             track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
             return
         if not spoken:
             return
-        kind = policy.describe_reason(state, track, mono_now)
+        kind = policy.describe_reason(state, track, mono_now, dist)
         if kind is None:
             return
         if kind == "new":
             reason = self._announce_reason(track, tracker, label, conf, False, experimental)
         else:
             reason = self._EVENT_REASONS[kind].format(label=label, was=state.spoken_label,
-                                                      where=direction[0])
+                                                      where=direction[0], dist=dist,
+                                                      said=state.spoken_dist)
             if experimental:
                 reason = f"EXPERIMENTAL hazard model; {reason}"
         self._speak_object(track, label, priority, direction, dist, names, colors, emotions,
                            reason, experimental, now)
-        policy.described(state, track, mono_now, kind)
+        policy.described(state, track, mono_now, kind, dist)
         track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
 
     def _check_close_event(self, state, label, box, frame_w, frame_h, priority, track, mono_now):

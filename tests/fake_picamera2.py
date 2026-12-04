@@ -34,7 +34,7 @@ class FakePicamera2:
     def create_video_configuration(self, main={}, lores=None, raw={}, transform=None, colour_space=None,
                                    buffer_count=6, controls={}, display="main", encode="main",
                                    queue=True, sensor={}, use_case="video"):
-        return {"kind": "video", "main": main, "controls": controls, "queue": queue}
+        return {"kind": "video", "main": main, "controls": controls, "queue": queue, "sensor": dict(sensor)}
 
     def create_still_configuration(self, main={}, lores=None, raw={}, transform=None, colour_space=None,
                                    buffer_count=1, controls={}, display=None, encode=None, queue=True,
@@ -47,6 +47,24 @@ class FakePicamera2:
     def start(self, config=None, show_preview=False):
         assert self.configured is not None, "start() before configure()"
         self.started = True
+
+    # IMX708 modes as `rpicam-hello --list-cameras` reports them on a Pi 5:
+    # 1536x864 is a centre crop of the sensor, 2304x1296 the whole sensor binned.
+    SENSOR_MODES = {(1536, 864): (768, 432, 3072, 1728), (2304, 1296): (0, 0, 4608, 2592)}
+
+    def _sensor_mode(self):
+        requested = (self.configured or {}).get("sensor", {}).get("output_size")
+        return tuple(requested) if requested in self.SENSOR_MODES else (1536, 864)
+
+    def camera_configuration(self):
+        return {**(self.configured or {}), "sensor": {"output_size": self._sensor_mode(), "bit_depth": 10}}
+
+    def capture_metadata(self, wait=None, signal_function=None):
+        assert self.started and not self.closed, "metadata from a stopped camera"
+        x, y, w, h = self.SENSOR_MODES[self._sensor_mode()]
+        out_w, out_h = self.configured["main"]["size"]
+        crop_w = min(w, round(h * out_w / out_h))      # the ISP keeps the output aspect ratio
+        return {"ScalerCrop": (x + (w - crop_w) // 2, y, crop_w, h)}
 
     def set_controls(self, controls):
         self.set_controls_calls.append(controls)
