@@ -205,6 +205,8 @@ class Controller:
             "camera": {
                 "connected": bool(self.camera.connected),
                 "last_error": getattr(self.camera, "last_error", None),
+                # Link figures for cameras that have them (Omi Glass: battery, photo rate).
+                "link": self.camera.describe() if hasattr(self.camera, "describe") else None,
             },
             "detector": detector,
             "voice": self.voice.status(),

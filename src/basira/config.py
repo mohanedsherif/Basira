@@ -74,7 +74,7 @@ class Config:
     LOW_LATENCY = _env_bool("BASIRA_LOW_LATENCY", True)
 
     # ── Camera ────────────────────────────────────────
-    # picamera2 (CSI), opencv (webcam/video), images, synthetic, mjpeg (ESP32) or auto.
+    # picamera2 (CSI), opencv (webcam/video), images, synthetic, mjpeg (ESP32), omi (Omi Glass) or auto.
     CAMERA_BACKEND      = os.getenv("BASIRA_CAMERA_BACKEND", "auto")
     CAMERA_SOURCE       = os.getenv("BASIRA_CAMERA_SOURCE", "")      # webcam index, video file, image folder
     CAMERA_LOOP         = _env_bool("BASIRA_CAMERA_LOOP", True)      # replay recordings forever
@@ -108,6 +108,14 @@ class Config:
     CAMERA_CONTROL_URL     = os.getenv("BASIRA_CAMERA_CONTROL_URL", "")
     CAMERA_FRAMESIZE       = _env_int("BASIRA_CAMERA_FRAMESIZE", 3 if LOW_LATENCY else 4)
     CAMERA_JPEG_QUALITY    = _env_int("BASIRA_CAMERA_JPEG_QUALITY", 25 if LOW_LATENCY else 12)
+
+    # ── Omi Glass (Bluetooth LE, camera/omi.py) ───────
+    # Address (MAC) of the glasses; empty: connect to the first one advertising the Omi service.
+    OMI_DEVICE_ADDRESS  = os.getenv("BASIRA_OMI_ADDRESS", "")
+    OMI_DEVICE_NAME     = os.getenv("BASIRA_OMI_NAME", "OMI Glass")
+    OMI_CONNECT_TIMEOUT = _env_float("BASIRA_OMI_CONNECT_TIMEOUT", 15.0)
+    # No complete photo this long after asking: count a failed capture and ask again.
+    OMI_PHOTO_TIMEOUT   = _env_float("BASIRA_OMI_PHOTO_TIMEOUT", 8.0)
 
     # ── On-demand OCR ──
     # ESP32 camera frame-size enum: 8=SVGA (800x600), 9=XGA (1024x768).
@@ -496,11 +504,13 @@ class Config:
         if cls.MAX_DETECTIONS < 1:
             problems.append("BASIRA_MAX_DETECTIONS must be >= 1")
         backend = str(cls.CAMERA_BACKEND).strip().lower()
-        if backend not in ("auto", "picamera2", "opencv", "images", "synthetic", "mjpeg"):
+        if backend not in ("auto", "picamera2", "opencv", "images", "synthetic", "mjpeg", "omi"):
             problems.append(
                 f"BASIRA_CAMERA_BACKEND={cls.CAMERA_BACKEND!r} is not one of "
-                "auto, picamera2, opencv, images, synthetic, mjpeg"
+                "auto, picamera2, opencv, images, synthetic, mjpeg, omi"
             )
+        if cls.OMI_CONNECT_TIMEOUT <= 0 or cls.OMI_PHOTO_TIMEOUT <= 0:
+            problems.append("BASIRA_OMI_CONNECT_TIMEOUT and BASIRA_OMI_PHOTO_TIMEOUT must be > 0")
         if backend == "mjpeg" and not cls.STREAM_URL:
             problems.append("BASIRA_CAMERA_BACKEND=mjpeg needs BASIRA_STREAM_URL")
         if backend == "images" and not cls.CAMERA_SOURCE:

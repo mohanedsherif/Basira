@@ -38,11 +38,13 @@ class FrameBuffer:
         with self.lock:
             return {"capture_failures": self.capture_failures, "camera_reconnects": self.camera_reconnects}
 
-    def _publish(self, frame):
+    def _publish(self, frame, captured_at=None):
+        """captured_at: time.monotonic() when the picture was taken, for sources that deliver
+        frames late (Bluetooth). Default: now. The detector's stale-frame rule uses it."""
         with self.lock:
             self.latest_frame = frame
             self._frame_id += 1
-            self._frame_ts = time.monotonic()
+            self._frame_ts = time.monotonic() if captured_at is None else captured_at
         self.connected = True
 
     def get_frame(self):

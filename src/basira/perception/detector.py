@@ -398,6 +398,10 @@ class DetectorThread:
         """Metres, or None. `box_frac` is (x1, y1, x2, y2) in frame fractions. Sources, in order:
         a validated tape calibration; else the trained distance model (KITTI, laser-measured)
         with the lens focal ratio of the running camera. Neither: None, never a guess."""
+        # Cameras whose geometry is unknown (Omi Glass) never get metres, not even from a tape
+        # calibration made with another camera.
+        if not getattr(self.streamer, "distance_supported", True):
+            return None
         # A box touching the top/bottom edge is cut off, so its pixel height lies.
         truncated = box_frac[1] <= 0.01 or box_frac[3] >= 0.99
         if self._calibration is None:
@@ -423,6 +427,8 @@ class DetectorThread:
         return dist_m
 
     def _distance_mode(self):
+        if not getattr(self.streamer, "distance_supported", True):
+            return "direction only (this camera has no distance data)"
         if self._calibration:
             return f"metric (tape calibration, {self._calibration.method})"
         if self._lens_focal_ratio():

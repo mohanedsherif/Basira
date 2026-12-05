@@ -78,3 +78,23 @@ Asked by the user: metres from a model trained on real data. After `d4e5023`.
 | tests | 8 new tests in `test_spec_distance.py`; voice cache test split into with/without model. |
 
 Not verified on the glasses. Rollback: `BASIRA_DISTANCE_MODE=off` in `~/basira/.env`, restart.
+
+## 2026-12-05 — Omi Glass as a camera (Bluetooth LE)
+
+Asked by the user ("start implement omi"); Omi use accepted by Omi's CEO. Device type was not
+confirmed, so Omi Glass (camera) was assumed. Protocol from the open-source firmware 2.3.2.
+
+| File | Change |
+|---|---|
+| `src/basira/camera/omi.py` | NEW. `OmiPhotoAssembler` (pieces → JPEG, drops photos with gaps), `BleakOmiTransport` (bleak, own asyncio thread), `OmiGlassCamera` (one photo at a time, rotation from the orientation byte, battery, measured transfer time and rate). |
+| `src/basira/camera/frames.py` | `_publish(frame, captured_at=None)`: Omi frames are stamped at their first piece, so the stale-frame rule sees the transfer delay. |
+| `src/basira/camera/sources.py` | `omi` backend; `source_mode` reports LIVE / omi-glass. |
+| `src/basira/config.py` | `BASIRA_OMI_ADDRESS`, `_NAME`, `_CONNECT_TIMEOUT`, `_PHOTO_TIMEOUT`; validation accepts `omi`. |
+| `src/basira/control/controller.py` | `/status` `camera.link`: device, battery, photos/s, last transfer ms, too-old flag. |
+| `src/basira/perception/detector.py` | A camera with `distance_supported = False` (Omi) never gets metres, not even from an IMX708 tape calibration. |
+| `src/basira/tools/omi_check.py` | NEW. `--scan`; `--photos N --save x.jpg` prints measured figures only. |
+| `docs/omi_glass.md`, `.env.example` | NEW guide (Pi steps, rollback, limits); settings. |
+| tests | `tests/test_omi_camera.py` (22, fake glasses that send pieces as the firmware does); 1 in `test_spec_distance.py`. |
+
+Not verified with real glasses or on the Pi. `bleak` is not in the pinned Pi lock files (manual install).
+Not built: Omi microphone (Opus) for voice commands, Omi button.
