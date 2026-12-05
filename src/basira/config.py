@@ -364,13 +364,18 @@ class Config:
     }
 
     # ── Distance estimation ────────────────────────────
-    # Metres are spoken only with a camera calibration file (python -m basira.tools.calibrate).
-    DISTANCE_MODE    = os.getenv("BASIRA_DISTANCE_MODE", "auto")     # auto (needs calibration) or off
+    # Metres come from (1) a validated tape calibration (python -m basira.tools.calibrate), else
+    # (2) the trained distance model + the lens data of the running camera. Otherwise none.
+    DISTANCE_MODE    = os.getenv("BASIRA_DISTANCE_MODE", "auto")     # auto or off
     # Re-announce an object's distance when it changed by this much (and at least this share)
     # since it was last said, for DISTANCE_DWELL_SECONDS. Provisional, not fitted to data.
     DISTANCE_CHANGE_M       = _env_float("BASIRA_DISTANCE_CHANGE_M", 1.0)
     DISTANCE_CHANGE_SHARE   = _env_float("BASIRA_DISTANCE_CHANGE_SHARE", 0.25)
     DISTANCE_DWELL_SECONDS  = _env_float("BASIRA_DISTANCE_DWELL_SECONDS", 0.6)
+    # Effective heights learned from laser-measured street data (scripts/models/train_distance_model.py).
+    # Used with the lens focal ratio when no tape calibration exists; classes that failed the
+    # held-out test are never used.
+    DISTANCE_MODEL_FILE = _env_path("BASIRA_DISTANCE_MODEL", MODELS_DIR / "distance" / "distance_model.json", PROJECT_ROOT)
     CALIBRATION_FILE = _env_path("BASIRA_CALIBRATION_FILE", RUNTIME_DIR / "camera_calibration.json", PROJECT_ROOT)
     REAL_HEIGHTS = {
         "motorcycle": 120, "train": 350, "boat": 150,

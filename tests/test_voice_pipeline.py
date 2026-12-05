@@ -314,8 +314,14 @@ def test_urgent_phrases_are_in_the_prewarm_set(engine, monkeypatch):
         assert (en, Config.VOICE_EN) in cacheable
 
 
-def test_no_distance_phrases_without_calibration(engine):
+def test_no_distance_phrases_without_calibration_or_distance_model(engine, monkeypatch, tmp_path):
+    monkeypatch.setattr(Config, "DISTANCE_MODEL_FILE", str(tmp_path / "missing.json"))
     assert not [t for t, _ in engine._cacheable_phrases() if "meters" in t]
+
+
+def test_distance_phrases_are_cached_with_the_trained_distance_model(engine):
+    """models/distance/distance_model.json ships with the release: metres are spoken."""
+    assert "Someone is 3 meters ahead of you" in {t for t, _ in engine._cacheable_phrases()}
 
 
 def wav_files():

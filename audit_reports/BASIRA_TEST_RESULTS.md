@@ -104,3 +104,13 @@ Proven here: lens arithmetic (imx708: full mode focal ratio 1.306, 54.1 x 41.9 d
 signature-checked fake Picamera2, distance updates (said once; >= 1 m and >= 25 % for 0.6 s; no
 chatter from 0.5 m jitter). Not proven: that real libcamera reports ScalerCrop as modelled, that
 spoken metres are right on the glasses, CPU cost of the 2304x1296 mode. Pi tested: no.
+
+## 2026-12-05 — Trained distance model (Windows dev PC only)
+
+* Pi tape check before this (user-run, `calibrate --spec --distances 3 4`, YOLO11s, 2304x1296):
+  3 m → box 0.428 (lens data 5.34 m), 4 m → 0.208 (11.01 m), mean error 126.7 %, rejected.
+  Physically inconsistent for one standing person on the marks; cause not established.
+* KITTI training (19,614 objects, 4 recording days, leave-one-day-out): person median error 5.1 %,
+  96 % within 15 %; car 6.1 %, 90 %; truck 26.5 % → excluded.
+* `pytest -q`: 846 passed, 1 failed (`test_no_distance_phrases_without_calibration`, expected
+  after the model was added; test updated), 4 skipped; `tests/test_voice_pipeline.py` rerun: 61 passed.

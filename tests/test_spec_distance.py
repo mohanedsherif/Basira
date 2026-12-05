@@ -228,3 +228,85 @@ def test_distance_updates_are_at_least_the_update_gap_apart(calibrated):
     times = [a["time"] for a in calibrated.detector.recent_alerts]
     assert len(times) == len(said)
     assert all(b - a >= Config.DIRECTION_UPDATE_GAP - 1e-6 for a, b in zip(times, times[1:]))
+
+
+# ── Trained distance model (KITTI, laser-measured) + lens data ──
+
+MODEL = {"kind": "basira-distance-pinhole", "classes": {
+    "person": {"a": 1.83, "b": 1.0, "passed": True},
+    "car": {"a": 1.70, "b": 1.0, "passed": True},
+    "truck": {"a": 3.66, "b": 1.0, "passed": False}}}
+
+
+@pytest.fixture
+def model_file(tmp_path, monkeypatch):
+    import json
+    path = tmp_path / "distance_model.json"
+    path.write_text(json.dumps(MODEL), encoding="utf-8")
+    monkeypatch.setattr(Config, "DISTANCE_MODEL_FILE", str(path))
+    dist._model_cache["key"] = None
+    yield path
+    dist._model_cache["key"] = None
+
+
+def test_only_classes_that_passed_the_held_out_test_are_loaded(model_file):
+    assert dist.load_distance_model() == {"person": 1.83, "car": 1.70}
+
+
+def test_distance_model_is_off_with_distance_mode_off(model_file, monkeypatch):
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "off")
+    assert dist.load_distance_model() == {}
+
+
+def test_malformed_model_is_ignored(model_file):
+    model_file.write_text('{"kind": "something else", "classes": {}}', encoding="utf-8")
+    assert dist.load_distance_model() == {}
+
+
+def test_repo_model_was_trained_and_gates_classes():
+    """The shipped file: trained on KITTI, person passed, truck failed and is excluded."""
+    import json
+    data = json.loads(open(Config.DISTANCE_MODEL_FILE, encoding="utf-8").read())
+    person = data["classes"]["person"]
+    assert person["passed"] and person["held_out_days"]["median_error"] <= 0.15
+    assert data["classes"]["truck"]["passed"] is False
+    assert "truck" not in dist.load_distance_model()
+
+
+def test_model_distance_arithmetic():
+    focal = dist.spec_focal_ratio(FULL)
+    box = 1.83 * focal / 3.0
+    assert dist.model_distance("person", box, False, focal, {"person": 1.83}) == 3.0
+    assert dist.model_distance("person", box, True, focal, {"person": 1.83}) is None   # cut off
+    assert dist.model_distance("truck", box, False, focal, {"person": 1.83}) is None
+    assert dist.model_distance("person", box, False, None, {"person": 1.83}) is None
+
+
+def detector_with_model(detector, optics):  # noqa: F811
+    detector._calibration = None
+    detector._distance_model = {"person": 1.83, "car": 1.70}
+    detector.streamer.optics = optics
+    return detector
+
+
+def test_metres_from_trained_model_and_lens_without_tape_calibration(detector):  # noqa: F811
+    detector_with_model(detector, FULL)
+    h = 1.83 * dist.spec_focal_ratio(FULL) / 3.0 * H
+    process(detector, det("person", 280, 40, 360, int(40 + h)))
+    assert detector.voice.texts() == ["Someone is 3 meters ahead of you"]
+    assert "trained model" in detector.diagnostics()["distance"]["mode"]
+
+
+def test_no_metres_before_the_camera_reports_its_optics(detector):  # noqa: F811
+    detector_with_model(detector, None)
+    process(detector, det("person", 280, 40, 360, 400))
+    assert detector.voice.texts() == ["Someone is ahead of you"]
+    assert detector.diagnostics()["distance"]["mode"] == "direction only"
+
+
+def test_cropped_mode_gives_the_right_metres_too(detector):  # noqa: F811
+    """The lens data follows the sensor area: a person looks bigger in the crop at the same distance."""
+    detector_with_model(detector, CROPPED)
+    h = 1.83 * dist.spec_focal_ratio(CROPPED) / 4.0 * H
+    process(detector, det("person", 280, 20, 360, int(20 + h)))
+    assert detector.voice.texts() == ["Someone is 4 meters ahead of you"]

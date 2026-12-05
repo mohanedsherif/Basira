@@ -30,7 +30,8 @@ from .emotion_detector import detect_emotion_from_face
 from .face_recognizer import FaceRecognizer
 from .currency_detector import detect_currency, estimate_denomination
 from .depth_estimator import estimate_depth, find_path_obstacle, box_depth
-from .distance import estimate_distance, load_calibration
+from .distance import (estimate_distance, load_calibration, load_distance_model, model_distance,
+                       spec_focal_ratio)
 
 
 class DetectorThread:
@@ -46,6 +47,7 @@ class DetectorThread:
         self._last_detect_ts  = 0
         self._calibration     = load_calibration()   # None = no metres are ever spoken
         self._calibration_checked = False            # sensor area compared with the camera's
+        self._distance_model  = load_distance_model()  # {label: effective height m}; {} = none
         self._tracker         = ObjectTracker(
             lambda label: Config.OBJECTS.get(label, ("low",))[0],
             Config.ALERT_CONFIRM_WINDOW, Config.ALERT_CONFIRM_REQUIRED, Config.ALERT_INSTANT_CONFIDENCE)
@@ -199,7 +201,7 @@ class DetectorThread:
             consecutive_failures=self._models.consecutive_failures,
             detection_state="ACTIVE" if self.detection_healthy else "UNAVAILABLE",
             voice_state=voice_state,
-            distance_mode="metric" if self._calibration else "direction only",
+            distance_mode=self._distance_mode(),
         )
 
     def diagnostics(self):
@@ -247,7 +249,10 @@ class DetectorThread:
             "alert_policy": {"mode": "event" if Config.EVENT_ALERTS else "legacy timers",
                              **self._policy.snapshot()},
             "distance": {
-                "mode": "metric" if self._calibration else "direction only",
+                "mode": self._distance_mode(),
+                "model_classes": sorted(self._distance_model) if not self._calibration else [],
+                "lens_focal_ratio": (round(self._lens_focal_ratio(), 3)
+                                     if not self._calibration and self._lens_focal_ratio() else None),
                 "method": self._calibration.method if self._calibration else None,
                 "focal_ratio": round(self._calibration.focal_ratio, 3) if self._calibration else None,
                 "checked_error": round(self._calibration.holdout_error, 3) if self._calibration else None,
@@ -390,10 +395,16 @@ class DetectorThread:
 
     # ── Distance ─────────────────────────────────────
     def _distance(self, label, box_frac, depth_map=None):
-        """Metres, or None. `box_frac` is (x1, y1, x2, y2) in frame fractions. Without a
-        validated camera calibration this is always None: a wrong number is worse than none."""
+        """Metres, or None. `box_frac` is (x1, y1, x2, y2) in frame fractions. Sources, in order:
+        a validated tape calibration; else the trained distance model (KITTI, laser-measured)
+        with the lens focal ratio of the running camera. Neither: None, never a guess."""
+        # A box touching the top/bottom edge is cut off, so its pixel height lies.
+        truncated = box_frac[1] <= 0.01 or box_frac[3] >= 0.99
         if self._calibration is None:
-            return None
+            focal = self._lens_focal_ratio()
+            if focal is None:
+                return None
+            return model_distance(label, box_frac[3] - box_frac[1], truncated, focal, self._distance_model)
         if not self._calibration_checked:
             optics = getattr(self.streamer, "optics", None)
             if optics:
@@ -404,14 +415,26 @@ class DetectorThread:
                           "Re-run python -m basira.tools.calibrate.")
                     self._calibration = None
                     return None
-        # A box touching the top/bottom edge is cut off, so its pixel height lies.
-        truncated = box_frac[1] <= 0.01 or box_frac[3] >= 0.99
         dist_m = estimate_distance(label, box_frac[3] - box_frac[1], truncated, self._calibration)
         if depth_map is not None and Config.DEPTH_METRIC_FUSION:
             dist_m = self._fuse_with_depth(dist_m, depth_map, box_frac)
             if dist_m is not None:
                 dist_m = round(round(dist_m * 2) / 2, 1)
         return dist_m
+
+    def _distance_mode(self):
+        if self._calibration:
+            return f"metric (tape calibration, {self._calibration.method})"
+        if self._lens_focal_ratio():
+            return "metric (trained model + lens data): " + ", ".join(sorted(self._distance_model))
+        return "direction only"
+
+    def _lens_focal_ratio(self):
+        """Focal ratio from the lens datasheet for the sensor area the camera reports, once a
+        trained distance model is loaded. None until the camera has opened, or if unknown."""
+        if not self._distance_model:
+            return None
+        return spec_focal_ratio(getattr(self.streamer, "optics", None))
 
     def _fuse_with_depth(self, height_m, depth_map, box_frac):
         """

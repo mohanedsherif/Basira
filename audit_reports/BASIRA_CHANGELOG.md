@@ -61,3 +61,20 @@ Must be checked on the Pi before relying on it.
   A spec calibration made in the full mode then switches itself off (sensor area differs).
 * Metres only: `BASIRA_DISTANCE_MODE=off` in `~/basira/.env`, restart.
 * Code: reinstall the previous release from `~/basira/backups/`.
+
+## 2026-12-05 — Distance model trained on real data (KITTI)
+
+Asked by the user: metres from a model trained on real data. After `d4e5023`.
+
+| File | Change |
+|---|---|
+| `scripts/models/train_distance_model.py` | NEW. Trains per-class effective box height (pinhole) on KITTI labels + calibration (laser-measured depth); leave-one-recording-day-out evaluation; pass rule median <= 15 % and >= 80 % within 25 %. |
+| `models/distance/distance_model.json` | NEW, trained: person H 1.830 m (held-out median error 5.1 %), car 1.704 m (6.1 %); truck failed (26.5 %) and is excluded. |
+| `src/basira/perception/distance.py` | `load_distance_model`, `model_distance`. |
+| `src/basira/perception/detector.py` | Without a validated tape calibration, metres = trained model + lens data of the running camera; `distance.mode` in status/diagnostics names the source. |
+| `src/basira/speech/voice.py` | Distance sentences cacheable when the model is present (3.5–8 m added). |
+| `scripts/deploy/build_release.py` | Ships `distance/distance_model.json` (required, both editions). |
+| `docs/distance_model.md` | NEW. Data, method, evaluation, limits. |
+| tests | 8 new tests in `test_spec_distance.py`; voice cache test split into with/without model. |
+
+Not verified on the glasses. Rollback: `BASIRA_DISTANCE_MODE=off` in `~/basira/.env`, restart.

@@ -191,6 +191,48 @@ def load_calibration(path=None):
     return value
 
 
+_model_cache = {"key": None, "value": None}
+
+
+def load_distance_model(path=None):
+    """{label: effective box height in metres} for the classes that PASSED the held-out
+    evaluation of scripts/models/train_distance_model.py (KITTI, laser-measured), or {}."""
+    if Config.DISTANCE_MODE.strip().lower() == "off":
+        return {}
+    path = path or Config.DISTANCE_MODEL_FILE
+    try:
+        key = (path, os.path.getmtime(path))
+    except OSError:
+        return {}
+    if key == _model_cache["key"]:
+        return _model_cache["value"]
+    value = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if data.get("kind") != "basira-distance-pinhole":
+            raise ValueError(f"unknown model kind {data.get('kind')!r}")
+        for label, entry in (data.get("classes") or {}).items():
+            if entry.get("passed") is True and float(entry.get("b", 0)) == 1.0 and float(entry["a"]) > 0:
+                value[label] = float(entry["a"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"[Distance] Ignoring unreadable distance model {path}: {e}")
+        value = {}
+    _model_cache["key"], _model_cache["value"] = key, value
+    return value
+
+
+def model_distance(label, box_h_ratio, truncated, focal_ratio, model):
+    """Metres from the trained effective height and the lens focal ratio, rounded to 0.5;
+    None for classes without a passed model, cut-off boxes, or an unknown focal ratio."""
+    height = model.get(label) if model else None
+    if height is None or truncated or not focal_ratio or box_h_ratio <= 0:
+        return None
+    metres = height * focal_ratio / box_h_ratio
+    metres = min(max(metres, MIN_DISTANCE_M), MAX_DISTANCE_M)
+    return round(round(metres * 2) / 2, 1)
+
+
 def estimate_distance(label, box_h_ratio, truncated, calibration):
     """Metres rounded to 0.5, or None when the estimate would not be trustworthy."""
     if calibration is None or truncated or label not in RELIABLE_HEIGHT_LABELS or box_h_ratio <= 0:

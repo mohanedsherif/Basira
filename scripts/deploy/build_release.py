@@ -65,6 +65,8 @@ MODELS = (
                EDITIONS, True, _ncnn("yolo11n_416")),
     ModelEntry("yolo11n_320_ncnn", "object detection (fallback, BASIRA_FALLBACK_MODEL_PATH)",
                EDITIONS, True, _ncnn("yolo11n_320")),
+    ModelEntry("distance_kitti", "spoken metres (trained on KITTI, see scripts/models/train_distance_model.py)",
+               EDITIONS, True, ("distance/distance_model.json",)),
     ModelEntry("piper_en_US_lessac", "offline English voice",
                EDITIONS, True, ("piper/en_US-lessac-medium.onnx", "piper/en_US-lessac-medium.onnx.json")),
     ModelEntry("piper_ar_JO_kareem", "offline Arabic voice",
