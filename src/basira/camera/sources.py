@@ -6,7 +6,6 @@ camera/sources.py — Camera adapters and the factory that selects one from the 
     images     folder of still images (simulation)
     synthetic  generated test pattern, needs no file or device (simulation)
     mjpeg      ESP32-CAM stream, see camera/streamer.py
-    omi        Omi Glass over Bluetooth LE, see camera/omi.py
 
 All frames are BGR uint8, which is what OpenCV and Ultralytics expect. Each adapter keeps
 its device code to itself; hardware libraries are imported only when that adapter opens,
@@ -367,9 +366,6 @@ def create_camera(backend=None, source=None):
         return ImageFolderCamera(source, loop=Config.CAMERA_LOOP)
     if backend == "synthetic":
         return SyntheticCamera()
-    if backend == "omi":
-        from .omi import OmiGlassCamera
-        return OmiGlassCamera()
     raise ValueError(f"Unknown camera backend {backend!r}")
 
 
@@ -377,10 +373,7 @@ def source_mode(camera):
     """What the frames are, for the diagnostics view: LIVE (a camera looking at the world now),
     RECORDED (a video file or image folder being replayed) or SIMULATED (generated test frames); UNVERIFIED for a network stream.
     Decided from the adapter actually in use, never from a setting the user could leave wrong."""
-    from .omi import OmiGlassCamera
     from .streamer import StreamerThread
-    if isinstance(camera, OmiGlassCamera):
-        return {"mode": "LIVE", "backend": "omi-glass", "source": camera.device_label or "Omi Glass (Bluetooth)"}
     if isinstance(camera, Picamera2Camera):
         return {"mode": "LIVE", "backend": "picamera2", "source": "Raspberry Pi camera"}
     if isinstance(camera, OpenCVCamera):

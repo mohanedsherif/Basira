@@ -172,18 +172,6 @@ def test_metres_from_the_spec_for_the_checked_area(detector):  # noqa: F811
     assert detector.voice.texts() == ["Someone is 4 meters ahead of you"]
 
 
-def test_no_metres_from_a_camera_without_distance_data(detector):  # noqa: F811
-    """Omi Glass: an IMX708 tape calibration must not be applied to its photos."""
-    detector._calibration = dist.check_spec_calibration(FULL, [(3.0, box_for(3.0), 1.75)])
-    detector.streamer.optics = None
-    detector.streamer.distance_supported = False
-    h = 1.7 * dist.spec_focal_ratio(FULL) / 4.0 * H
-    process(detector, det("person", 280, 100, 360, int(100 + h)))
-    assert detector.get_boxes()[0]["dist"] is None
-    assert detector.voice.texts() == ["Someone is ahead of you"]
-    assert detector._distance_mode().startswith("direction only")
-
-
 # ── Spoken distance updates (event policy, fake clock) ───────
 
 def person_at(metres, cx=W / 2):
