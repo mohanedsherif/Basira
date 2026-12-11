@@ -248,6 +248,24 @@ class Config:
         "umbrella", "bottle", "cup", "bowl",
     ]
 
+    # ── Clothing colour of people (PROTOTYPE, off by default) ──
+    # "Person ahead, wearing blue on top and black below". Colours from fixed regions of the
+    # person box (no pose/segmentation model is installed), see perception/clothing_color.py and
+    # docs/clothing_color.md. Not validated on real Pi camera frames: keep off until it is.
+    # On, it replaces the whole-box "It's <colour>" for people (COLOR_DETECTION), and is said
+    # once per person at low priority, never while or just after a danger warning.
+    CLOTHING_COLOR_ENABLED     = _env_bool("BASIRA_CLOTHING_COLOR_ENABLED", False)
+    CLOTHING_MIN_BOX_HEIGHT    = _env_float("BASIRA_CLOTHING_MIN_BOX_HEIGHT", 0.25)   # share of frame height
+    CLOTHING_MIN_BRIGHTNESS    = _env_float("BASIRA_CLOTHING_MIN_BRIGHTNESS", 50.0)   # scene median V, 0-255
+    CLOTHING_MIN_SHARE         = _env_float("BASIRA_CLOTHING_MIN_SHARE", 0.55)        # winning colour's share
+    CLOTHING_MIN_MARGIN        = 0.25        # ... and its lead over the second colour
+    CLOTHING_SAMPLE_SECONDS    = 0.3         # per person, at most one sample this often
+    CLOTHING_CONFIRM_WINDOW    = 4           # a colour is said once it won
+    CLOTHING_CONFIRM_REQUIRED  = 3           # ... this many of the last WINDOW samples
+    CLOTHING_MAX_PEOPLE        = 2           # people sampled per frame (most urgent first)
+    CLOTHING_QUIET_AFTER_DANGER = 3.0        # seconds after any danger alert with no clothing talk
+    CLOTHING_REPEAT_SECONDS    = _env_float("BASIRA_CLOTHING_REPEAT_SECONDS", 60.0)  # same description again
+
     # ── Emotion detection ─────────────────────────────
     EMOTION_DETECTION  = _env_bool("BASIRA_EMOTION_DETECTION", False)
     EMOTION_MODEL_PATH = str(MODELS_DIR / "emotion_model.tflite")   # FER2013-based, 48x48 grayscale input
@@ -504,7 +522,12 @@ class Config:
             problems.append("BASIRA_MAX_FRAME_AGE must be > 0")
         if cls.MAX_DETECTIONS < 1:
             problems.append("BASIRA_MAX_DETECTIONS must be >= 1")
-        backend = str(cls.CAMERA_BACKEND).strip().lower()
+        if not 0.5 <= cls.CLOTHING_MIN_SHARE <= 1.0:
+            # Below half, "the" colour of a garment is a guess between several.
+            problems.append(f"BASIRA_CLOTHING_MIN_SHARE={cls.CLOTHING_MIN_SHARE} must be between 0.5 and 1")
+        if not 0.0 < cls.CLOTHING_MIN_BOX_HEIGHT <= 1.0:
+            problems.append(f"BASIRA_CLOTHING_MIN_BOX_HEIGHT={cls.CLOTHING_MIN_BOX_HEIGHT} must be in (0, 1]")
+        backend =str(cls.CAMERA_BACKEND).strip().lower()
         if backend not in ("auto", "picamera2", "opencv", "images", "synthetic", "mjpeg"):
             problems.append(
                 f"BASIRA_CAMERA_BACKEND={cls.CAMERA_BACKEND!r} is not one of "

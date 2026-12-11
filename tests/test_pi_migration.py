@@ -576,7 +576,7 @@ def test_unknown_profile_fails_validation(monkeypatch):
 
 FLAGS = ["CAMERA_BACKEND", "MODEL_PATH", "API_ENABLED", "SOS_DRY_RUN", "OCR_ENABLED", "FACE_RECOGNITION",
          "DEPTH_ESTIMATION", "SCENE_VLM_ENABLED", "COLOR_DETECTION", "CURRENCY_DETECTION",
-         "EMOTION_DETECTION", "TTS_ALLOW_CLOUD", "API_HOST"]
+         "EMOTION_DETECTION", "TTS_ALLOW_CLOUD", "API_HOST", "CLOTHING_COLOR_ENABLED"]
 
 
 def edition_config(root, profile):
@@ -596,7 +596,7 @@ def test_editions_keep_the_pi_base_and_unreliable_features_off(root, profile):
     assert cfg["MODEL_PATH"].replace("\\", "/").endswith("yolo11n_416_ncnn_model")
     assert cfg["API_ENABLED"] == "True" and cfg["SOS_DRY_RUN"] == "True"
     for unreliable in ("CURRENCY_DETECTION", "EMOTION_DETECTION", "COLOR_DETECTION",
-                       "DEPTH_ESTIMATION", "SCENE_VLM_ENABLED", "TTS_ALLOW_CLOUD"):
+                       "CLOTHING_COLOR_ENABLED", "DEPTH_ESTIMATION", "SCENE_VLM_ENABLED", "TTS_ALLOW_CLOUD"):
         assert cfg[unreliable] == "False", unreliable
 
 

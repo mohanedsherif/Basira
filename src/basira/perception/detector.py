@@ -26,6 +26,7 @@ prepare_ultralytics_environment(Config.RUNTIME_DIR)
 
 from ..utils.performance_monitor import PerformanceMonitor, format_status
 from .color_detector import get_dominant_color
+from .clothing_color import ClothingColorTracker, describe_clothing, scene_brightness
 from .emotion_detector import detect_emotion_from_face
 from .face_recognizer import FaceRecognizer
 from .currency_detector import detect_currency, estimate_denomination
@@ -111,6 +112,10 @@ class DetectorThread:
         self._latest_identity = {}   # object_key -> (English name, Arabic name, when)
         self._face_recognizer = FaceRecognizer()
         self._last_face_spoken = {}  # name -> timestamp
+
+        # Clothing colour of people (prototype, Config.CLOTHING_COLOR_ENABLED)
+        self._clothing        = {}   # track id -> ClothingColorTracker
+        self._clothing_said   = {}   # (upper, lower) -> monotonic time it was last said
 
         # Currency scan runs in a background thread
         self._currency_pool   = ThreadPoolExecutor(max_workers=1, thread_name_prefix="currency")
@@ -669,7 +674,9 @@ class DetectorThread:
 
         # ── Color detection (fast — stays synchronous) ──
         color_en, color_ar = None, None
-        if Config.COLOR_DETECTION and label in Config.COLOR_DESCRIBE_OBJECTS:
+        # With clothing colours on, a person gets those instead of the whole-box colour (which
+        # mixes in background, skin and hair).
+        if Config.COLOR_DETECTION and label in Config.COLOR_DESCRIBE_OBJECTS                 and not (label == "person" and Config.CLOTHING_COLOR_ENABLED):
             color_en, color_ar = get_dominant_color(frame, cx1, cy1, cx2, cy2)
 
         # ── One YuNet crop supplies identity and optional emotion ──
@@ -699,6 +706,7 @@ class DetectorThread:
             "dist":       dist,
             "direction":  dir_en,
             "color_en":   color_en,
+            "clothing":   None,          # {"upper": .., "lower": ..} once stable (_update_clothing)
             "emotion_en": emotion_en,
             "name_en":    name_en,
             "track_id":   track.id,
@@ -861,6 +869,66 @@ class DetectorThread:
             reason = f"EXPERIMENTAL hazard model{metrics}; {reason}"
         return reason
 
+    # ── Clothing colour (prototype) ───────────────────
+    def _update_clothing(self, frame, detections, tracks, boxes, alerts_allowed):
+        """Sample the clothing colours of up to CLOTHING_MAX_PEOPLE people (most urgent first),
+        record the stable ones in their box records, and say a person's colours once.
+        `detections`, `tracks` and `boxes` are the COCO results of this frame, in step."""
+        if not Config.CLOTHING_COLOR_ENABLED:
+            return
+        live = {t.id for t in self._tracker.tracks}
+        for track_id in [k for k in self._clothing if k not in live]:
+            del self._clothing[track_id]
+        mono = time.monotonic()
+        brightness, sampled = None, 0
+        for det, track, box in zip(detections, tracks, boxes):
+            if box["label"] != "person":
+                continue
+            state = self._clothing.get(track.id)
+            if state is None:
+                state = self._clothing[track.id] = ClothingColorTracker(
+                    Config.CLOTHING_CONFIRM_WINDOW, Config.CLOTHING_CONFIRM_REQUIRED,
+                    Config.CLOTHING_SAMPLE_SECONDS)
+            if sampled < Config.CLOTHING_MAX_PEOPLE and state.due(mono):
+                if brightness is None:
+                    brightness = scene_brightness(frame)
+                others = [d.bbox_xyxy for d in detections if d is not det]
+                state.add(describe_clothing(
+                    frame, det.bbox_xyxy, others, brightness=brightness,
+                    min_box_height=Config.CLOTHING_MIN_BOX_HEIGHT,
+                    min_scene_brightness=Config.CLOTHING_MIN_BRIGHTNESS,
+                    min_share=Config.CLOTHING_MIN_SHARE, min_margin=Config.CLOTHING_MIN_MARGIN), mono)
+                sampled += 1
+            upper, lower = state.stable()
+            if upper is None:
+                continue
+            box["clothing"] = {"upper": upper, "lower": lower}
+            if not state.announced and self._clothing_may_speak(box, track, alerts_allowed, mono):
+                state.announced = True
+                key = (upper, lower)
+                if mono - self._clothing_said.get(key, float("-inf")) < Config.CLOTHING_REPEAT_SECONDS:
+                    continue   # the same person, re-tracked (or someone dressed alike): said already
+                self._clothing_said[key] = mono
+                direction = phrases.DIRECTIONS[track.direction]
+                en_msg, ar_msg = phrases.clothing_phrase(direction, upper, lower)
+                result = state.last_result
+                detail = f"upper {result.upper.reason}" + (f", lower {result.lower.reason}" if lower else "")
+                self._say(en_msg, ar_msg, "low", "person", direction[0], track_id=track.id,
+                          reason=f"PROTOTYPE clothing colour, same in {Config.CLOTHING_CONFIRM_REQUIRED} "
+                                 f"of {Config.CLOTHING_CONFIRM_WINDOW} samples; {detail}")
+
+    def _clothing_may_speak(self, box, track, alerts_allowed, mono):
+        """Clothing is extra detail: only about a confirmed person who has already been
+        announced, on a fresh frame, and never while or just after a warning."""
+        if not (alerts_allowed and box["confirmed"] and "person" in self._spoken_objects):
+            return False
+        if track.announced_at is None:
+            return False
+        quiet = Config.CLOTHING_QUIET_AFTER_DANGER
+        if time.time() - self._last_danger < quiet:
+            return False
+        return all(t is None or mono - t >= quiet for t in (track.danger_warned_at, track.approach_warned_at))
+
     # ── Scene summary ─────────────────────────────────
     def _speak_scene_summary(self, boxes):
         """`boxes`: confirmed objects of the current frame. Supported (COCO) objects are listed
@@ -887,8 +955,20 @@ class DetectorThread:
 
         en_text = phrases.summary_sentence(counts.most_common(5)) + (" " + extra_en if extra_en else "")
         ar_text = "أمامك: " + "، ".join(parts_ar) + (" " + extra_ar if extra_ar else "")
+        if Config.CLOTHING_COLOR_ENABLED:
+            clothes_en, clothes_ar = self._clothing_sentences(supported)
+            if clothes_en:
+                en_text, ar_text = f"{en_text} {clothes_en}", f"{ar_text}. {clothes_ar}"
         self.voice.say(en_text, None if english_only else ar_text, "medium")
         self._summary_spoken(en_text)
+
+    def _clothing_sentences(self, supported):
+        """Clothing of up to two confirmed people, for the scene summary: (en, ar), "" if none."""
+        directions = {d[0]: d for d in phrases.DIRECTIONS}
+        said = [phrases.clothing_phrase(directions[b["direction"]], b["clothing"]["upper"],
+                                        b["clothing"]["lower"])
+                for b in supported if b["label"] == "person" and b.get("clothing")][:2]
+        return " ".join(en + "." for en, _ in said), " ".join(ar + "." for _, ar in said)
 
     def _summary_spoken(self, en_text):
         self.last_summary = {"time": time.time(), "text": en_text, "ok": True}
@@ -1026,6 +1106,9 @@ class DetectorThread:
             for det, track in zip(hazard_dets, hazard_tracks):
                 boxes.append(self._handle_object(det, track, self._hazard_tracker, frame, orig_w, orig_h,
                                                  time.time(), mono_now, hazard_fresh, None, experimental=True))
+
+        # Clothing colours last: every warning of this frame is already queued.
+        self._update_clothing(frame, detections, tracks, boxes[:len(detections)], alerts_allowed)
 
         self.last_frame_info = {
             "frame_id": frame_id, "width": orig_w, "height": orig_h, "processed_at": time.time(),

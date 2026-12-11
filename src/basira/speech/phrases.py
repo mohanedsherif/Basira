@@ -156,6 +156,23 @@ def possible_hazards_sentence(labels):
     return f"Possibly also {listed}.", f"وربما أيضاً: {ar}"
 
 
+_CLOTHING_WHERE_AR = {"on your left": "على يسارك", "ahead": "أمامك", "on your right": "على يمينك"}
+
+
+def clothing_phrase(direction, upper, lower=None):
+    """"Person ahead, wearing blue on top and black below". Colours only: from a box crop the
+    garment (shirt, jacket, dress, trousers, skirt) cannot be told apart, so it is not named.
+    `upper`/`lower`: names from perception.clothing_color.CLOTHING_COLORS; lower may be None."""
+    from ..perception.clothing_color import CLOTHING_COLORS
+    dir_en = direction[0]
+    en = f"Person {dir_en}, wearing {upper} on top"
+    ar = f"شخص {_CLOTHING_WHERE_AR.get(dir_en, direction[1])}، ملابسه العلوية لونها {CLOTHING_COLORS[upper]}"
+    if lower:
+        en += f" and {lower} below"
+        ar += f"، والسفلية {CLOTHING_COLORS[lower]}"
+    return en, ar
+
+
 def obstacle_phrase(direction):
     dir_en, dir_ar = direction
     return f"Obstacle {dir_en}", f"عائق {dir_ar}"

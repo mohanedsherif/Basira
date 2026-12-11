@@ -99,6 +99,9 @@ $env:BASIRA_FACE_RECOGNITION="true"
 $env:BASIRA_CURRENCY_DETECTION="true"
 ```
 
+Clothing colour of people (`BASIRA_CLOTHING_COLOR_ENABLED`, off by default) is a prototype not yet
+validated on the Pi camera: see [docs/clothing_color.md](docs/clothing_color.md).
+
 What the model can see: the 80 COCO classes. It has no class for doors, stairs, kerbs, potholes,
 walls or poles. `door` and `stairs` are in the phrase table for a future custom model, and the
 app logs at startup which configured labels the loaded model cannot produce.

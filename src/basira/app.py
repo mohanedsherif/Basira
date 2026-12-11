@@ -55,6 +55,7 @@ def main():
     print(
         "  Features: "
         f"Color={'on' if Config.COLOR_DETECTION else 'off'} + "
+        f"Clothing color (prototype)={'on' if Config.CLOTHING_COLOR_ENABLED else 'off'} + "
         f"Emotion={'on' if Config.EMOTION_DETECTION else 'off'} + "
         f"Face recognition={'on' if Config.FACE_RECOGNITION else 'off'} + "
         f"Currency={'on' if Config.CURRENCY_DETECTION else 'off'} + "
