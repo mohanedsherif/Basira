@@ -177,7 +177,9 @@ def test_midas_is_stable_under_brightness_change(onnx_depth, bus_image):
 def test_onnx_and_tflite_give_the_same_map(bus_image):
     """Regression: the ONNX model normalises internally, and normalising again in Python
     bent its output away from the TFLite model that has the same weights."""
-    pytest.importorskip("ai_edge_litert")
+    # The interpreter, not just the package: depth_estimator loads ai_edge_litert.interpreter,
+    # whose native DLL can be present yet blocked (Windows App Control) -> ImportError.
+    pytest.importorskip("ai_edge_litert.interpreter", exc_type=ImportError)
     onnx_path = Config.MODELS_DIR / "midas_v21_small_256.onnx"
     tflite_path = Config.MODELS_DIR / "midas_v21_small_256.tflite"
     if not (onnx_path.is_file() and tflite_path.is_file()):

@@ -34,12 +34,13 @@ class FakePicamera2:
     def create_video_configuration(self, main={}, lores=None, raw={}, transform=None, colour_space=None,
                                    buffer_count=6, controls={}, display="main", encode="main",
                                    queue=True, sensor={}, use_case="video"):
-        return {"kind": "video", "main": main, "controls": controls, "queue": queue, "sensor": dict(sensor)}
+        return {"kind": "video", "main": main, "controls": controls, "queue": queue, "sensor": dict(sensor),
+                "transform": transform}
 
     def create_still_configuration(self, main={}, lores=None, raw={}, transform=None, colour_space=None,
                                    buffer_count=1, controls={}, display=None, encode=None, queue=True,
                                    sensor={}, use_case="still"):
-        return {"kind": "still", "main": main}
+        return {"kind": "still", "main": main, "transform": transform}
 
     def configure(self, camera_config=None):
         self.configured = camera_config
@@ -83,6 +84,7 @@ class FakePicamera2:
 
     def switch_mode_and_capture_array(self, camera_config, name="main", wait=None,
                                       signal_function=None, delay=0):
+        self.still_configs = getattr(self, "still_configs", []) + [camera_config]
         w, h = camera_config["main"]["size"]
         return np.zeros((h, w, 3), np.uint8)
 
@@ -93,6 +95,20 @@ class FakePicamera2:
         self.closed = True
 
 
+class FakeTransform:
+    """libcamera.Transform(hflip=0, vflip=0, transpose=0, rotation=0) as the real binding takes it."""
+    def __init__(self, hflip=0, vflip=0, transpose=0, rotation=0):
+        if rotation:          # the binding folds rotation into flips; only 0/180 are used here
+            hflip, vflip = hflip ^ 1, vflip ^ 1
+        self.hflip, self.vflip, self.transpose = int(bool(hflip)), int(bool(vflip)), int(bool(transpose))
+
+    def __eq__(self, other):
+        return isinstance(other, FakeTransform) and vars(self) == vars(other)
+
+    def __repr__(self):
+        return f"<Transform hflip={self.hflip} vflip={self.vflip} transpose={self.transpose}>"
+
+
 def install(monkeypatch):
     FakePicamera2.instances = []
     FakePicamera2.fail_after = None
@@ -101,4 +117,7 @@ def install(monkeypatch):
     module = types.ModuleType("picamera2")
     module.Picamera2 = FakePicamera2
     monkeypatch.setitem(sys.modules, "picamera2", module)
+    libcamera = types.ModuleType("libcamera")
+    libcamera.Transform = FakeTransform
+    monkeypatch.setitem(sys.modules, "libcamera", libcamera)
     return FakePicamera2

@@ -260,8 +260,10 @@ class Picamera2Camera(CaptureCamera):
 
         self._cam = Picamera2(self.camera_num)
         sensor_size = parse_size(Config.CAMERA_SENSOR_SIZE)
+        transform = self._transform()
         config = self._cam.create_video_configuration(
             main={"size": (self.width, self.height), "format": "RGB888"},
+            transform=transform,
             controls={"FrameRate": float(self.fps)},
             queue=False,    # always hand back the newest frame, never a queued one
             sensor={"output_size": sensor_size} if sensor_size else {},
@@ -269,6 +271,7 @@ class Picamera2Camera(CaptureCamera):
         self._cam.configure(config)
         self._still_config = self._cam.create_still_configuration(
             main={"size": (Config.CAMERA_STILL_WIDTH, Config.CAMERA_STILL_HEIGHT), "format": "RGB888"},
+            transform=transform,
         )
         self._cam.start()
         if "AfMode" in self._cam.camera_controls:
@@ -280,6 +283,17 @@ class Picamera2Camera(CaptureCamera):
               f" | sensor mode {self.optics.get('sensor_size') or 'auto'}"
               f" | sensor area {crop[2]}x{crop[3]} at ({crop[0]}, {crop[1]})" if crop else
               f"[Camera] CSI sensor: {model} {self.width}x{self.height}@{self.fps} | sensor area unknown")
+
+    @staticmethod
+    def _transform():
+        """BASIRA_CAMERA_ROTATION as a libcamera Transform, done by the ISP at no CPU cost. The same
+        transform goes to the video and the still configuration, so OCR stills are upright too."""
+        from libcamera import Transform     # ships with python3-picamera2
+        if Config.CAMERA_ROTATION == 180:
+            return Transform(hflip=1, vflip=1)
+        if Config.CAMERA_ROTATION == 0:
+            return Transform()
+        raise CameraUnavailable(f"BASIRA_CAMERA_ROTATION must be 0 or 180, not {Config.CAMERA_ROTATION}")
 
     def _read_optics(self, model, config):
         """Sensor mode and ScalerCrop actually in use, read back from libcamera (never assumed).

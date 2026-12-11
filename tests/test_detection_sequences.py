@@ -295,36 +295,74 @@ def test_sequence_scoring():
     assert r["false_alerts"] == 1 and r["false_alerts_per_minute_negative"] == 30.0
 
 
-def test_sequence_replay_end_to_end(tmp_path, monkeypatch):
-    """A generated video: a 'car' (bright frames) for 2 s, then 2 s of nothing. The stub model
-    reports a car only on bright frames, so the expected alert timing is known exactly."""
+def _legacy_pipeline():
+    """scripts/evaluation/legacy_pipeline.py, importable from the tests."""
+    import sys
+    from pathlib import Path
+    path = str(Path(__file__).resolve().parents[1] / "scripts" / "evaluation")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import legacy_pipeline
+    return legacy_pipeline
+
+
+def legacy_detector_or_skip():
+    """The pre-upgrade detector, or an explicit skip when no authentic copy exists here (no git
+    history and no fixture). A corrupt copy or a load error is NOT a skip: it propagates."""
+    lp = _legacy_pipeline()
+    try:
+        return lp.load_legacy_detector_module()
+    except lp.LegacyDetectorUnavailable as e:
+        pytest.skip(f"historical comparison needs the {lp.LEGACY_REV} detector: {e}")
+
+
+def make_bright_car_video(path):
+    """A 'car' (bright frames) for 2 s at 30 fps, then 2 s of nothing (dark frames)."""
     import cv2
     import numpy as np
-    from basira.inference.detection import InferenceResult
-    tool = _sequence_tool()
-    video = tmp_path / "walk.avi"
-    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 30, (W, H))
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (W, H))
     for i in range(120):
         writer.write(np.full((H, W, 3), 230 if i < 60 else 10, np.uint8))
     writer.release()
+    return path
 
-    class BrightMeansCar(FakeModels):
-        def predict(self, image, conf=0.25, classes=None, max_det=100, **_):
-            dets = [det("car", 280, 100, 360, 200, conf=0.9)] if image.mean() > 128 else []
-            self.detections = dets
-            return super().predict(image, conf, classes, max_det)
-    events = [{"label": "car", "start": 0.0, "end": 2.0, "critical": True},
-              {"negative": True, "start": 2.2, "end": 4.0}]
-    for pipeline in ("new", "legacy"):         # identical footage through both pipelines
-        alerts, duration, observations = tool.replay(video, BrightMeansCar(), 0.132, pipeline)
-        r = tool.score(events, alerts, duration)
-        assert r["critical_missed"] == 0 and r["events"][0]["delay_s"] <= 0.15, pipeline
-        assert r["false_alerts"] == 0, pipeline
-        stability = tool.track_stability(events, observations)
-        if pipeline == "new":
-            assert stability == {"events": 1, "ids_per_object_mean": 1.0, "objects_with_one_id": 1, "extra_ids": 0}
-        else:
-            assert stability is None               # the old pipeline had no track ids
+
+class BrightMeansCar(FakeModels):
+    """Stub model: a car on bright frames, nothing on dark ones."""
+    def predict(self, image, conf=0.25, classes=None, max_det=100, **_):
+        dets = [det("car", 280, 100, 360, 200, conf=0.9)] if image.mean() > 128 else []
+        self.detections = dets
+        return super().predict(image, conf, classes, max_det)
+
+
+REPLAY_EVENTS = [{"label": "car", "start": 0.0, "end": 2.0, "critical": True},
+                 {"negative": True, "start": 2.2, "end": 4.0}]
+
+
+def check_replay(tool, video, model, pipeline):
+    """The assertions of the end-to-end replay, shared so a genuine failure is tested to fail."""
+    alerts, duration, observations = tool.replay(video, model, 0.132, pipeline)
+    r = tool.score(REPLAY_EVENTS, alerts, duration)
+    assert r["critical_missed"] == 0 and r["events"][0]["delay_s"] <= 0.15, pipeline
+    assert r["false_alerts"] == 0, pipeline
+    stability = tool.track_stability(REPLAY_EVENTS, observations)
+    if pipeline == "new":
+        assert stability == {"events": 1, "ids_per_object_mean": 1.0, "objects_with_one_id": 1, "extra_ids": 0}
+    else:
+        assert stability is None               # the old pipeline had no track ids
+
+
+@pytest.mark.parametrize("pipeline", ["new", "legacy"])
+def test_sequence_replay_end_to_end(tmp_path, pipeline):
+    """Identical generated footage through each pipeline; the stub model reports a car only on
+    bright frames, so the expected alert timing is known exactly. 'new' (the shipped detector)
+    always runs; 'legacy' is the historical comparison and skips only when the authentic
+    pre-upgrade detector cannot be found."""
+    if pipeline == "legacy":
+        legacy_detector_or_skip()
+    tool = _sequence_tool()
+    video = make_bright_car_video(tmp_path / "walk.avi")
+    check_replay(tool, video, BrightMeansCar(), pipeline)
 
 
 def test_repeated_alert_count():
@@ -335,10 +373,7 @@ def test_repeated_alert_count():
 
 
 def test_legacy_pipeline_is_the_pre_upgrade_detector():
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "evaluation"))
-    from legacy_pipeline import LEGACY_REV, load_legacy_detector_module
-    legacy = load_legacy_detector_module()
-    assert legacy.__file__.startswith(LEGACY_REV)
+    lp = _legacy_pipeline()
+    legacy = legacy_detector_or_skip()
+    assert legacy.__file__.startswith(lp.LEGACY_REV)
     assert hasattr(legacy, "TemporalConfirmer") and not hasattr(legacy, "ObjectTracker")

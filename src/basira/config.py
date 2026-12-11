@@ -82,6 +82,10 @@ class Config:
     CAMERA_HEIGHT       = _env_int("BASIRA_CAMERA_HEIGHT", 480)
     CAMERA_FPS          = _env_int("BASIRA_CAMERA_FPS", 30)
     CAMERA_NUM          = _env_int("BASIRA_CAMERA_NUM", 0)           # CSI port index
+    # CSI image rotation in degrees, 0 or 180 (libcamera Transform: 180 = hflip + vflip). The
+    # glasses mount the IMX708 upside down, so 180 is the default; the Pi has run this way since
+    # the field fix on release 112ff6b. Applies to live video and OCR stills alike.
+    CAMERA_ROTATION     = _env_int("BASIRA_CAMERA_ROTATION", 180)
     # CSI sensor mode, e.g. 2304x1296. Empty: libcamera picks the mode nearest the output size,
     # which on the IMX708 is 1536x864, a centre CROP of the sensor (about 2/3 of the full view).
     # 2304x1296 reads the whole sensor (binned): a wider view and the spec focal ratio 1.31.
@@ -507,6 +511,8 @@ class Config:
             problems.append("BASIRA_CAMERA_BACKEND=images needs BASIRA_CAMERA_SOURCE")
         if cls.CAMERA_WIDTH < 32 or cls.CAMERA_HEIGHT < 32 or cls.CAMERA_FPS < 1:
             problems.append("BASIRA_CAMERA_WIDTH/HEIGHT must be >= 32 and BASIRA_CAMERA_FPS >= 1")
+        if cls.CAMERA_ROTATION not in (0, 180):
+            problems.append(f"BASIRA_CAMERA_ROTATION must be 0 or 180, not {cls.CAMERA_ROTATION}")
         if cls.CAMERA_SENSOR_SIZE and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", cls.CAMERA_SENSOR_SIZE):
             problems.append(f"BASIRA_CAMERA_SENSOR_SIZE must look like 2304x1296, not {cls.CAMERA_SENSOR_SIZE!r}")
         if str(cls.API_HOST).strip().lower() not in ("", "lan", "localhost"):

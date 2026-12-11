@@ -25,7 +25,7 @@ Annotations: one JSON file next to each video, <video>.events.json:
   single_object  (default true) the span shows ONE physical object, so the tracker should give it
              one id; set false for crowds
 
-Old and new pipelines on the same footage (the old one is loaded from git, legacy_pipeline.py):
+Old and new pipelines on the same footage (the old one is loaded from git, or from its checksum-verified copy in a release, legacy_pipeline.py):
 
     python scripts/evaluation/evaluate_sequences.py --videos recordings/*.mp4 --pipeline legacy ...
     python scripts/evaluation/evaluate_sequences.py --videos recordings/*.mp4 --pipeline new ...
@@ -209,7 +209,7 @@ def main():
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--out", default="benchmarks/results/sequences")
     ap.add_argument("--pipeline", choices=("new", "legacy"), default="new",
-                    help="legacy = the detector before the December 2026 upgrade (from git, see legacy_pipeline.py)")
+                    help="legacy = the detector before the December 2026 upgrade (git or verified copy, see legacy_pipeline.py)")
     ap.add_argument("--hazard-model", default="", help="EXPERIMENTAL specialist to run alongside (new pipeline only)")
     ap.add_argument("--hazard-report", default="models/hazard/hazard_classes.json")
     args = ap.parse_args()

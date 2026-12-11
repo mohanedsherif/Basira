@@ -146,6 +146,41 @@ def test_picamera2_missing_library_is_a_clear_fatal_error(monkeypatch, fast_retr
     camera.stop()
 
 
+def test_picamera2_is_rotated_180_by_default_for_video_and_stills(picam):
+    """The glasses' sensor is mounted upside down: the field fix on the Pi (release 112ff6b)
+    passed Transform(hflip=1, vflip=1) to both configurations. A release must keep doing so."""
+    from fake_picamera2 import FakeTransform
+    assert Config.CAMERA_ROTATION == 180
+    camera = cam.Picamera2Camera(width=64, height=48)
+    camera.start()
+    try:
+        assert wait_for(lambda: camera.connected)
+        upside_down = FakeTransform(hflip=1, vflip=1)
+        assert picam.instances[0].configured["transform"] == upside_down
+        camera.capture_high_resolution()
+        assert picam.instances[0].still_configs[-1]["transform"] == upside_down
+    finally:
+        camera.stop()
+
+
+def test_picamera2_rotation_can_be_turned_off(picam, monkeypatch):
+    from fake_picamera2 import FakeTransform
+    monkeypatch.setattr(Config, "CAMERA_ROTATION", 0)
+    camera = cam.Picamera2Camera(width=64, height=48)
+    camera.start()
+    try:
+        assert wait_for(lambda: camera.connected)
+        assert picam.instances[0].configured["transform"] == FakeTransform()
+        assert camera._still_config["transform"] == FakeTransform()
+    finally:
+        camera.stop()
+
+
+def test_camera_rotation_other_than_0_or_180_is_a_config_error(monkeypatch):
+    monkeypatch.setattr(Config, "CAMERA_ROTATION", 90)
+    assert any("BASIRA_CAMERA_ROTATION" in p for p in Config.validate())
+
+
 def test_picamera2_high_resolution_still(picam, monkeypatch):
     monkeypatch.setattr(Config, "CAMERA_STILL_WIDTH", 1280)
     monkeypatch.setattr(Config, "CAMERA_STILL_HEIGHT", 720)

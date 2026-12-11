@@ -10,6 +10,7 @@ Everything here runs on Windows. None of it shows that anything works on a Raspb
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -795,6 +796,8 @@ def test_setup_ignores_pip_configuration_files(root):
 
 def git_repo(tmp_path, edition="core", version=b"v1", app_text="x = 1\n"):
     """A committed miniature project, so build_release sees a clean revision."""
+    if shutil.which("git") is None:
+        pytest.skip("git executable not installed: archive tests build a temporary git repository")
     repo = tmp_path / f"repo-{version.decode()}"
     (repo / "src" / "basira").mkdir(parents=True)
     (repo / "src" / "basira" / "app.py").write_text(app_text, encoding="utf-8")

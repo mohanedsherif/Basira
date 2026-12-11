@@ -6,7 +6,7 @@ import pytest
 
 from basira.config import Config
 from basira.perception.face_recognizer import FaceRecognizer
-from basira.perception.ocr_reader import OcrLine, OcrReader
+from basira.perception.ocr_reader import OCR_MODEL_FILES, OcrLine, OcrReader
 
 
 @pytest.fixture(scope="module")
@@ -166,9 +166,82 @@ def render(text, size=(220, 900)):
     return image
 
 
+class FakeEasyOcrPackage:
+    """Stands in for the easyocr package: records how Reader is built, never touches the network."""
+    def __init__(self, error=None):
+        self.calls, self.error = [], error
+        fake = self
+
+        class Reader:
+            def __init__(self, *args, **kwargs):
+                fake.calls.append(kwargs)
+                if fake.error:
+                    raise fake.error
+        self.Reader = Reader
+
+
+def test_ocr_never_downloads_missing_weights(monkeypatch, tmp_path):
+    """Offline-first: with no deployed weights OCR fails with a clear message, before EasyOCR
+    (which would download them) is even constructed."""
+    import sys
+    fake = FakeEasyOcrPackage()
+    monkeypatch.setitem(sys.modules, "easyocr", fake)
+    monkeypatch.setattr(Config, "MODELS_DIR", tmp_path)
+    with pytest.raises(RuntimeError, match=r"OCR models missing .*craft_mlt_25k\.pth, arabic\.pth.*never downloads"):
+        OcrReader()._load()
+    assert fake.calls == []
+    assert not (tmp_path / "easyocr").exists()           # no empty download folder created
+
+
+def test_ocr_with_one_weight_missing_names_it(monkeypatch, tmp_path):
+    import sys
+    fake = FakeEasyOcrPackage()
+    monkeypatch.setitem(sys.modules, "easyocr", fake)
+    monkeypatch.setattr(Config, "MODELS_DIR", tmp_path)
+    (tmp_path / "easyocr").mkdir()
+    (tmp_path / "easyocr" / "craft_mlt_25k.pth").write_bytes(b"x")
+    with pytest.raises(RuntimeError, match=r"missing .*: arabic\.pth\."):
+        OcrReader()._load()
+    assert fake.calls == []
+
+
+def test_ocr_loads_deployed_weights_with_downloads_disabled(monkeypatch, tmp_path):
+    import sys
+    fake = FakeEasyOcrPackage()
+    monkeypatch.setitem(sys.modules, "easyocr", fake)
+    monkeypatch.setattr(Config, "MODELS_DIR", tmp_path)
+    (tmp_path / "easyocr").mkdir()
+    for name in OCR_MODEL_FILES:
+        (tmp_path / "easyocr" / name).write_bytes(b"x")
+    OcrReader()._load()
+    assert fake.calls == [{"gpu": False, "verbose": False, "download_enabled": False,
+                           "model_storage_directory": str(tmp_path / "easyocr")}]
+
+
+def test_ocr_rejected_weights_are_a_clear_error(monkeypatch, tmp_path):
+    """EasyOCR refuses a damaged file with downloads disabled (FileNotFoundError: MD5 mismatch)."""
+    import sys
+    fake = FakeEasyOcrPackage(FileNotFoundError("MD5 mismatch for arabic.pth and downloads disabled"))
+    monkeypatch.setitem(sys.modules, "easyocr", fake)
+    monkeypatch.setattr(Config, "MODELS_DIR", tmp_path)
+    (tmp_path / "easyocr").mkdir()
+    for name in OCR_MODEL_FILES:
+        (tmp_path / "easyocr" / name).write_bytes(b"x")
+    reader = OcrReader()
+    with pytest.raises(RuntimeError, match="unusable: MD5 mismatch"):
+        reader._load()
+    assert reader._reader is None
+
+
 @pytest.fixture(scope="module")
 def easyocr_reader():
     pytest.importorskip("easyocr")
+    # The deployed weights (build_release.py ships them in the full edition). Without them
+    # easyocr.Reader downloads from the internet, which an offline test run must never do.
+    model_dir = Config.MODELS_DIR / "easyocr"
+    missing = [n for n in OCR_MODEL_FILES if not (model_dir / n).is_file()]
+    if missing:
+        pytest.skip(f"EasyOCR models not deployed in {model_dir} ({', '.join(missing)}); not downloading")
     reader = OcrReader()
     try:
         reader._load()

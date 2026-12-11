@@ -4,3 +4,6 @@
 *.env      text eol=lf
 *.lock     text eol=lf
 .env.example text eol=lf
+
+# Byte-exact copy of a git blob, verified by its object id: never convert line endings.
+scripts/evaluation/legacy/*.py.txt -text

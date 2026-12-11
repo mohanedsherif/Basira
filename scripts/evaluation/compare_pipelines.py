@@ -3,7 +3,7 @@ Old vs new detection pipeline on identical SCRIPTED frame sequences.
 
 Category: scripted test. The model outputs are written by hand (what a detector would report
 frame by frame for each situation); everything after the model is the real code of each pipeline:
-the pre-upgrade detector loaded from git (legacy_pipeline.py) and the current one. This measures
+the pre-upgrade detector loaded from git or its verified copy (legacy_pipeline.py) and the current one. This measures
 the decision logic (confirmation, tracking, duplicates, cooldowns, danger and approach rules),
 not model accuracy and not the Pi. Frames are 0.132 s apart, the Pi's live detector interval.
 
@@ -184,7 +184,7 @@ def main(argv=None):
               "legacy_revision": LEGACY_REV, "frame_interval_s": FRAME, "rows": rows}
     (args.out / "pipeline_comparison.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     md = ["# Old vs new pipeline on identical scripted sequences", "",
-          f"Category: **scripted test**. Old = detector at `{LEGACY_REV}` (loaded from git); new = current code. "
+          f"Category: **scripted test**. Old = detector at `{LEGACY_REV}` (git or verified copy); new = current code. "
           f"Frames {FRAME} s apart (Pi live rate). Model outputs are hand-written, so this measures decision logic only.", "",
           "| Scenario | Metric | Old | New |", "|---|---|---|---|"]
     for r in rows:
