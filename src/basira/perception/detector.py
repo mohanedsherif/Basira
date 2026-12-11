@@ -30,8 +30,8 @@ from .emotion_detector import detect_emotion_from_face
 from .face_recognizer import FaceRecognizer
 from .currency_detector import detect_currency, estimate_denomination
 from .depth_estimator import estimate_depth, find_path_obstacle, box_depth
-from .distance import (estimate_distance, load_calibration, load_distance_model, model_distance,
-                       spec_focal_ratio)
+from .distance import (estimate_distance, load_calibration, metres_status, model_distance,
+                       spec_focal_ratio, spoken_distance_model)
 
 
 class DetectorThread:
@@ -47,7 +47,9 @@ class DetectorThread:
         self._last_detect_ts  = 0
         self._calibration     = load_calibration()   # None = no metres are ever spoken
         self._calibration_checked = False            # sensor area compared with the camera's
-        self._distance_model  = load_distance_model()  # {label: effective height m}; {} = none
+        # {label: effective height m}; {} = none. Unverified on the glasses: opt-in only, and
+        # never after a failed on-device check (perception/distance.py: spoken_distance_model).
+        self._distance_model  = {} if self._calibration else spoken_distance_model()
         self._tracker         = ObjectTracker(
             lambda label: Config.OBJECTS.get(label, ("low",))[0],
             Config.ALERT_CONFIRM_WINDOW, Config.ALERT_CONFIRM_REQUIRED, Config.ALERT_INSTANT_CONFIDENCE)
@@ -95,6 +97,7 @@ class DetectorThread:
         self._last_currency        = 0
         self._last_currency_scan   = 0   # throttles CV work, not just speech
         self._scene_requested      = False
+        self._scene_requested_at   = 0.0     # monotonic time of the pending request
         self._scene_english        = False   # the voice assistant asked: answer in English only
         # The last summary actually spoken, for the voice assistant to show in the app.
         # summary_count only grows, so a caller can tell a new summary from an old one.
@@ -176,7 +179,33 @@ class DetectorThread:
         Config.LANGUAGE (which keeps controlling the automatic alerts and the summary button)."""
         if english_only:
             self._scene_english = True
+        reason = self._scene_unavailable_reason()
+        if reason:
+            self._answer_scene_unavailable(reason)       # at once, not after a silent wait
+            return
+        if not self._scene_requested:
+            self._scene_requested_at = time.monotonic()
         self._scene_requested = True
+
+    def _scene_unavailable_reason(self):
+        """Why no honest summary can be given now, or None. A dead camera or detector must
+        never look like an empty scene."""
+        if not self._running:
+            return "detector not running"
+        if self._camera_down:
+            return "camera lost"
+        if self._unhealthy_announced or not getattr(self._models, "healthy", True):
+            return "obstacle detection not working"
+        return None
+
+    def _answer_scene_unavailable(self, reason):
+        english_only, self._scene_english = self._scene_english, False
+        self._scene_requested = False
+        print(f"[Summary] Not available: {reason}")
+        en_text, ar_text = phrases.SCENE_UNAVAILABLE
+        self.voice.say(en_text, None if english_only else ar_text, "high")
+        self.last_summary = {"time": time.time(), "text": en_text, "ok": False, "reason": reason}
+        self.summary_count += 1
 
     @property
     def detection_healthy(self):
@@ -250,6 +279,7 @@ class DetectorThread:
                              **self._policy.snapshot()},
             "distance": {
                 "mode": self._distance_mode(),
+                "metres": metres_status(self._calibration, self._distance_model),
                 "model_classes": sorted(self._distance_model) if not self._calibration else [],
                 "lens_focal_ratio": (round(self._lens_focal_ratio(), 3)
                                      if not self._calibration and self._lens_focal_ratio() else None),
@@ -861,7 +891,7 @@ class DetectorThread:
         self._summary_spoken(en_text)
 
     def _summary_spoken(self, en_text):
-        self.last_summary = {"time": time.time(), "text": en_text}
+        self.last_summary = {"time": time.time(), "text": en_text, "ok": True}
         self.summary_count += 1
 
     # ── Main loop ─────────────────────────────────────
@@ -884,6 +914,12 @@ class DetectorThread:
         # The detector never draws on the frame, so it can share the streamer's array.
         frame, frame_id, frame_ts = self.streamer.get_latest(copy=False)
         self._check_camera(frame_ts)
+        if self._scene_requested:
+            reason = self._scene_unavailable_reason()
+            if reason is None and time.monotonic() - self._scene_requested_at > Config.SCENE_SUMMARY_TIMEOUT:
+                reason = f"no fresh frame within {Config.SCENE_SUMMARY_TIMEOUT:g} s"
+            if reason:
+                self._answer_scene_unavailable(reason)
         if frame is None:
             time.sleep(0.02)
             return

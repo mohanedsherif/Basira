@@ -370,7 +370,9 @@ class Config:
     # ── Distance estimation ────────────────────────────
     # Metres come from (1) a validated tape calibration (python -m basira.tools.calibrate), else
     # (2) the trained distance model + the lens data of the running camera. Otherwise none.
-    DISTANCE_MODE    = os.getenv("BASIRA_DISTANCE_MODE", "auto")     # auto or off
+    # auto: metres only after a validated on-device check; model: also the unverified trained
+    # model (experimental opt-in); off. See perception/distance.py.
+    DISTANCE_MODE    = os.getenv("BASIRA_DISTANCE_MODE", "auto")
     # Re-announce an object's distance when it changed by this much (and at least this share)
     # since it was last said, for DISTANCE_DWELL_SECONDS. Provisional, not fitted to data.
     DISTANCE_CHANGE_M       = _env_float("BASIRA_DISTANCE_CHANGE_M", 1.0)
@@ -445,6 +447,9 @@ class Config:
     GPIO_SOS_HOLD    = _env_float("BASIRA_GPIO_SOS_HOLD", 2.0)   # hold to send, so a brush cannot trigger it
 
     # ── On-demand scene description (local Ollama, never in the detection loop) ──
+    # A summary request with no fresh, checked frame after this long is answered "I can't see
+    # right now" and dropped, so it is never answered late with a scene from after a recovery.
+    SCENE_SUMMARY_TIMEOUT = _env_float("BASIRA_SCENE_SUMMARY_TIMEOUT", 3.0)
     SCENE_VLM_ENABLED = _env_bool("BASIRA_SCENE_VLM_ENABLED", False)
     OLLAMA_URL        = os.getenv("BASIRA_OLLAMA_URL", "http://127.0.0.1:11434")
     OLLAMA_MODEL      = os.getenv("BASIRA_OLLAMA_MODEL", "qwen2.5vl:3b")
@@ -511,6 +516,8 @@ class Config:
             problems.append("BASIRA_CAMERA_BACKEND=images needs BASIRA_CAMERA_SOURCE")
         if cls.CAMERA_WIDTH < 32 or cls.CAMERA_HEIGHT < 32 or cls.CAMERA_FPS < 1:
             problems.append("BASIRA_CAMERA_WIDTH/HEIGHT must be >= 32 and BASIRA_CAMERA_FPS >= 1")
+        if str(cls.DISTANCE_MODE).strip().lower() not in ("auto", "model", "off"):
+            problems.append(f"BASIRA_DISTANCE_MODE must be auto, model or off, not {cls.DISTANCE_MODE!r}")
         if cls.CAMERA_ROTATION not in (0, 180):
             problems.append(f"BASIRA_CAMERA_ROTATION must be 0 or 180, not {cls.CAMERA_ROTATION}")
         if cls.CAMERA_SENSOR_SIZE and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", cls.CAMERA_SENSOR_SIZE):

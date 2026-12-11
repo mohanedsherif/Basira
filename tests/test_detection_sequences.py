@@ -153,6 +153,78 @@ def test_summary_never_reports_an_object_that_is_gone(run):
     assert run.detector.last_summary["text"] == phrases.NOTHING_AHEAD[0]
 
 
+# A summary request must get an honest answer, at once, when the glasses cannot see. A dead
+# camera or detector is never "nothing ahead", and an unanswered request is never answered late
+# (after a recovery) with a scene the user did not ask about.
+
+UNAVAILABLE = phrases.SCENE_UNAVAILABLE[0]
+
+
+def summaries(d):
+    return [t for t in d.voice.texts() if t == UNAVAILABLE or t.startswith(("I don't detect", "I see"))]
+
+
+def test_summary_while_the_camera_is_lost_answers_at_once(run):
+    d = run.detector
+    d._camera_down = True                       # as _check_camera sets it after a stall
+    before = d.summary_count
+    d.request_scene_summary()
+    assert d.voice.said[-1] == (UNAVAILABLE, phrases.SCENE_UNAVAILABLE[1], "high")
+    assert d.summary_count == before + 1
+    assert d.last_summary["ok"] is False and d.last_summary["reason"] == "camera lost"
+    assert not d._scene_requested               # nothing left pending
+
+
+def test_summary_while_detection_is_down_answers_at_once(run):
+    d = run.detector
+    d._models.healthy = False
+    d.request_scene_summary(english_only=True)
+    assert d.voice.said[-1] == (UNAVAILABLE, None, "high")     # voice assistant: English only
+    assert d.last_summary["reason"] == "obstacle detection not working"
+
+
+def test_unavailable_summary_is_not_answered_late_after_recovery(run):
+    d = run.detector
+    d._camera_down = True
+    d.request_scene_summary()
+    d._camera_down = False                      # frames are back, with a car in view
+    run([[det("car", 280, 100, 360, 200)]] * 3)
+    assert summaries(d) == [UNAVAILABLE]        # no second, late summary of the new scene
+    assert d.summary_count == 1
+
+
+def test_pending_summary_without_a_fresh_frame_times_out(run, monkeypatch):
+    """Frames keep arriving but are too old to trust (slow inference): the request is answered
+    'cannot see' after SCENE_SUMMARY_TIMEOUT, never 'nothing ahead' and never late."""
+    d, clock = run.detector, run.clock
+    frame_id = [100]
+
+    def stale_frame(copy=True):
+        frame_id[0] += 1
+        return d.streamer.frame, frame_id[0], clock.now - 1.5     # > MAX_FRAME_AGE, < stall
+    monkeypatch.setattr(d.streamer, "get_latest", stale_frame)
+    d.request_scene_summary()
+    assert d._scene_requested
+    for _ in range(secs_to_frames(Config.SCENE_SUMMARY_TIMEOUT + 0.5)):
+        d._tick()
+        clock.now += FRAME
+    assert summaries(d) == [UNAVAILABLE]
+    assert d.last_summary["reason"].startswith("no fresh frame")
+    assert not d._scene_requested
+
+
+def test_summary_on_a_fresh_frame_is_still_answered_normally(run):
+    run([[det("car", 280, 100, 360, 200)]] * 3)
+    run.detector.request_scene_summary()
+    run([[det("car", 280, 100, 360, 200)]])
+    assert run.detector.last_summary["ok"] is True
+    assert UNAVAILABLE not in run.detector.voice.texts()
+
+
+def secs_to_frames(seconds):
+    return int(round(seconds / FRAME))
+
+
 def test_weak_object_needs_two_sightings_as_before(run):
     assert run([[det("car", 280, 100, 360, 200, conf=0.5)]]) == []
     assert run([[det("car", 280, 100, 360, 200, conf=0.5)]]) == ["Warning, car, ahead"]

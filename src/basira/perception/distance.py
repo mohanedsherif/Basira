@@ -42,9 +42,21 @@ LENS_SPECS = {
     "imx708_wide_noir": {"focal_mm": 2.75, "pixel_um": 1.4},
 }
 MAX_HOLDOUT_ERROR = 0.15       # mean leave-one-out error above this fails validation
+
+# BASIRA_DISTANCE_MODE:
+#   auto   metres ONLY from a validated on-device check (python -m basira.tools.calibrate, tape
+#          fit or --spec). Without one, direction and close-range warnings only. (default)
+#   model  also the KITTI-trained model + lens data, which has never passed a check on the
+#          glasses: an explicit, experimental opt-in. Still refused once an on-device check FAILED.
+#   off    never metres.
+DISTANCE_MODES = ("auto", "model", "off")
 MIN_DISTANCE_M, MAX_DISTANCE_M = 0.5, 15.0
 
-_cache = {"key": None, "value": None}
+_cache = {"key": None, "value": None, "state": "missing"}
+
+
+def distance_mode():
+    return str(Config.DISTANCE_MODE).strip().lower()
 
 
 @dataclass(frozen=True)
@@ -156,17 +168,20 @@ def save_calibration(calibration, path=None):
 
 
 def load_calibration(path=None):
-    """The validated calibration, or None. Malformed or unvalidated files count as no file."""
-    if Config.DISTANCE_MODE.strip().lower() == "off":
+    """The validated calibration, or None. Malformed or unvalidated files count as no file.
+    calibration_state() then says which: "validated", "failed", "unreadable", "missing", "off"."""
+    if distance_mode() == "off":
+        _cache["state"] = "off"
         return None
     path = path or Config.CALIBRATION_FILE
     try:
         key = (path, os.path.getmtime(path))
     except OSError:
+        _cache["key"], _cache["value"], _cache["state"] = None, None, "missing"
         return None
     if key == _cache["key"]:
         return _cache["value"]
-    value = None
+    value, state = None, "unreadable"
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -181,14 +196,48 @@ def load_calibration(path=None):
             scaler_crop=tuple(data.get("scaler_crop") or ()),
         )
         if calibration.validated:
-            value = calibration
+            value, state = calibration, "validated"
         else:
+            state = "failed"
             print(f"[Distance] {path} failed validation "
                   f"(error {calibration.holdout_error:.0%}); not announcing metres")
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"[Distance] Ignoring unreadable calibration {path}: {e}")
-    _cache["key"], _cache["value"] = key, value
+    _cache["key"], _cache["value"], _cache["state"] = key, value, state
     return value
+
+
+def calibration_state(path=None):
+    load_calibration(path)
+    return _cache["state"]
+
+
+def spoken_distance_model(path=None):
+    """The trained model's classes that may be SPOKEN, or {}. Only with BASIRA_DISTANCE_MODE=model,
+    and never after an on-device check failed or could not be read: on 2026-12-05 the Pi's tape
+    check gave 127 % error and the glasses kept speaking these metres. load_distance_model()
+    itself stays a plain loader (evaluation, diagnostics)."""
+    if distance_mode() != "model":
+        return {}
+    state = calibration_state()
+    if state in ("failed", "unreadable"):
+        print(f"[Distance] On-device distance check {state}: trained-model metres stay off")
+        return {}
+    return load_distance_model(path)
+
+
+def metres_status(calibration, model):
+    """One line for diagnostics: where spoken metres come from, or why there are none."""
+    if calibration is not None:
+        return f"validated on-device check ({calibration.method}, error {calibration.holdout_error:.0%})"
+    if model:
+        return "UNVERIFIED trained model + lens data (BASIRA_DISTANCE_MODE=model)"
+    mode, state = distance_mode(), _cache["state"]
+    if mode == "off":
+        return "off (BASIRA_DISTANCE_MODE=off)"
+    if state in ("failed", "unreadable"):
+        return f"none: the on-device distance check {state}; re-run python -m basira.tools.calibrate"
+    return "none: no validated on-device distance check (python -m basira.tools.calibrate)"
 
 
 _model_cache = {"key": None, "value": None}
@@ -197,7 +246,7 @@ _model_cache = {"key": None, "value": None}
 def load_distance_model(path=None):
     """{label: effective box height in metres} for the classes that PASSED the held-out
     evaluation of scripts/models/train_distance_model.py (KITTI, laser-measured), or {}."""
-    if Config.DISTANCE_MODE.strip().lower() == "off":
+    if distance_mode() == "off":
         return {}
     path = path or Config.DISTANCE_MODEL_FILE
     try:

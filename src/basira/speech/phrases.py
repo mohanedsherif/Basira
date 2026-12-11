@@ -25,6 +25,9 @@ DETECTION_UP       = ("Obstacle detection is working again", "كشف العوا�
 CAMERA_DOWN        = ("Warning, camera lost, obstacle warnings have stopped",
                       "تحذير، فقدت الكاميرا، توقفت تنبيهات العوائق")
 CAMERA_UP          = ("Camera is working again", "الكاميرا تعمل من جديد")
+# A scene summary was asked for but no fresh, checked frame exists: never "nothing ahead".
+SCENE_UNAVAILABLE  = ("I can't see right now: the camera or obstacle detection is not working",
+                      "لا أستطيع الرؤية الآن: الكاميرا أو كشف العوائق لا يعمل")
 READING            = ("Reading", "جاري القراءة")
 READING_OFF        = ("Text reading is disabled", "قراءة النص معطلة")
 READING_BUSY       = ("Text reading is already in progress", "قراءة النص قيد التنفيذ")
@@ -52,10 +55,10 @@ TEXT_NOT_ENGLISH   = ("The text is not in English, so it was not read", "الن�
 # Everything the voice assistant can say. It speaks English only (whatever Config.LANGUAGE), so
 # these are pre-synthesised in English even when the glasses are set to Arabic.
 VOICE_ASSISTANT_PHRASES = (LISTENING, VOICE_NO_SPEECH, VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED,
-                           TEXT_NOT_ENGLISH, NOTHING_AHEAD, READING, READING_OFF, READING_BUSY, NO_TEXT,
+                           TEXT_NOT_ENGLISH, NOTHING_AHEAD, SCENE_UNAVAILABLE, READING, READING_OFF, READING_BUSY, NO_TEXT,
                            READ_FAILED, DESCRIBING)
 
-SYSTEM_PHRASES = (READY, NOTHING_AHEAD, DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, READING,
+SYSTEM_PHRASES = (READY, NOTHING_AHEAD, SCENE_UNAVAILABLE, DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, READING,
                   READING_OFF, READING_BUSY, NO_TEXT, READ_FAILED, DESCRIBING, SOS_SENT, SOS_QUEUED,
                   SOS_FAILED, SOS_NOT_CONFIGURED, MUTED, UNMUTED, LISTENING, VOICE_NO_SPEECH,
                   VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED, TEXT_NOT_ENGLISH)
@@ -65,7 +68,7 @@ SYSTEM_PHRASES = (READY, NOTHING_AHEAD, DETECTION_DOWN, DETECTION_UP, CAMERA_DOW
 # stopped or came back, and what happened to their SOS. The voice engine also exempts these from
 # the alert queue cap and gives them a longer expiry (Config.SYSTEM_TTL). Keyed by the English
 # text, which say() always receives.
-MUTE_EXEMPT = frozenset(en for en, _ in (DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP,
+MUTE_EXEMPT = frozenset(en for en, _ in (DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, SCENE_UNAVAILABLE,
                                           SOS_SENT, SOS_QUEUED, SOS_FAILED, SOS_NOT_CONFIGURED,
                                           MUTED, UNMUTED))
 

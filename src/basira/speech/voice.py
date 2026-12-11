@@ -274,7 +274,7 @@ class VoiceEngine:
     def _cacheable_phrases(self, languages=("en", "ar")):
         """Fixed sentences worth keeping on disk, in the given languages. Caching decisions
         use both languages, so a language switched at runtime is cached like the start one."""
-        from ..perception.distance import load_calibration, load_distance_model
+        from ..perception.distance import load_calibration, spoken_distance_model
         requested = Config.DETECT_OBJECTS.lower()
         if requested in ("all", "*"):
             active_objects = set(Config.OBJECTS)
@@ -292,7 +292,7 @@ class VoiceEngine:
             active_objects = set(Config.OBJECTS)
 
         distances = ([0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0]
-                     if load_calibration() or load_distance_model() else [])
+                     if load_calibration() or spoken_distance_model() else [])
         phrase_set = set()
         for en, ar in phrases.all_fixed_phrases(active_objects, distances):
             if "en" in languages:

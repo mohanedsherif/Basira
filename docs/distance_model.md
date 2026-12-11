@@ -1,6 +1,11 @@
 # Spoken distance: trained on real data
 
-Basira says metres ("Someone is 3 meters ahead of you") from two measured things:
+> **2026-12-11: not spoken by default.** This model has not passed a check on the glasses (the
+> only on-device check failed, see below). Basira now speaks metres only after
+> `python -m basira.tools.calibrate` passes on the device; the model below is an explicit,
+> experimental opt-in (`BASIRA_DISTANCE_MODE=model`). See "Precedence and switches".
+
+With the opt-in, Basira says metres ("Someone is 3 meters ahead of you") from two measured things:
 
 1. **A distance model trained on real, laser-measured data.** KITTI 3D object benchmark:
    7,481 street photos, every car/truck/pedestrian with a human-drawn 2D box and a 3D position
@@ -45,6 +50,13 @@ Data files: labels sha256 `4efc76220d867e1c…`, calib sha256 `8f7777c2221d79fc�
 
 ## Precedence and switches
 
-1. A validated tape calibration (`python -m basira.tools.calibrate`) wins.
-2. Else the trained model + lens data, once the camera has reported its optics.
-3. Else direction only. `BASIRA_DISTANCE_MODE=off` turns all metres off.
+`BASIRA_DISTANCE_MODE`:
+
+* `auto` (default): metres only from a validated on-device check
+  (`python -m basira.tools.calibrate`, tape fit or `--spec`). Otherwise direction and close-range
+  warnings only. A failed check is saved but never used.
+* `model`: additionally the trained model + lens data once the camera has reported its optics.
+  UNVERIFIED on the glasses; refused while a saved on-device check has failed or is unreadable.
+* `off`: never metres.
+
+`GET /diagnostics` → `distance.metres` says which source is in use, or why there is none.

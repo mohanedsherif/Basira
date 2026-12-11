@@ -319,8 +319,22 @@ def test_no_distance_phrases_without_calibration_or_distance_model(engine, monke
     assert not [t for t, _ in engine._cacheable_phrases() if "meters" in t]
 
 
-def test_distance_phrases_are_cached_with_the_trained_distance_model(engine):
-    """models/distance/distance_model.json ships with the release: metres are spoken."""
+def test_shipped_distance_model_alone_gives_no_metre_phrases(engine, monkeypatch, tmp_path):
+    """models/distance/distance_model.json ships with the release, but it has never passed a
+    check on the glasses (the Pi's tape check gave 127 % error): by default no metres."""
+    from basira.perception import distance as dist
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "auto")
+    monkeypatch.setattr(Config, "CALIBRATION_FILE", str(tmp_path / "no-calibration.json"))
+    dist._cache["key"] = None
+    assert dist.load_distance_model(), "the shipped model is still loadable for evaluation"
+    assert not [t for t, _ in engine._cacheable_phrases() if "meters" in t]
+
+
+def test_distance_phrases_are_cached_when_the_model_is_opted_in(engine, monkeypatch, tmp_path):
+    from basira.perception import distance as dist
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "model")
+    monkeypatch.setattr(Config, "CALIBRATION_FILE", str(tmp_path / "no-calibration.json"))
+    dist._cache["key"] = None
     assert "Someone is 3 meters ahead of you" in {t for t, _ in engine._cacheable_phrases()}
 
 

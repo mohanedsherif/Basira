@@ -273,6 +273,80 @@ def test_repo_model_was_trained_and_gates_classes():
     assert "truck" not in dist.load_distance_model()
 
 
+# ── Which metres may be SPOKEN (2026-12 safety fix) ─────────────────────────
+# The trained model has never passed a check on the glasses; the one tape check there gave 127 %
+# error and the glasses kept speaking the model's metres. Now: metres only from a validated
+# on-device check, the model only as an explicit opt-in, and never after a failed check.
+
+def save_check(samples):
+    from test_distance_and_depth import BAD, GOOD  # noqa: F401
+    cal = dist.fit_calibration(samples, camera="imx708", frame_size=(W, H))
+    dist.save_calibration(cal, Config.CALIBRATION_FILE)
+    dist._cache["key"] = None
+    return cal
+
+
+def test_default_mode_speaks_no_model_metres_without_an_on_device_check():
+    assert Config.DISTANCE_MODE == "auto"
+    assert dist.load_distance_model(), "the shipped model stays loadable (evaluation, diagnostics)"
+    assert dist.spoken_distance_model() == {}
+    assert dist.calibration_state() == "missing"
+
+
+def test_default_detector_says_direction_only_although_the_lens_is_known(detector):  # noqa: F811
+    from basira.perception.detector import DetectorThread
+    fresh = DetectorThread(detector.streamer, detector.voice)
+    fresh._models, fresh._running = detector._models, True
+    fresh._active_objects, fresh._spoken_objects = fresh._select_active_objects()
+    fresh.streamer.optics = FULL
+    h = 1.83 * dist.spec_focal_ratio(FULL) / 3.0 * H
+    process(fresh, det("person", 280, 40, 360, int(40 + h)))
+    assert fresh.voice.texts() == ["Someone is ahead of you"]               # no metres
+    info = fresh.diagnostics()["distance"]
+    assert info["mode"] == "direction only" and info["metres"].startswith("none: no validated")
+
+
+def test_model_mode_is_an_explicit_opt_in(monkeypatch):
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "model")
+    assert set(dist.spoken_distance_model()) == {"person", "car"}
+    assert dist.metres_status(None, {"person": 1.83}).startswith("UNVERIFIED")
+
+
+def test_a_failed_on_device_check_blocks_model_metres_even_when_opted_in(monkeypatch):
+    from test_distance_and_depth import BAD
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "model")
+    cal = save_check(BAD)
+    assert not cal.validated
+    assert dist.load_calibration() is None
+    assert dist.calibration_state() == "failed"
+    assert dist.spoken_distance_model() == {}
+    assert "check failed" in dist.metres_status(None, {})
+
+
+def test_an_unreadable_check_blocks_model_metres_too(monkeypatch):
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "model")
+    with open(Config.CALIBRATION_FILE, "w", encoding="utf-8") as fh:
+        fh.write("{not json")
+    dist._cache["key"] = None
+    assert dist.spoken_distance_model() == {}
+    assert dist.calibration_state() == "unreadable"
+
+
+def test_a_validated_on_device_check_still_gives_metres():
+    from test_distance_and_depth import GOOD
+    cal = save_check(GOOD)
+    assert cal.validated and dist.load_calibration() is not None
+    assert dist.calibration_state() == "validated"
+    assert dist.metres_status(dist.load_calibration(), {}).startswith("validated on-device check")
+
+
+def test_distance_mode_off_and_unknown_values(monkeypatch):
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "off")
+    assert dist.spoken_distance_model() == {} and dist.calibration_state() == "off"
+    monkeypatch.setattr(Config, "DISTANCE_MODE", "metres")
+    assert any("BASIRA_DISTANCE_MODE" in p for p in Config.validate())
+
+
 def test_model_distance_arithmetic():
     focal = dist.spec_focal_ratio(FULL)
     box = 1.83 * focal / 3.0
