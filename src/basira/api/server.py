@@ -65,7 +65,7 @@ FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 PIN_FORMAT = re.compile(r"^\d{6}$")
 PAIRING_MAX_ATTEMPTS = 5
 CORS_METHODS = frozenset(("GET", "POST", "DELETE"))
-CORS_HEADERS = frozenset(("authorization", "content-type", "x-basira-claim"))
+CORS_HEADERS = frozenset(("authorization", "content-type"))   # the web build runs no OCR worker
 OCR_JOB_ID = re.compile(r"^[a-f0-9]{16}$")
 
 
