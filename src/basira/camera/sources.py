@@ -15,6 +15,7 @@ so the rest of Basira runs anywhere.
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -61,6 +62,23 @@ class CaptureCamera(FrameBuffer):
         if frame is None:
             raise RuntimeError("No camera frame is available yet.")
         return frame
+
+    def capture_still(self, timeout=None):
+        """Fresh still for OCR: (frame, info). The frame is one published AFTER this call, never
+        the one already waiting in the slot, so a frozen camera cannot hand OCR an old picture.
+        Sources with a separate still mode (CSI) override this."""
+        timeout = Config.OCR_CAPTURE_TIMEOUT if timeout is None else timeout
+        started = time.monotonic()
+        _, before, _ = self.get_latest(copy=False)
+        while True:
+            frame, frame_id, published = self.get_latest()
+            if frame is not None and frame_id > before:
+                return frame, {"source": "live_frame", "fresh": True, "autofocus": "unsupported",
+                               "interruption_ms": 0, "frame_age_ms": int((time.monotonic() - published) * 1000),
+                               "wait_ms": int((time.monotonic() - started) * 1000)}
+            if time.monotonic() - started > timeout:
+                raise RuntimeError(f"No fresh camera frame within {timeout:g} s; the camera may be frozen.")
+            time.sleep(0.02)
 
     def _open(self):
         raise NotImplementedError
@@ -239,6 +257,9 @@ class Picamera2Camera(CaptureCamera):
         self._cam       = None
         self._device_lock = threading.Lock()   # capture vs. mode switch for OCR stills
         self._still_config = None
+        # Every OCR still pauses the live video (mode switch): how long each pause lasted, in ms.
+        # Measured, never assumed; shown in diagnostics so the loss of hazard coverage is visible.
+        self.still_interruptions_ms = deque(maxlen=50)
         # What the live frames are, optically: sensor model, sensor mode and the sensor area
         # (ScalerCrop, full-resolution pixels) scaled into each frame. Set when the camera opens;
         # the spec-based distance needs it, because a cropped mode magnifies the image.
@@ -334,6 +355,84 @@ class Picamera2Camera(CaptureCamera):
         if self._validated(frame) is None:
             raise RuntimeError("CSI camera returned an invalid still image.")
         return frame
+
+    # libcamera AfState: 0 idle, 1 scanning, 2 focused, 3 failed.
+    AF_FOCUSED, AF_FAILED, AF_SCANNING = 2, 3, 1
+
+    def _autofocus(self, cam):
+        """One autofocus scan (Camera Module 3), bounded by OCR_AUTOFOCUS_TIMEOUT. Returns
+        (outcome, lens_position, ms). Never raises: a failed scan still lets the capture go ahead."""
+        started = time.monotonic()
+        deadline = started + Config.OCR_AUTOFOCUS_TIMEOUT
+        lens, outcome, seen_scanning, frames = None, "timeout", False, 0
+        try:
+            cam.set_controls({"AfMode": 1, "AfTrigger": 0})        # auto mode, start a scan
+            while time.monotonic() < deadline:
+                metadata = cam.capture_metadata(wait=Config.CAMERA_READ_TIMEOUT) or {}
+                frames += 1
+                state = metadata.get("AfState")
+                lens = metadata.get("LensPosition", lens)
+                seen_scanning = seen_scanning or state == self.AF_SCANNING
+                # Metadata from before the trigger can still say "focused": wait for the scan.
+                if state in (self.AF_FOCUSED, self.AF_FAILED) and (seen_scanning or frames >= 4):
+                    outcome = "focused" if state == self.AF_FOCUSED else "failed"
+                    break
+        except Exception as e:
+            outcome = f"error: {type(e).__name__}"
+        return outcome, (float(lens) if isinstance(lens, (int, float)) else None), \
+            int((time.monotonic() - started) * 1000)
+
+    def _switch_and_capture(self, cam, config, timeout):
+        """Switch to the still mode, take one request, switch back. (frame, metadata)."""
+        capture_request = getattr(cam, "switch_mode_and_capture_request", None)
+        if capture_request is None:                 # older picamera2: no metadata
+            return cam.switch_mode_and_capture_array(config, "main", wait=timeout), {}
+        request = capture_request(config, wait=timeout)
+        try:
+            return request.make_array("main"), dict(request.get_metadata() or {})
+        finally:
+            request.release()
+
+    def capture_still(self, timeout=None):
+        """OCR still in the still mode (BASIRA_CAMERA_STILL_WIDTH x HEIGHT), after a bounded
+        autofocus scan. The live video pauses during the mode switch; the pause is measured and
+        kept in still_interruptions_ms. Continuous autofocus is restored whatever happens."""
+        cam = self._cam
+        if cam is None:
+            raise RuntimeError("CSI camera is not running.")
+        timeout = Config.OCR_CAPTURE_TIMEOUT if timeout is None else timeout
+        info = {"source": "still_mode", "fresh": True, "autofocus": "unsupported"}
+        has_af = "AfMode" in getattr(cam, "camera_controls", {})
+        lens = None
+        if has_af and Config.OCR_AUTOFOCUS:
+            info["autofocus"], lens, info["autofocus_ms"] = self._autofocus(cam)
+        elif has_af:
+            info["autofocus"] = "off"
+        config = dict(self._still_config)
+        controls = dict(config.get("controls") or {})
+        if lens is not None and info["autofocus"] == "focused":
+            controls.update(AfMode=0, LensPosition=lens)       # hold the focus just found
+        config["controls"] = controls
+        started = time.monotonic()
+        try:
+            with self._device_lock:
+                frame, metadata = self._switch_and_capture(cam, config, timeout)
+        finally:
+            paused = int((time.monotonic() - started) * 1000)
+            self.still_interruptions_ms.append(paused)
+            if has_af:
+                try:
+                    cam.set_controls({"AfMode": 2})            # back to continuous for live video
+                except Exception as e:
+                    print(f"[Camera] could not restore continuous autofocus: {e}")
+        if self._validated(frame) is None:
+            raise RuntimeError("CSI camera returned an invalid still image.")
+        info["interruption_ms"] = paused
+        for key in ("AfState", "LensPosition", "ExposureTime", "AnalogueGain", "Lux", "SensorTimestamp"):
+            if key in metadata:
+                value = metadata[key]
+                info[key] = value if isinstance(value, (int, float)) else str(value)
+        return frame, info
 
     def _close(self):
         cam, self._cam = self._cam, None

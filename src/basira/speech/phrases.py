@@ -34,6 +34,22 @@ READING_BUSY       = ("Text reading is already in progress", "قراءة الن�
 NO_TEXT            = ("No readable text found", "لم يتم العثور على نص واضح")
 READ_FAILED        = ("I could not read the text", "لم أتمكن من قراءة النص")
 DESCRIBING         = ("Describing the scene, please wait", "جاري وصف المشهد، انتظر قليلاً")
+# Reading on the phone (BASIRA_OCR_PROVIDER=mobile). Each says what actually happened; none
+# claims text was read before the phone has returned it.
+READ_NO_PHONE      = ("Text reading needs the Basira app open on your phone",
+                      "قراءة النص تحتاج إلى فتح تطبيق بصيرة على هاتفك")
+READ_TIMEOUT       = ("The phone did not finish reading in time. Please try again",
+                      "لم ينته الهاتف من القراءة في الوقت المحدد. حاول مرة أخرى")
+READ_CAMERA_FAILED = ("The camera could not take a picture for reading",
+                      "لم تتمكن الكاميرا من التقاط صورة للقراءة")
+READ_CANCELLED     = ("Reading cancelled", "تم إلغاء القراءة")
+READ_LANGUAGE      = ("The phone cannot read this language", "لا يستطيع الهاتف قراءة هذه اللغة")
+READ_TOO_DARK      = ("The image is too dark", "الصورة مظلمة جداً")
+READ_HOLD_STILL    = ("The image was blurred. Hold the glasses still and try again",
+                      "كانت الصورة غير واضحة. ثبّت النظارة وحاول مرة أخرى")
+READ_PHONE_FAILED  = ("I could not read the text. Please try again", "لم أتمكن من قراءة النص. حاول مرة أخرى")
+READ_PHRASES = (READ_NO_PHONE, READ_TIMEOUT, READ_CAMERA_FAILED, READ_CANCELLED, READ_LANGUAGE,
+                READ_TOO_DARK, READ_HOLD_STILL, READ_PHONE_FAILED)
 SOS_SENT           = ("Emergency alert sent to the server", "تم إرسال نداء الطوارئ إلى الخادم")
 SOS_QUEUED         = ("Emergency alert saved, still trying to send", "تم حفظ نداء الطوارئ، جاري المحاولة")
 SOS_FAILED         = ("Warning, emergency alert could not be sent", "تحذير، تعذر إرسال نداء الطوارئ")
@@ -56,12 +72,12 @@ TEXT_NOT_ENGLISH   = ("The text is not in English, so it was not read", "الن�
 # these are pre-synthesised in English even when the glasses are set to Arabic.
 VOICE_ASSISTANT_PHRASES = (LISTENING, VOICE_NO_SPEECH, VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED,
                            TEXT_NOT_ENGLISH, NOTHING_AHEAD, SCENE_UNAVAILABLE, READING, READING_OFF, READING_BUSY, NO_TEXT,
-                           READ_FAILED, DESCRIBING)
+                           READ_FAILED, DESCRIBING, *READ_PHRASES)
 
 SYSTEM_PHRASES = (READY, NOTHING_AHEAD, SCENE_UNAVAILABLE, DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, READING,
                   READING_OFF, READING_BUSY, NO_TEXT, READ_FAILED, DESCRIBING, SOS_SENT, SOS_QUEUED,
                   SOS_FAILED, SOS_NOT_CONFIGURED, MUTED, UNMUTED, LISTENING, VOICE_NO_SPEECH,
-                  VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED, TEXT_NOT_ENGLISH)
+                  VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED, TEXT_NOT_ENGLISH, *READ_PHRASES)
 
 # Status messages about the device itself. Mute is for everyday chatter only: a muted user must
 # still hear every danger alert (any message said at "danger" priority), that obstacle warnings

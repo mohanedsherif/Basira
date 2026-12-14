@@ -12,6 +12,9 @@ from .env import PROFILES, load_environment, profile_path
 PROFILE = load_environment(Path(__file__).resolve().parents[2])
 
 
+OCR_PROVIDERS = ("pi_easyocr", "mobile", "off")
+
+
 def _env_bool(name, default):
     value = os.getenv(name)
     if value is None:
@@ -120,7 +123,32 @@ class Config:
     OCR_CAMERA_JPEG_QUALITY = _env_int("BASIRA_OCR_CAMERA_JPEG_QUALITY", 10)
     OCR_CAPTURE_URL        = os.getenv("BASIRA_OCR_CAPTURE_URL", "")
     OCR_MIN_CONFIDENCE     = _env_float("BASIRA_OCR_MIN_CONFIDENCE", 0.40)
+    # Only bounds the ESP32 HTTP still capture (camera/streamer.py). It does NOT bound EasyOCR
+    # inference, which cannot be interrupted once started (measured 8-49 s on the Pi 5).
     OCR_TIMEOUT             = _env_float("BASIRA_OCR_TIMEOUT", 12.0)
+    # Who reads the text (docs: audit_reports/MOBILE_OCR_*):
+    #   pi_easyocr  EasyOCR on the Pi (the deployed behaviour; EXPERIMENTAL: slow, weak handwriting)
+    #   mobile      the paired phone's on-device OCR (or cloud, only with consent on both sides)
+    #   off         reading disabled (same as BASIRA_OCR_ENABLED=false)
+    # The default keeps the deployed behaviour until the phone path is validated on hardware.
+    OCR_PROVIDER            = os.getenv("BASIRA_OCR_PROVIDER", "pi_easyocr").strip().lower()
+    # A whole phone OCR job, from the request to the result. Past it the user hears "did not
+    # finish in time" rather than waiting indefinitely.
+    OCR_JOB_TIMEOUT         = _env_float("BASIRA_OCR_JOB_TIMEOUT", 25.0)
+    OCR_CLAIM_SECONDS       = _env_float("BASIRA_OCR_CLAIM_SECONDS", 15.0)   # a phone's claim lapses
+    OCR_MAX_ATTEMPTS        = _env_int("BASIRA_OCR_MAX_ATTEMPTS", 2)          # claims per job
+    OCR_WORKER_STALE_SECONDS = _env_float("BASIRA_OCR_WORKER_STALE_SECONDS", 20.0)
+    OCR_MAX_REQUESTS_PER_MINUTE = _env_int("BASIRA_OCR_MAX_REQUESTS_PER_MINUTE", 6)
+    OCR_JPEG_QUALITY        = _env_int("BASIRA_OCR_JPEG_QUALITY", 88)
+    OCR_MAX_IMAGE_BYTES     = _env_int("BASIRA_OCR_MAX_IMAGE_BYTES", 3 * 1024 * 1024)
+    # The phone may send the picture to a cloud OCR service only if this is true AND the user
+    # switched cloud reading on in the app. Off by default: nothing leaves the local network.
+    OCR_ALLOW_CLOUD         = _env_bool("BASIRA_OCR_ALLOW_CLOUD", False)
+    # Autofocus before an OCR still (Camera Module 3). Bounded wait, then capture anyway.
+    OCR_AUTOFOCUS           = _env_bool("BASIRA_OCR_AUTOFOCUS", True)
+    OCR_AUTOFOCUS_TIMEOUT   = _env_float("BASIRA_OCR_AUTOFOCUS_TIMEOUT", 1.5)
+    OCR_CAPTURE_TIMEOUT     = _env_float("BASIRA_OCR_CAPTURE_TIMEOUT", 5.0)
+    OCR_MAX_SPOKEN_CHARS    = _env_int("BASIRA_OCR_MAX_SPOKEN_CHARS", 800)
 
     # ── YOLO ──────────────────────────────────────────
     MODEL_PATH      = _env_path(
@@ -543,6 +571,20 @@ class Config:
             problems.append(f"BASIRA_DISTANCE_MODE must be auto, model or off, not {cls.DISTANCE_MODE!r}")
         if cls.CAMERA_ROTATION not in (0, 180):
             problems.append(f"BASIRA_CAMERA_ROTATION must be 0 or 180, not {cls.CAMERA_ROTATION}")
+        if cls.OCR_PROVIDER not in OCR_PROVIDERS:
+            problems.append(f"BASIRA_OCR_PROVIDER must be one of {', '.join(OCR_PROVIDERS)}, not {cls.OCR_PROVIDER!r}")
+        if not 5.0 <= cls.OCR_JOB_TIMEOUT <= 120.0:
+            problems.append(f"BASIRA_OCR_JOB_TIMEOUT={cls.OCR_JOB_TIMEOUT:g} must be 5..120 seconds")
+        if not 2.0 <= cls.OCR_CLAIM_SECONDS <= cls.OCR_JOB_TIMEOUT:
+            problems.append("BASIRA_OCR_CLAIM_SECONDS must be at least 2 and at most BASIRA_OCR_JOB_TIMEOUT")
+        if not 1 <= cls.OCR_MAX_ATTEMPTS <= 5:
+            problems.append("BASIRA_OCR_MAX_ATTEMPTS must be 1..5")
+        if not 30 <= cls.OCR_JPEG_QUALITY <= 100:
+            problems.append("BASIRA_OCR_JPEG_QUALITY must be 30..100")
+        if not 100_000 <= cls.OCR_MAX_IMAGE_BYTES <= 16 * 1024 * 1024:
+            problems.append("BASIRA_OCR_MAX_IMAGE_BYTES must be 100000..16777216")
+        if cls.OCR_MAX_REQUESTS_PER_MINUTE < 1:
+            problems.append("BASIRA_OCR_MAX_REQUESTS_PER_MINUTE must be >= 1")
         if cls.CAMERA_SENSOR_SIZE and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", cls.CAMERA_SENSOR_SIZE):
             problems.append(f"BASIRA_CAMERA_SENSOR_SIZE must look like 2304x1296, not {cls.CAMERA_SENSOR_SIZE!r}")
         if str(cls.API_HOST).strip().lower() not in ("", "lan", "localhost"):

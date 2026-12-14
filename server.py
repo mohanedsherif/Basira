@@ -1,0 +1,373 @@
+"""
+api/server.py — Local control API for the mobile app. Standard library only.
+
+Every route except /health and /pair needs "Authorization: Bearer <BASIRA_API_TOKEN>". Only
+clients with a private, loopback or link-local address are served at all (403 otherwise),
+whatever address the server is bound to.
+
+This is plain HTTP, meant for the private network between the phone and the glasses. Anyone
+on that network who can read the traffic can read the token (and so mute the glasses, change
+the threshold or raise an SOS). Use it on a home or phone-hotspot network, never on public
+Wi-Fi, and never forward the port to the internet.
+
+Pairing a phone without typing the token: `basira-pair` on the Pi (or an already paired
+client) calls POST /pairing/start and gets a 6-digit PIN, valid for API_PAIRING_SECONDS. The
+phone sends it to POST /pair and receives the token. A PIN works once, and
+PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token is logged.
+
+    GET  /health                 liveness, no auth, reveals nothing
+    POST /pairing/start          (auth) open a pairing window: {"pin", "expires_in"}
+    POST /pair                   {"pin"} -> {"token"} while a window is open, no auth
+    GET  /status                 camera, detector, voice and SOS state
+    GET  /detections             current boxes and recent spoken alerts
+    POST /commands/<name>        read | summary | describe | mute
+    POST /settings               {"language": ..., "confidence": ..., "voice_rate": ...}
+    POST /sos                    {"request_id", "message", "latitude", "longitude"}
+    GET  /sos                    alert list
+    GET  /sos/<id>               one alert with its full history
+    POST /sos/<id>/cancel
+    GET  /faces                  enrolled people
+    DELETE /faces/<id>           forget a person
+"""
+
+import hmac
+import ipaddress
+import json
+import math
+import re
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from ..config import Config
+
+MAX_BODY_BYTES = 64 * 1024
+FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+PIN_FORMAT = re.compile(r"^\d{6}$")
+PAIRING_MAX_ATTEMPTS = 5
+CORS_METHODS = frozenset(("GET", "POST", "DELETE"))
+CORS_HEADERS = frozenset(("authorization", "content-type"))
+
+
+def json_safe(value):
+    """NaN and infinities (statistics with no samples yet) become null: strict JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    return value
+
+
+def client_allowed(address):
+    """Private, loopback and link-local clients only: the phone on the same Wi-Fi, never the
+    internet. Carrier-grade NAT space (100.64/10) is not private and is refused."""
+    try:
+        ip = ipaddress.ip_address(str(address).split("%", 1)[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_link_local or ip.is_private
+
+
+def bind_address(host):
+    """BASIRA_API_HOST to a socket address: "lan" listens on every interface (clients are
+    still filtered by client_allowed); empty or "localhost" means this machine only."""
+    host = str(host or "").strip().lower()
+    if host == "lan":
+        return "0.0.0.0"
+    if host in ("", "localhost"):
+        return "127.0.0.1"
+    return host
+
+
+class Pairing:
+    """One short pairing window at a time. Thread-safe; holds no secret beyond the PIN."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pin = None
+        self._expires = 0.0
+        self._attempts = 0
+
+    def start(self):
+        with self._lock:
+            self._pin = f"{secrets.randbelow(10**6):06d}"
+            self._expires = time.monotonic() + Config.API_PAIRING_SECONDS
+            self._attempts = 0
+            return self._pin, Config.API_PAIRING_SECONDS
+
+    def claim(self, pin):
+        """'ok', 'closed' (no window, expired, used or locked) or 'wrong'."""
+        with self._lock:
+            if self._pin is None or time.monotonic() > self._expires:
+                self._pin = None
+                return "closed"
+            if hmac.compare_digest(self._pin.encode(), pin.encode()):
+                self._pin = None                  # one phone per PIN
+                return "ok"
+            self._attempts += 1
+            if self._attempts >= PAIRING_MAX_ATTEMPTS:
+                self._pin = None
+            return "wrong"
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def _number(value, name):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ApiError(400, f"{name} must be a number")
+    return float(value)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Basira"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):
+        pass        # request lines can carry ids; the app logs what matters itself
+
+    @property
+    def controller(self):
+        return self.server.controller
+
+    def _cors_origin(self):
+        """Return the request's explicitly trusted browser origin, if any."""
+        origin = self.headers.get("Origin")
+        if origin and origin in self.server.cors_origins:
+            return origin
+        return None
+
+    def _cors_headers(self):
+        origin = self._cors_origin()
+        if not origin:
+            return ()
+        # Vary prevents a proxy from reusing an allowlisted response for another origin.
+        return (("Access-Control-Allow-Origin", origin), ("Vary", "Origin"))
+
+    def _reply(self, status, body):
+        # allow_nan=False: a bare NaN is not JSON, and the app's JSON parser rejects the whole reply.
+        payload = json.dumps(json_safe(body), ensure_ascii=False, default=str, allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        for name, value in self._cors_headers():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _preflight(self):
+        """Answer a trusted browser's CORS preflight without weakening API auth."""
+        if not client_allowed(self.client_address[0]):
+            return self._reply(403, {"error": "private network clients only"})
+        origin = self.headers.get("Origin")
+        requested_method = self.headers.get("Access-Control-Request-Method", "").upper()
+        requested_headers = {
+            header.strip().lower()
+            for header in self.headers.get("Access-Control-Request-Headers", "").split(",")
+            if header.strip()
+        }
+        if origin not in self.server.cors_origins or requested_method not in CORS_METHODS or not requested_headers <= CORS_HEADERS:
+            return self._reply(403, {"error": "CORS origin, method, or headers not allowed"})
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Methods", ", ".join(sorted(CORS_METHODS)))
+        self.send_header("Access-Control-Allow-Headers", ", ".join(sorted(CORS_HEADERS)))
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _read_json(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ApiError(400, "invalid Content-Length")
+        if length > MAX_BODY_BYTES:
+            raise ApiError(413, "body too large")
+        if length == 0:
+            return {}
+        try:
+            body = json.loads(self.rfile.read(length))
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "body must be JSON")
+        if not isinstance(body, dict):
+            raise ApiError(400, "body must be a JSON object")
+        return body
+
+    def _authorised(self):
+        expected = f"Bearer {self.server.token}".encode()
+        supplied = (self.headers.get("Authorization") or "").encode()
+        return bool(self.server.token) and hmac.compare_digest(expected, supplied)
+
+    def _dispatch(self, method):
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        try:
+            if not client_allowed(self.client_address[0]):
+                return self._reply(403, {"error": "private network clients only"})
+            # Once development CORS is enabled, reject an Origin header outside its explicit
+            # allowlist. Requests without Origin (Expo Go, curl, the pairing utility) retain
+            # the existing native-client behavior.
+            if self.headers.get("Origin") and self.headers.get("Origin") not in self.server.cors_origins:
+                return self._reply(403, {"error": "CORS origin not allowed"})
+            if method == "GET" and path == "/health":
+                return self._reply(200, {"ok": True})
+            if method == "POST" and path == "/pair":
+                return self._reply(200, self._pair(self._read_json()))
+            if not self._authorised():
+                return self._reply(401, {"error": "unauthorized"})
+            result = self._route(method, path)
+            self._reply(200, result)
+        except ApiError as e:
+            self._reply(e.status, {"error": str(e)})
+        except Exception as e:
+            print(f"[API] {method} {path}: {type(e).__name__}: {e}")
+            self._reply(500, {"error": "internal error"})
+
+    def _route(self, method, path):
+        parts = path.strip("/").split("/")
+        if method == "GET" and path == "/status":
+            return self.controller.status()
+        if method == "GET" and path == "/detections":
+            return self.controller.detections()
+        if method == "POST" and len(parts) == 2 and parts[0] == "commands":
+            return self._command(parts[1])
+        if method == "POST" and path == "/settings":
+            return self._settings(self._read_json())
+        if method == "POST" and path == "/pairing/start":
+            pin, seconds = self.server.pairing.start()
+            print(f"[API] Pairing window open for {seconds:g} s")     # never the PIN
+            return {"pin": pin, "expires_in": seconds}
+        if parts[0] == "sos":
+            return self._sos(method, parts[1:])
+        if parts[0] == "faces":
+            return self._faces(method, parts[1:])
+        raise ApiError(404, "not found")
+
+    def _pair(self, body):
+        pin = body.get("pin")
+        if not isinstance(pin, str) or not PIN_FORMAT.fullmatch(pin):
+            raise ApiError(400, "pin must be 6 digits")
+        outcome = self.server.pairing.claim(pin)
+        if outcome == "closed":
+            raise ApiError(409, "pairing is not open; run basira-pair on the glasses")
+        if outcome == "wrong":
+            raise ApiError(403, "wrong pairing code")
+        print("[API] A phone was paired")
+        return {"token": self.server.token}
+
+    def _command(self, name):
+        commands = {
+            "read": self.controller.request_read,
+            "summary": self.controller.request_summary,
+            "describe": self.controller.request_description,
+        }
+        if name == "mute":
+            return {"muted": self.controller.toggle_mute()}
+        if name not in commands:
+            raise ApiError(404, "unknown command")
+        return {"accepted": commands[name]() is not False}
+
+    def _settings(self, body):
+        try:
+            if "language" in body:
+                self.controller.set_language(body["language"])
+            if "confidence" in body:
+                self.controller.set_confidence(_number(body["confidence"], "confidence"))
+            if "voice_rate" in body:
+                if not re.fullmatch(r"[+-]\d{1,2}%", str(body["voice_rate"])):
+                    raise ApiError(400, "voice_rate looks like +10%")
+                self.controller.set_voice_rate(body["voice_rate"])
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        return {"language": Config.LANGUAGE, "confidence": Config.CONFIDENCE, "voice_rate": Config.VOICE_RATE}
+
+    def _sos(self, method, rest):
+        service = self.controller.sos
+        if service is None:
+            raise ApiError(503, "SOS service is not running")
+        if method == "POST" and not rest:
+            body = self._read_json()
+            message = str(body.get("message") or "")[:500]
+            request_id = body.get("request_id")
+            event, created = self.controller.trigger_sos(
+                "mobile", message, _number(body.get("latitude"), "latitude"),
+                _number(body.get("longitude"), "longitude"),
+                str(request_id)[:64] if request_id else None)
+            return {"created": created, "event": event}
+        if method == "GET" and not rest:
+            return {"events": service.store.list(), "dry_run": service.dry_run}
+        if method == "GET" and len(rest) == 1:
+            event = service.store.get(rest[0])
+            if event is None:
+                raise ApiError(404, "no such alert")
+            return event
+        if method == "POST" and len(rest) == 2 and rest[1] == "cancel":
+            event = service.cancel(rest[0])
+            if event is None:
+                raise ApiError(409, "alert cannot be cancelled")
+            return event
+        raise ApiError(404, "not found")
+
+    def _faces(self, method, rest):
+        directory = Path(Config.FACE_DATABASE_DIR)
+        if method == "GET" and not rest:
+            return {"faces": sorted(p.stem for p in directory.glob("*.npz"))}
+        if method == "DELETE" and len(rest) == 1:
+            if not FACE_ID.fullmatch(rest[0]):
+                raise ApiError(400, "invalid face id")
+            target = directory / f"{rest[0]}.npz"
+            if not target.is_file():
+                raise ApiError(404, "no such person")
+            target.unlink()
+            self.controller.detector.reload_faces()
+            return {"deleted": rest[0]}
+        raise ApiError(404, "not found")
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
+    def do_OPTIONS(self):
+        self._preflight()
+
+
+class ApiServer:
+    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None):
+        self._server = ThreadingHTTPServer(
+            (bind_address(host or Config.API_HOST), Config.API_PORT if port is None else port), Handler)
+        self._server.daemon_threads = True
+        self._server.controller = controller
+        self._server.token = Config.API_TOKEN if token is None else token
+        self._server.pairing = Pairing()
+        # Empty is the secure default: CORS support is a local development opt-in only.
+        self._server.cors_origins = frozenset(
+            Config.API_DEV_CORS_ORIGINS if cors_origins is None else cors_origins)
+        self._thread = None
+
+    @property
+    def port(self):
+        return self._server.server_address[1]
+
+    def start(self):
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True, name="api")
+        self._thread.start()
+        print(f"[API] Listening on {self._server.server_address[0]}:{self.port}")
+
+    def stop(self):
+        self._server.shutdown()
+        self._server.server_close()
