@@ -1,0 +1,32 @@
+{
+  "host_label": "NOT A RASPBERRY PI (Windows AMD64)",
+  "is_raspberry_pi": false,
+  "raspberry_pi_model": null,
+  "platform": "Windows-11-10.0.26300-SP0",
+  "os_pretty_name": null,
+  "kernel": "11",
+  "machine": "AMD64",
+  "processor": "AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD",
+  "cpu_count_logical": 16,
+  "ram_total_gb": 31.62,
+  "python": "3.13.7",
+  "cpu_governor": null,
+  "cpu_max_freq_mhz": null,
+  "arm_clock_mhz": null,
+  "temperature_c": null,
+  "throttled": null,
+  "versions": {
+    "ultralytics": "8.4.84",
+    "torch": "2.12.1+cpu",
+    "torchvision": "0.27.1+cpu",
+    "cv2": "4.13.0",
+    "numpy": "2.5.0",
+    "onnx": "1.23.2",
+    "onnxruntime": "1.30.0",
+    "ncnn": "1.0.20260526",
+    "ai_edge_litert": null,
+    "tflite_runtime": null,
+    "tensorflow": null,
+    "psutil": "7.2.2"
+  }
+}

@@ -1,0 +1,32 @@
+[
+    {
+        "language":  "en",
+        "file":  "en_exit.png",
+        "text":  "EMERGENCY EXIT"
+    },
+    {
+        "language":  "en",
+        "file":  "en_pharmacy.png",
+        "text":  "PHARMACY OPEN"
+    },
+    {
+        "language":  "en",
+        "file":  "en_mixed.png",
+        "text":  "Platform 2 to Cairo"
+    },
+    {
+        "language":  "ar",
+        "file":  "ar_exit.png",
+        "text":  "مخرج طوارئ"
+    },
+    {
+        "language":  "ar",
+        "file":  "ar_pharmacy.png",
+        "text":  "صيدلية مفتوح"
+    },
+    {
+        "language":  "ar",
+        "file":  "ar_street.png",
+        "text":  "شارع النيل"
+    }
+]

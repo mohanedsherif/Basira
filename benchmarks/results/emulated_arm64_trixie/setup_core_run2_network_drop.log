@@ -1,0 +1,1450 @@
+
+##### base packages + Raspberry Pi apt repository  [13:33:38]
+raspberrypi-archive-automatic.gpg
+raspberrypi-archive-automatic.pgp
+raspberrypi-archive-keyring.gpg
+raspberrypi-archive-keyring.pgp
+
+##### copy the release like deploy_pi.sh does  [13:35:38]
+checksums OK
+
+##### setup_pi.sh --edition core  [13:35:41]
+
+== Checking the device (edition: core)
+scripts/deploy/setup_pi.sh: line 57: /proc/device-tree/model: No such file or directory
+Device: unknown
+WARNING: this does not report as a Raspberry Pi
+OS: Debian GNU/Linux 13 (trixie)   Python: Python 3.13.5
+
+== Checking for system PyTorch packages
+None installed.
+
+== Installing system packages
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  espeak-ng-data fontconfig fontconfig-config fonts-dejavu-core
+  fonts-dejavu-mono kmod libabsl20240722 libaom3 libarchive13t64
+  libasound2-data libasound2t64 libass9 libasyncns0 libatomic1
+  libatopology2t64 libavc1394-0 libavcodec61 libavdevice61 libavfilter10
+  libavformat61 libavutil59 libblas3 libbluray2 libboost-filesystem1.83.0
+  libboost-log1.83.0 libboost-thread1.83.0 libbs2b0 libc-bin libc-dev-bin
+  libc6 libc6-dev libcaca0 libcairo-gobject2 libcairo2 libcamera-ipa
+  libcamera0.7 libcdio-cdda2t64 libcdio-paranoia2t64 libcdio19t64
+  libchromaprint1 libcjson1 libcodec2-1.2 libcpuinfo0 libcrypt-dev libdatrie1
+  libdav1d7 libdbus-1-3 libdc1394-25 libdecor-0-0 libdeflate0 libdrm-amdgpu1
+  libdrm-common libdrm2 libdvdnav4 libdvdread8t64 libdw1t64 libedit2
+  libelf1t64 libepoxy0 libespeak-ng1 libexpat1-dev libfarmhash0
+  libfftw3-double3 libfftw3-single3 libflac14 libflite1 libfmt10
+  libfontconfig1 libfreetype6 libfribidi0 libgbm1 libgdk-pixbuf-2.0-0
+  libgdk-pixbuf2.0-common libgfortran5 libgl1-mesa-dri libglvnd0 libglx-mesa0
+  libglx0 libgme0 libgomp1 libgraphite2-3 libgsm1 libharfbuzz0b libhwy1t64
+  libiec61883-0 libimagequant0 libimath-3-1-29t64 libjack-jackd2-0 libjbig0
+  libjpeg62-turbo libjs-jquery libjs-sphinxdoc libjs-underscore libjxl0.11
+  libkmod2 libkms++0 liblapack3 liblcms2-2 liblerc4 liblgpio1 liblilv-0-0
+  libllvm19 liblttng-ust-common1t64 liblttng-ust-ctl5t64 liblttng-ust1t64
+  libmbedcrypto16 libmp3lame0 libmpg123-0t64 libmysofa1 libnorm1t64 libnuma1
+  libogg0 libopenal-data libopenal1 libopenexr-3-1-30 libopenjp2-7
+  libopenmpt0t64 libopus0 libopusfile0 libpango-1.0-0 libpangocairo-1.0-0
+  libpangoft2-1.0-0 libpcaudio0 libpgm-5.3-0t64 libpisp-common libpisp1
+  libpixman-1-0 libplacebo349 libpng16-16t64 libpocketsphinx3 libpopt0
+  libpostproc58 libpulse0 libpython3-dev libpython3.13 libpython3.13-dev
+  librabbitmq4 libraqm0 librav1e0.7 libraw1394-11 librist4 librsvg2-2
+  librubberband2 libsamplerate0 libsdl2-2.0-0 libsensors-config libsensors5
+  libserd-0-0 libsharpyuv0 libshine3 libslang2 libsnappy1v5 libsndfile1
+  libsodium23 libsonic0 libsord-0-0 libsoxr0 libspeex1 libsphinxbase3t64
+  libsratom-0-0 libsrt1.5-gnutls libssh-4 libsvtav1enc2 libswresample5
+  libswscale8 libtensorflow-lite2.20.0 libthai-data libthai0 libtheoradec1
+  libtheoraenc1 libtiff6 libturbojpeg0 libtwolame0 libudfread0 libunibreak6
+  libusb-1.0-0 libva-drm2 libva-x11-2 libva2 libvdpau1 libvidstab1.1
+  libvorbis0a libvorbisenc2 libvorbisfile3 libvpx9 libvulkan1
+  libwayland-client0 libwayland-cursor0 libwayland-egl1 libwayland-server0
+  libwebp7 libwebpdemux2 libwebpmux3 libx11-6 libx11-data libx11-xcb1
+  libx264-164 libx265-215 libxau6 libxcb-dri3-0 libxcb-glx0 libxcb-present0
+  libxcb-randr0 libxcb-render0 libxcb-shape0 libxcb-shm0 libxcb-sync1
+  libxcb-xfixes0 libxcb1 libxcursor1 libxdmcp6 libxext6 libxfixes3 libxi6
+  libxkbcommon0 libxml2 libxmp4 libxrandr2 libxrender1 libxshmfence1 libxss1
+  libxv1 libxvidcore4 libxxf86vm1 libyaml-0-2 libz3-4 libzimg2 libzix-0-0
+  libzmq5 libzvbi-common libzvbi0t64 linux-libc-dev mesa-libgallium
+  ocl-icd-libopencl1 python3-attr python3-av python3-colorzero
+  python3-jsonschema python3-jsonschema-specifications python3-kms++
+  python3-libarchive-c python3-numpy python3-numpy-dev python3-openexr
+  python3-pidng python3-piexif python3-pil python3-pip-whl python3-prctl
+  python3-referencing python3-rpds-py python3-setuptools-whl
+  python3-simplejpeg python3-tqdm python3-videodev2 python3.13-dev
+  python3.13-venv rpcsvc-proto shared-mime-info x11-common xkb-data zlib1g
+  zlib1g-dev
+Suggested packages:
+  dialog lrzip libasound2-plugins libcuda1 libnvcuvid1 libnvidia-encode1
+  libbluray-bdj libc-devtools glibc-doc manpages-dev libdvdcss2 libfftw3-bin
+  libfftw3-dev low-memory-monitor jackd2 liblcms2-utils libportaudio2
+  libsndio7.0 opus-tools pulseaudio libraw1394-doc librsvg2-bin xdg-utils
+  lm-sensors serdi sordi speex opencl-icd python-attr-doc python-gpiozero-doc
+  python-jsonschema-doc gcc gfortran python-numpy-doc python3-pytest
+  python-pip-openexr-doc python-pil-doc openssh-client openssh-server
+  python3-braceexpand sqlite3-doc
+Recommended packages:
+  alsa-ucm-conf alsa-topology-conf libaacs0 manpages manpages-dev awb-nn dbus
+  default-libdecor-0-plugin-1 | libdecor-0-plugin-1 libgdk-pixbuf2.0-bin
+  libglib2.0-data xdg-user-dirs javascript-common pocketsphinx-en-us
+  librsvg2-common libfluidsynth3 timgm6mb-soundfont | sf3-soundfont-gm
+  vdpau-driver-all | vdpau-driver mesa-vulkan-drivers | vulkan-icd
+  python3-spidev python3-fqdn python3-idna python3-isoduration
+  python3-json-pointer python3-rfc3339-validator python3-rfc3986-validator
+  python3-rfc3987 python3-uritemplate python3-webcolors python3-pyqt5
+  python3-opengl python3-olefile
+The following NEW packages will be installed:
+  alsa-utils espeak-ng espeak-ng-data fontconfig fontconfig-config
+  fonts-dejavu-core fonts-dejavu-mono kmod libabsl20240722 libaom3
+  libarchive13t64 libasound2-data libasound2t64 libass9 libasyncns0 libatomic1
+  libatopology2t64 libavc1394-0 libavcodec61 libavdevice61 libavfilter10
+  libavformat61 libavutil59 libblas3 libbluray2 libboost-filesystem1.83.0
+  libboost-log1.83.0 libboost-thread1.83.0 libbs2b0 libc-dev-bin libc6-dev
+  libcaca0 libcairo-gobject2 libcairo2 libcamera-ipa libcamera0.7
+  libcdio-cdda2t64 libcdio-paranoia2t64 libcdio19t64 libchromaprint1 libcjson1
+  libcodec2-1.2 libcpuinfo0 libcrypt-dev libdatrie1 libdav1d7 libdbus-1-3
+  libdc1394-25 libdecor-0-0 libdeflate0 libdrm-amdgpu1 libdrm-common libdrm2
+  libdvdnav4 libdvdread8t64 libdw1t64 libedit2 libelf1t64 libepoxy0
+  libespeak-ng1 libexpat1-dev libfarmhash0 libfftw3-double3 libfftw3-single3
+  libflac14 libflite1 libfmt10 libfontconfig1 libfreetype6 libfribidi0 libgbm1
+  libgdk-pixbuf-2.0-0 libgdk-pixbuf2.0-common libgfortran5 libgl1
+  libgl1-mesa-dri libglib2.0-0t64 libglvnd0 libglx-mesa0 libglx0 libgme0
+  libgomp1 libgraphite2-3 libgsm1 libharfbuzz0b libhwy1t64 libiec61883-0
+  libimagequant0 libimath-3-1-29t64 libjack-jackd2-0 libjbig0 libjpeg62-turbo
+  libjs-jquery libjs-sphinxdoc libjs-underscore libjxl0.11 libkmod2 libkms++0
+  liblapack3 liblcms2-2 liblerc4 liblgpio1 liblilv-0-0 libllvm19
+  liblttng-ust-common1t64 liblttng-ust-ctl5t64 liblttng-ust1t64
+  libmbedcrypto16 libmp3lame0 libmpg123-0t64 libmysofa1 libnorm1t64 libnuma1
+  libogg0 libopenal-data libopenal1 libopenexr-3-1-30 libopenjp2-7
+  libopenmpt0t64 libopus0 libopusfile0 libpango-1.0-0 libpangocairo-1.0-0
+  libpangoft2-1.0-0 libpcaudio0 libpgm-5.3-0t64 libpisp-common libpisp1
+  libpixman-1-0 libplacebo349 libpng16-16t64 libpocketsphinx3 libpopt0
+  libpostproc58 libpulse0 libpython3-dev libpython3.13 libpython3.13-dev
+  librabbitmq4 libraqm0 librav1e0.7 libraw1394-11 librist4 librsvg2-2
+  librubberband2 libsamplerate0 libsdl2-2.0-0 libsdl2-mixer-2.0-0
+  libsensors-config libsensors5 libserd-0-0 libsharpyuv0 libshine3 libslang2
+  libsnappy1v5 libsndfile1 libsodium23 libsonic0 libsord-0-0 libsoxr0
+  libspeex1 libsphinxbase3t64 libsratom-0-0 libsrt1.5-gnutls libssh-4
+  libsvtav1enc2 libswresample5 libswscale8 libtensorflow-lite2.20.0
+  libthai-data libthai0 libtheoradec1 libtheoraenc1 libtiff6 libturbojpeg0
+  libtwolame0 libudfread0 libunibreak6 libusb-1.0-0 libva-drm2 libva-x11-2
+  libva2 libvdpau1 libvidstab1.1 libvorbis0a libvorbisenc2 libvorbisfile3
+  libvpx9 libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1
+  libwayland-server0 libwebp7 libwebpdemux2 libwebpmux3 libx11-6 libx11-data
+  libx11-xcb1 libx264-164 libx265-215 libxau6 libxcb-dri3-0 libxcb-glx0
+  libxcb-present0 libxcb-randr0 libxcb-render0 libxcb-shape0 libxcb-shm0
+  libxcb-sync1 libxcb-xfixes0 libxcb1 libxcursor1 libxdmcp6 libxext6
+  libxfixes3 libxi6 libxkbcommon0 libxml2 libxmp4 libxrandr2 libxrender1
+  libxshmfence1 libxss1 libxv1 libxvidcore4 libxxf86vm1 libyaml-0-2 libz3-4
+  libzimg2 libzix-0-0 libzmq5 libzvbi-common libzvbi0t64 linux-libc-dev
+  mesa-libgallium ocl-icd-libopencl1 python3-attr python3-av python3-colorzero
+  python3-dev python3-gpiozero python3-jsonschema
+  python3-jsonschema-specifications python3-kms++ python3-lgpio
+  python3-libarchive-c python3-libcamera python3-numpy python3-numpy-dev
+  python3-openexr python3-picamera2 python3-pidng python3-piexif python3-pil
+  python3-pip-whl python3-prctl python3-referencing python3-rpds-py
+  python3-setuptools-whl python3-simplejpeg python3-tqdm python3-venv
+  python3-videodev2 python3.13-dev python3.13-venv rpcsvc-proto rsync
+  shared-mime-info sqlite3 x11-common xkb-data zlib1g-dev
+The following packages will be upgraded:
+  libc-bin libc6 zlib1g
+3 upgraded, 273 newly installed, 0 to remove and 3 not upgraded.
+Need to get 182 MB of archives.
+After this operation, 610 MB of additional disk space will be used.
+Get:1 http://deb.debian.org/debian trixie/main arm64 python3-numpy-dev arm64 1:2.2.4+ds-1 [136 kB]
+Get:2 http://deb.debian.org/debian trixie/main arm64 libblas3 arm64 3.12.1-6 [104 kB]
+Get:3 http://archive.raspberrypi.com/debian trixie/main arm64 libc6 arm64 2.41-12+rpt1+deb13u4 [5178 kB]
+Get:4 http://deb.debian.org/debian trixie/main arm64 libgfortran5 arm64 14.2.0-19 [361 kB]
+Get:5 http://deb.debian.org/debian trixie/main arm64 liblapack3 arm64 3.12.1-6 [1820 kB]
+Get:6 http://deb.debian.org/debian trixie/main arm64 python3-numpy arm64 1:2.2.4+ds-1 [3604 kB]
+Get:7 http://deb.debian.org/debian trixie/main arm64 libpopt0 arm64 1.19+dfsg-2 [42.8 kB]
+Get:8 http://deb.debian.org/debian-security trixie-security/main arm64 zlib1g arm64 1:1.3.dfsg+really1.3.1-1+deb13u1 [85.0 kB]
+Get:9 http://deb.debian.org/debian-security trixie-security/main arm64 rsync arm64 3.5.0+ds1-0+deb13u1 [480 kB]
+Get:10 http://deb.debian.org/debian trixie/main arm64 libkmod2 arm64 34.2-2 [59.7 kB]
+Get:11 http://deb.debian.org/debian trixie/main arm64 kmod arm64 34.2-2 [90.3 kB]
+Get:12 http://deb.debian.org/debian trixie/main arm64 libgomp1 arm64 14.2.0-19 [124 kB]
+Get:13 http://archive.raspberrypi.com/debian trixie/main arm64 libc-bin arm64 2.41-12+rpt1+deb13u4 [766 kB]
+Get:14 http://deb.debian.org/debian trixie/main arm64 libfftw3-single3 arm64 3.3.10-2+b1 [517 kB]
+Get:15 http://deb.debian.org/debian trixie/main arm64 libsamplerate0 arm64 0.2.2-4+b2 [945 kB]
+Get:16 http://archive.raspberrypi.com/debian trixie/main arm64 libasound2-data all 1.2.14-1+rpt1+deb13u1 [24.9 kB]
+Get:17 http://archive.raspberrypi.com/debian trixie/main arm64 libasound2t64 arm64 1.2.14-1+rpt1+deb13u1 [460 kB]
+Get:18 http://deb.debian.org/debian trixie/main arm64 libasyncns0 arm64 0.8-6+b5 [11.7 kB]
+Get:19 http://archive.raspberrypi.com/debian trixie/main arm64 libatopology2t64 arm64 1.2.14-1+rpt1+deb13u1 [61.1 kB]
+Get:20 http://archive.raspberrypi.com/debian trixie/main arm64 alsa-utils arm64 1.2.14-1+rpt1 [1417 kB]
+Get:21 http://deb.debian.org/debian trixie/main arm64 libdbus-1-3 arm64 1.16.2-2 [169 kB]
+Get:22 http://deb.debian.org/debian trixie/main arm64 libogg0 arm64 1.3.5-3+b2 [23.6 kB]
+Get:23 http://deb.debian.org/debian trixie/main arm64 libflac14 arm64 1.5.0+ds-2 [180 kB]
+Get:24 http://deb.debian.org/debian trixie/main arm64 libmp3lame0 arm64 3.100-6+b3 [355 kB]
+Get:25 http://archive.raspberrypi.com/debian trixie/main arm64 libpulse0 arm64 17.0+dfsg1-2+rpt1 [336 kB]
+Get:26 http://deb.debian.org/debian trixie/main arm64 libmpg123-0t64 arm64 1.32.10-1+deb13u1 [143 kB]
+Get:27 http://archive.raspberrypi.com/debian trixie/main arm64 libdrm-common all 2.4.134-3~bpo13+1+rpt1 [11.0 kB]
+Get:28 http://archive.raspberrypi.com/debian trixie/main arm64 libdrm2 arm64 2.4.134-3~bpo13+1+rpt1 [48.4 kB]
+Get:29 http://archive.raspberrypi.com/debian trixie/main arm64 libavutil59 arm64 8:7.1.5-0+deb13u1+rpt2 [505 kB]
+Get:30 http://deb.debian.org/debian trixie/main arm64 libopus0 arm64 1.5.2-2 [2813 kB]
+Get:31 http://archive.raspberrypi.com/debian trixie/main arm64 libpixman-1-0 arm64 0.46.4-1+rpt1 [240 kB]
+Get:32 http://archive.raspberrypi.com/debian trixie/main arm64 libcairo2 arm64 1.18.4-1+rpt1 [631 kB]
+Get:33 http://archive.raspberrypi.com/debian trixie/main arm64 libcairo-gobject2 arm64 1.18.4-1+rpt1 [134 kB]
+Get:34 http://archive.raspberrypi.com/debian trixie/main arm64 libswresample5 arm64 8:7.1.5-0+deb13u1+rpt2 [113 kB]
+Get:35 http://deb.debian.org/debian trixie/main arm64 libvorbis0a arm64 1.3.7-3 [83.8 kB]
+Get:36 http://deb.debian.org/debian trixie/main arm64 libvorbisenc2 arm64 1.3.7-3 [75.5 kB]
+Get:37 http://archive.raspberrypi.com/debian trixie/main arm64 libavcodec61 arm64 8:7.1.5-0+deb13u1+rpt2 [7237 kB]
+Get:38 http://deb.debian.org/debian trixie/main arm64 libsndfile1 arm64 1.2.2-2+deb13u1 [186 kB]
+Get:39 http://deb.debian.org/debian trixie/main arm64 libxau6 arm64 1:1.0.11-1 [20.6 kB]
+Get:40 http://deb.debian.org/debian trixie/main arm64 libxdmcp6 arm64 1:1.1.5-1 [27.8 kB]
+Get:41 http://deb.debian.org/debian trixie/main arm64 libxcb1 arm64 1.17.0-2+b1 [143 kB]
+Get:42 http://deb.debian.org/debian trixie/main arm64 libx11-data all 2:1.8.12-1 [343 kB]
+Get:43 http://deb.debian.org/debian trixie/main arm64 libx11-6 arm64 2:1.8.12-1 [795 kB]
+Get:44 http://deb.debian.org/debian trixie/main arm64 libx11-xcb1 arm64 2:1.8.12-1 [247 kB]
+Get:45 http://deb.debian.org/debian trixie/main arm64 libpcaudio0 arm64 1.3-1 [8752 B]
+Get:46 http://deb.debian.org/debian trixie/main arm64 libsonic0 arm64 0.2.0-13+b1 [9740 B]
+Get:47 http://deb.debian.org/debian trixie/main arm64 espeak-ng-data arm64 1.52.0+dfsg-5 [8654 kB]
+Get:48 http://archive.raspberrypi.com/debian trixie/main arm64 libavformat61 arm64 8:7.1.5-0+deb13u1+rpt2 [1475 kB]
+Get:49 http://archive.raspberrypi.com/debian trixie/main arm64 libpostproc58 arm64 8:7.1.5-0+deb13u1+rpt2 [94.3 kB]
+Get:50 http://archive.raspberrypi.com/debian trixie/main arm64 libswscale8 arm64 8:7.1.5-0+deb13u1+rpt2 [269 kB]
+Get:51 http://archive.raspberrypi.com/debian trixie/main arm64 libavfilter10 arm64 8:7.1.5-0+deb13u1+rpt2 [5307 kB]
+Get:52 http://archive.raspberrypi.com/debian trixie/main arm64 libdrm-amdgpu1 arm64 2.4.134-3~bpo13+1+rpt1 [28.3 kB]
+Get:53 http://archive.raspberrypi.com/debian trixie/main arm64 mesa-libgallium arm64 26.2.6-1~bpo13+0~rpt1 [16.7 MB]
+Get:54 http://deb.debian.org/debian trixie/main arm64 libespeak-ng1 arm64 1.52.0+dfsg-5 [189 kB]
+Get:55 http://deb.debian.org/debian trixie/main arm64 espeak-ng arm64 1.52.0+dfsg-5 [2370 kB]
+Get:56 http://deb.debian.org/debian-security trixie-security/main arm64 libpng16-16t64 arm64 1.6.48-1+deb13u6 [275 kB]
+Get:57 http://deb.debian.org/debian trixie/main arm64 libfreetype6 arm64 2.13.3+dfsg-1+deb13u1 [422 kB]
+Get:58 http://deb.debian.org/debian trixie/main arm64 fonts-dejavu-mono all 2.37-8 [489 kB]
+Get:59 http://deb.debian.org/debian trixie/main arm64 fonts-dejavu-core all 2.37-8 [840 kB]
+Get:60 http://deb.debian.org/debian trixie/main arm64 fontconfig-config arm64 2.15.0-2.3 [318 kB]
+Get:61 http://deb.debian.org/debian trixie/main arm64 libfontconfig1 arm64 2.15.0-2.3 [387 kB]
+Get:62 http://deb.debian.org/debian trixie/main arm64 fontconfig arm64 2.15.0-2.3 [463 kB]
+Get:63 http://deb.debian.org/debian trixie/main arm64 libabsl20240722 arm64 20240722.0-4 [452 kB]
+Get:64 http://deb.debian.org/debian trixie/main arm64 libaom3 arm64 3.12.1-1+deb13u1 [1671 kB]
+Get:65 http://deb.debian.org/debian trixie/main arm64 libxml2 arm64 2.12.7+dfsg+really2.9.14-2.1+deb13u3 [631 kB]
+Get:66 http://deb.debian.org/debian trixie/main arm64 libarchive13t64 arm64 3.7.4-4+deb13u1 [324 kB]
+Get:67 http://archive.raspberrypi.com/debian trixie/main arm64 libwayland-server0 arm64 1.24.0-2~bpo13+1~rpt1 [42.4 kB]
+Get:68 http://archive.raspberrypi.com/debian trixie/main arm64 libgbm1 arm64 26.2.6-1~bpo13+0~rpt1 [65.3 kB]
+Get:69 http://archive.raspberrypi.com/debian trixie/main arm64 libgl1-mesa-dri arm64 26.2.6-1~bpo13+0~rpt1 [53.4 kB]
+Get:70 http://archive.raspberrypi.com/debian trixie/main arm64 libglx-mesa0 arm64 26.2.6-1~bpo13+0~rpt1 [152 kB]
+Get:71 http://archive.raspberrypi.com/debian trixie/main arm64 libwayland-client0 arm64 1.24.0-2~bpo13+1~rpt1 [33.5 kB]
+Get:72 http://deb.debian.org/debian trixie/main arm64 libfribidi0 arm64 1.0.16-1 [26.5 kB]
+Get:73 http://deb.debian.org/debian trixie/main arm64 libatomic1 arm64 14.2.0-19 [10.1 kB]
+Get:74 http://archive.raspberrypi.com/debian trixie/main arm64 libwayland-cursor0 arm64 1.24.0-2~bpo13+1~rpt1 [13.9 kB]
+Get:75 http://archive.raspberrypi.com/debian trixie/main arm64 libwayland-egl1 arm64 1.24.0-2~bpo13+1~rpt1 [6772 B]
+Get:76 http://archive.raspberrypi.com/debian trixie/main arm64 libxkbcommon0 arm64 1.13.1-1~bpo13+1+rpt1 [175 kB]
+Get:77 http://archive.raspberrypi.com/debian trixie/main arm64 libavdevice61 arm64 8:7.1.5-0+deb13u1+rpt2 [151 kB]
+Get:78 http://archive.raspberrypi.com/debian trixie/main arm64 libc-dev-bin arm64 2.41-12+rpt1+deb13u4 [63.4 kB]
+Get:79 http://archive.raspberrypi.com/debian trixie/main arm64 linux-libc-dev all 1:6.18.60-1+rpt1 [2412 kB]
+Get:80 http://deb.debian.org/debian trixie/main arm64 libglib2.0-0t64 arm64 2.84.4-3~deb13u5 [1429 kB]
+Ign:80 http://deb.debian.org/debian trixie/main arm64 libglib2.0-0t64 arm64 2.84.4-3~deb13u5
+Ign:79 http://archive.raspberrypi.com/debian trixie/main arm64 linux-libc-dev all 1:6.18.60-1+rpt1
+Ign:81 http://archive.raspberrypi.com/debian trixie/main arm64 libc6-dev arm64 2.41-12+rpt1+deb13u4
+Ign:82 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp-common all 1.7.0-1
+Ign:83 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp1 arm64 1.7.0-1
+Ign:84 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera0.7 arm64 0.7.2+rpt20261009-1
+Ign:85 http://archive.raspberrypi.com/debian trixie/main arm64 libtensorflow-lite2.20.0 arm64 2.20.0-1+rpt1
+Ign:86 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera-ipa arm64 0.7.2+rpt20261009-1
+Ign:87 http://archive.raspberrypi.com/debian trixie/main arm64 libkms++0 arm64 0~git20250807.1813ada-1
+Ign:88 http://archive.raspberrypi.com/debian trixie/main arm64 liblgpio1 arm64 0.2.2-1~rpt1+trixie
+Ign:89 http://archive.raspberrypi.com/debian trixie/main arm64 python3-gpiozero all 2.0.1-0+rpt1+trixie
+Ign:90 http://archive.raspberrypi.com/debian trixie/main arm64 python3-kms++ arm64 0~git20250807.1813ada-1
+Ign:90 http://archive.raspberrypi.com/debian trixie/main arm64 python3-kms++ arm64 0~git20250807.1813ada-1
+Ign:89 http://archive.raspberrypi.com/debian trixie/main arm64 python3-gpiozero all 2.0.1-0+rpt1+trixie
+Ign:88 http://archive.raspberrypi.com/debian trixie/main arm64 liblgpio1 arm64 0.2.2-1~rpt1+trixie
+Ign:87 http://archive.raspberrypi.com/debian trixie/main arm64 libkms++0 arm64 0~git20250807.1813ada-1
+Ign:86 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera-ipa arm64 0.7.2+rpt20261009-1
+Ign:85 http://archive.raspberrypi.com/debian trixie/main arm64 libtensorflow-lite2.20.0 arm64 2.20.0-1+rpt1
+Ign:84 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera0.7 arm64 0.7.2+rpt20261009-1
+Ign:83 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp1 arm64 1.7.0-1
+Ign:82 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp-common all 1.7.0-1
+Ign:81 http://archive.raspberrypi.com/debian trixie/main arm64 libc6-dev arm64 2.41-12+rpt1+deb13u4
+Ign:79 http://archive.raspberrypi.com/debian trixie/main arm64 linux-libc-dev all 1:6.18.60-1+rpt1
+Ign:79 http://archive.raspberrypi.com/debian trixie/main arm64 linux-libc-dev all 1:6.18.60-1+rpt1
+Ign:81 http://archive.raspberrypi.com/debian trixie/main arm64 libc6-dev arm64 2.41-12+rpt1+deb13u4
+Ign:82 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp-common all 1.7.0-1
+Ign:83 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp1 arm64 1.7.0-1
+Ign:84 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera0.7 arm64 0.7.2+rpt20261009-1
+Ign:85 http://archive.raspberrypi.com/debian trixie/main arm64 libtensorflow-lite2.20.0 arm64 2.20.0-1+rpt1
+Ign:86 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera-ipa arm64 0.7.2+rpt20261009-1
+Ign:87 http://archive.raspberrypi.com/debian trixie/main arm64 libkms++0 arm64 0~git20250807.1813ada-1
+Ign:88 http://archive.raspberrypi.com/debian trixie/main arm64 liblgpio1 arm64 0.2.2-1~rpt1+trixie
+Ign:89 http://archive.raspberrypi.com/debian trixie/main arm64 python3-gpiozero all 2.0.1-0+rpt1+trixie
+Ign:90 http://archive.raspberrypi.com/debian trixie/main arm64 python3-kms++ arm64 0~git20250807.1813ada-1
+Ign:91 http://deb.debian.org/debian trixie/main arm64 libgraphite2-3 arm64 1.3.14-2+deb13u1
+Ign:92 http://deb.debian.org/debian trixie/main arm64 libharfbuzz0b arm64 10.2.0-1+deb13u1
+Ign:93 http://deb.debian.org/debian trixie/main arm64 libunibreak6 arm64 6.1-3
+Ign:94 http://deb.debian.org/debian trixie/main arm64 libass9 arm64 1:0.17.3-1+deb13u1
+Ign:95 http://deb.debian.org/debian trixie/main arm64 libraw1394-11 arm64 2.1.2-2+b2
+Ign:96 http://deb.debian.org/debian trixie/main arm64 libavc1394-0 arm64 0.5.4-5+b2
+Ign:97 http://deb.debian.org/debian trixie/main arm64 libva2 arm64 2.22.0-3
+Ign:98 http://deb.debian.org/debian trixie/main arm64 libva-drm2 arm64 2.22.0-3
+Ign:99 http://deb.debian.org/debian trixie/main arm64 libxcb-dri3-0 arm64 1.17.0-2+b1
+Ign:100 http://deb.debian.org/debian trixie/main arm64 libxext6 arm64 2:1.3.4-1+b3
+Ign:80 http://deb.debian.org/debian trixie/main arm64 libglib2.0-0t64 arm64 2.84.4-3~deb13u5
+Ign:80 http://deb.debian.org/debian trixie/main arm64 libglib2.0-0t64 arm64 2.84.4-3~deb13u5
+Ign:100 http://deb.debian.org/debian trixie/main arm64 libxext6 arm64 2:1.3.4-1+b3
+Ign:99 http://deb.debian.org/debian trixie/main arm64 libxcb-dri3-0 arm64 1.17.0-2+b1
+Ign:98 http://deb.debian.org/debian trixie/main arm64 libva-drm2 arm64 2.22.0-3
+Ign:97 http://deb.debian.org/debian trixie/main arm64 libva2 arm64 2.22.0-3
+Ign:96 http://deb.debian.org/debian trixie/main arm64 libavc1394-0 arm64 0.5.4-5+b2
+Ign:95 http://deb.debian.org/debian trixie/main arm64 libraw1394-11 arm64 2.1.2-2+b2
+Ign:94 http://deb.debian.org/debian trixie/main arm64 libass9 arm64 1:0.17.3-1+deb13u1
+Ign:93 http://deb.debian.org/debian trixie/main arm64 libunibreak6 arm64 6.1-3
+Ign:92 http://deb.debian.org/debian trixie/main arm64 libharfbuzz0b arm64 10.2.0-1+deb13u1
+Ign:91 http://deb.debian.org/debian trixie/main arm64 libgraphite2-3 arm64 1.3.14-2+deb13u1
+Err:90 http://archive.raspberrypi.com/debian trixie/main arm64 python3-kms++ arm64 0~git20250807.1813ada-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:89 http://archive.raspberrypi.com/debian trixie/main arm64 python3-gpiozero all 2.0.1-0+rpt1+trixie
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:88 http://archive.raspberrypi.com/debian trixie/main arm64 liblgpio1 arm64 0.2.2-1~rpt1+trixie
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:87 http://archive.raspberrypi.com/debian trixie/main arm64 libkms++0 arm64 0~git20250807.1813ada-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:86 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera-ipa arm64 0.7.2+rpt20261009-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:85 http://archive.raspberrypi.com/debian trixie/main arm64 libtensorflow-lite2.20.0 arm64 2.20.0-1+rpt1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:84 http://archive.raspberrypi.com/debian trixie/main arm64 libcamera0.7 arm64 0.7.2+rpt20261009-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:83 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp1 arm64 1.7.0-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:82 http://archive.raspberrypi.com/debian trixie/main arm64 libpisp-common all 1.7.0-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:81 http://archive.raspberrypi.com/debian trixie/main arm64 libc6-dev arm64 2.41-12+rpt1+deb13u4
+  Could not connect to archive.raspberrypi.com:80 (176.126.243.3). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (93.93.135.118). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (176.126.240.86). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (176.126.243.5). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (93.93.135.141). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (46.235.231.151). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (93.93.135.117). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (46.235.231.111). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (46.235.231.145). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (176.126.240.84). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (176.126.243.6). - connect (111: Connection refused) Could not connect to archive.raspberrypi.com:80 (176.126.240.167). - connect (111: Connection refused) [IP: 176.126.243.3 80]
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:79 http://archive.raspberrypi.com/debian trixie/main arm64 linux-libc-dev all 1:6.18.60-1+rpt1
+  Error reading from server. Remote end closed connection [IP: 176.126.243.3 80]
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Ign:101 http://archive.raspberrypi.com/debian trixie/main arm64 python3-lgpio arm64 0.2.2-1~rpt1+trixie
+Ign:102 http://archive.raspberrypi.com/debian trixie/main arm64 python3-libcamera arm64 0.7.2+rpt20261009-1
+Ign:103 http://archive.raspberrypi.com/debian trixie/main arm64 python3-openexr arm64 1.3.10-1
+Ign:104 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pidng arm64 4.0.9+git20260513.b096d0b-1
+Ign:105 http://archive.raspberrypi.com/debian trixie/main arm64 python3-simplejpeg arm64 1.8.1-1+trixie
+Ign:106 http://archive.raspberrypi.com/debian trixie/main arm64 python3-videodev2 all 0.0.4-1
+Ign:107 http://archive.raspberrypi.com/debian trixie/main arm64 python3-picamera2 all 0.3.38-1
+Ign:108 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pip-whl all 25.1.1+dfsg-1+rpt1
+Ign:108 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pip-whl all 25.1.1+dfsg-1+rpt1
+Ign:107 http://archive.raspberrypi.com/debian trixie/main arm64 python3-picamera2 all 0.3.38-1
+Ign:106 http://archive.raspberrypi.com/debian trixie/main arm64 python3-videodev2 all 0.0.4-1
+Ign:105 http://archive.raspberrypi.com/debian trixie/main arm64 python3-simplejpeg arm64 1.8.1-1+trixie
+Ign:104 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pidng arm64 4.0.9+git20260513.b096d0b-1
+Ign:103 http://archive.raspberrypi.com/debian trixie/main arm64 python3-openexr arm64 1.3.10-1
+Ign:102 http://archive.raspberrypi.com/debian trixie/main arm64 python3-libcamera arm64 0.7.2+rpt20261009-1
+Ign:101 http://archive.raspberrypi.com/debian trixie/main arm64 python3-lgpio arm64 0.2.2-1~rpt1+trixie
+Ign:101 http://archive.raspberrypi.com/debian trixie/main arm64 python3-lgpio arm64 0.2.2-1~rpt1+trixie
+Ign:102 http://archive.raspberrypi.com/debian trixie/main arm64 python3-libcamera arm64 0.7.2+rpt20261009-1
+Ign:103 http://archive.raspberrypi.com/debian trixie/main arm64 python3-openexr arm64 1.3.10-1
+Ign:104 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pidng arm64 4.0.9+git20260513.b096d0b-1
+Ign:105 http://archive.raspberrypi.com/debian trixie/main arm64 python3-simplejpeg arm64 1.8.1-1+trixie
+Ign:106 http://archive.raspberrypi.com/debian trixie/main arm64 python3-videodev2 all 0.0.4-1
+Ign:107 http://archive.raspberrypi.com/debian trixie/main arm64 python3-picamera2 all 0.3.38-1
+Ign:108 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pip-whl all 25.1.1+dfsg-1+rpt1
+Err:80 http://deb.debian.org/debian trixie/main arm64 libglib2.0-0t64 arm64 2.84.4-3~deb13u5
+  Error reading from server. Remote end closed connection [IP: 146.75.54.132 80]
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:91 http://deb.debian.org/debian trixie/main arm64 libgraphite2-3 arm64 1.3.14-2+deb13u1
+Ign:92 http://deb.debian.org/debian trixie/main arm64 libharfbuzz0b arm64 10.2.0-1+deb13u1
+Ign:93 http://deb.debian.org/debian trixie/main arm64 libunibreak6 arm64 6.1-3
+Ign:94 http://deb.debian.org/debian trixie/main arm64 libass9 arm64 1:0.17.3-1+deb13u1
+Ign:95 http://deb.debian.org/debian trixie/main arm64 libraw1394-11 arm64 2.1.2-2+b2
+Ign:96 http://deb.debian.org/debian trixie/main arm64 libavc1394-0 arm64 0.5.4-5+b2
+Ign:97 http://deb.debian.org/debian trixie/main arm64 libva2 arm64 2.22.0-3
+Ign:98 http://deb.debian.org/debian trixie/main arm64 libva-drm2 arm64 2.22.0-3
+Ign:99 http://deb.debian.org/debian trixie/main arm64 libxcb-dri3-0 arm64 1.17.0-2+b1
+Ign:100 http://deb.debian.org/debian trixie/main arm64 libxext6 arm64 2:1.3.4-1+b3
+Ign:109 http://deb.debian.org/debian trixie/main arm64 libxfixes3 arm64 1:6.0.0-2+b4
+Err:108 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pip-whl all 25.1.1+dfsg-1+rpt1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:107 http://archive.raspberrypi.com/debian trixie/main arm64 python3-picamera2 all 0.3.38-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:106 http://archive.raspberrypi.com/debian trixie/main arm64 python3-videodev2 all 0.0.4-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:105 http://archive.raspberrypi.com/debian trixie/main arm64 python3-simplejpeg arm64 1.8.1-1+trixie
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:104 http://archive.raspberrypi.com/debian trixie/main arm64 python3-pidng arm64 4.0.9+git20260513.b096d0b-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:103 http://archive.raspberrypi.com/debian trixie/main arm64 python3-openexr arm64 1.3.10-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:102 http://archive.raspberrypi.com/debian trixie/main arm64 python3-libcamera arm64 0.7.2+rpt20261009-1
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:101 http://archive.raspberrypi.com/debian trixie/main arm64 python3-lgpio arm64 0.2.2-1~rpt1+trixie
+  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+Err:100 http://deb.debian.org/debian trixie/main arm64 libxext6 arm64 2:1.3.4-1+b3
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:99 http://deb.debian.org/debian trixie/main arm64 libxcb-dri3-0 arm64 1.17.0-2+b1
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:98 http://deb.debian.org/debian trixie/main arm64 libva-drm2 arm64 2.22.0-3
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:97 http://deb.debian.org/debian trixie/main arm64 libva2 arm64 2.22.0-3
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:96 http://deb.debian.org/debian trixie/main arm64 libavc1394-0 arm64 0.5.4-5+b2
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:95 http://deb.debian.org/debian trixie/main arm64 libraw1394-11 arm64 2.1.2-2+b2
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:94 http://deb.debian.org/debian trixie/main arm64 libass9 arm64 1:0.17.3-1+deb13u1
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:93 http://deb.debian.org/debian trixie/main arm64 libunibreak6 arm64 6.1-3
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:92 http://deb.debian.org/debian trixie/main arm64 libharfbuzz0b arm64 10.2.0-1+deb13u1
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:91 http://deb.debian.org/debian trixie/main arm64 libgraphite2-3 arm64 1.3.14-2+deb13u1
+  Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:109 http://deb.debian.org/debian trixie/main arm64 libxfixes3 arm64 1:6.0.0-2+b4
+Ign:110 http://deb.debian.org/debian trixie/main arm64 libva-x11-2 arm64 2.22.0-3
+Ign:111 http://deb.debian.org/debian trixie/main arm64 libvdpau1 arm64 1.5-3+b1
+Ign:112 http://deb.debian.org/debian trixie/main arm64 ocl-icd-libopencl1 arm64 2.3.3-1
+Ign:113 http://deb.debian.org/debian trixie/main arm64 libxcb-render0 arm64 1.17.0-2+b1
+Ign:114 http://deb.debian.org/debian trixie/main arm64 libxcb-shm0 arm64 1.17.0-2+b1
+Ign:115 http://deb.debian.org/debian trixie/main arm64 libxrender1 arm64 1:0.9.12-1
+Ign:116 http://deb.debian.org/debian trixie/main arm64 libcodec2-1.2 arm64 1.2.0-3
+Ign:117 http://deb.debian.org/debian trixie/main arm64 libdav1d7 arm64 1.5.1-1
+Ign:118 http://deb.debian.org/debian trixie/main arm64 libgsm1 arm64 1.0.22-1+b2
+Ign:119 http://deb.debian.org/debian trixie/main arm64 libhwy1t64 arm64 1.2.0-2+b2
+Ign:109 http://deb.debian.org/debian trixie/main arm64 libxfixes3 arm64 1:6.0.0-2+b4
+Ign:119 http://deb.debian.org/debian trixie/main arm64 libhwy1t64 arm64 1.2.0-2+b2
+Ign:118 http://deb.debian.org/debian trixie/main arm64 libgsm1 arm64 1.0.22-1+b2
+Ign:117 http://deb.debian.org/debian trixie/main arm64 libdav1d7 arm64 1.5.1-1
+Ign:116 http://deb.debian.org/debian trixie/main arm64 libcodec2-1.2 arm64 1.2.0-3
+Ign:115 http://deb.debian.org/debian trixie/main arm64 libxrender1 arm64 1:0.9.12-1
+Ign:114 http://deb.debian.org/debian trixie/main arm64 libxcb-shm0 arm64 1.17.0-2+b1
+Ign:113 http://deb.debian.org/debian trixie/main arm64 libxcb-render0 arm64 1.17.0-2+b1
+Ign:112 http://deb.debian.org/debian trixie/main arm64 ocl-icd-libopencl1 arm64 2.3.3-1
+Ign:111 http://deb.debian.org/debian trixie/main arm64 libvdpau1 arm64 1.5-3+b1
+Ign:110 http://deb.debian.org/debian trixie/main arm64 libva-x11-2 arm64 2.22.0-3
+Err:109 http://deb.debian.org/debian trixie/main arm64 libxfixes3 arm64 1:6.0.0-2+b4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:110 http://deb.debian.org/debian trixie/main arm64 libva-x11-2 arm64 2.22.0-3
+Ign:111 http://deb.debian.org/debian trixie/main arm64 libvdpau1 arm64 1.5-3+b1
+Ign:112 http://deb.debian.org/debian trixie/main arm64 ocl-icd-libopencl1 arm64 2.3.3-1
+Ign:113 http://deb.debian.org/debian trixie/main arm64 libxcb-render0 arm64 1.17.0-2+b1
+Ign:114 http://deb.debian.org/debian trixie/main arm64 libxcb-shm0 arm64 1.17.0-2+b1
+Ign:115 http://deb.debian.org/debian trixie/main arm64 libxrender1 arm64 1:0.9.12-1
+Ign:116 http://deb.debian.org/debian trixie/main arm64 libcodec2-1.2 arm64 1.2.0-3
+Ign:117 http://deb.debian.org/debian trixie/main arm64 libdav1d7 arm64 1.5.1-1
+Ign:118 http://deb.debian.org/debian trixie/main arm64 libgsm1 arm64 1.0.22-1+b2
+Ign:119 http://deb.debian.org/debian trixie/main arm64 libhwy1t64 arm64 1.2.0-2+b2
+Ign:120 http://deb.debian.org/debian trixie/main arm64 liblcms2-2 arm64 2.16-2+deb13u2
+Err:119 http://deb.debian.org/debian trixie/main arm64 libhwy1t64 arm64 1.2.0-2+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:118 http://deb.debian.org/debian trixie/main arm64 libgsm1 arm64 1.0.22-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:117 http://deb.debian.org/debian trixie/main arm64 libdav1d7 arm64 1.5.1-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:116 http://deb.debian.org/debian trixie/main arm64 libcodec2-1.2 arm64 1.2.0-3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:115 http://deb.debian.org/debian trixie/main arm64 libxrender1 arm64 1:0.9.12-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:114 http://deb.debian.org/debian trixie/main arm64 libxcb-shm0 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:113 http://deb.debian.org/debian trixie/main arm64 libxcb-render0 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:112 http://deb.debian.org/debian trixie/main arm64 ocl-icd-libopencl1 arm64 2.3.3-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:111 http://deb.debian.org/debian trixie/main arm64 libvdpau1 arm64 1.5-3+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:110 http://deb.debian.org/debian trixie/main arm64 libva-x11-2 arm64 2.22.0-3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:120 http://deb.debian.org/debian trixie/main arm64 liblcms2-2 arm64 2.16-2+deb13u2
+Ign:121 http://deb.debian.org/debian-security trixie-security/main arm64 libjxl0.11 arm64 0.11.2-0.1~deb13u3
+Ign:122 http://deb.debian.org/debian trixie/main arm64 libopenjp2-7 arm64 2.5.3-2.1~deb13u2
+Ign:123 http://deb.debian.org/debian trixie/main arm64 librav1e0.7 arm64 0.7.1-9+b2
+Ign:124 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf2.0-common all 2.42.12+dfsg-4+deb13u1
+Ign:125 http://deb.debian.org/debian trixie/main arm64 shared-mime-info arm64 2.4-5+b2
+Ign:126 http://deb.debian.org/debian trixie/main arm64 libjpeg62-turbo arm64 1:2.1.5-4
+Ign:127 http://deb.debian.org/debian trixie/main arm64 libdeflate0 arm64 1.23-2
+Ign:128 http://deb.debian.org/debian trixie/main arm64 libjbig0 arm64 2.1-6.1+b2
+Ign:129 http://deb.debian.org/debian trixie/main arm64 liblerc4 arm64 4.0.0+ds-5
+Ign:130 http://deb.debian.org/debian trixie/main arm64 libsharpyuv0 arm64 1.5.0-0.1
+Ign:120 http://deb.debian.org/debian trixie/main arm64 liblcms2-2 arm64 2.16-2+deb13u2
+Ign:130 http://deb.debian.org/debian trixie/main arm64 libsharpyuv0 arm64 1.5.0-0.1
+Ign:129 http://deb.debian.org/debian trixie/main arm64 liblerc4 arm64 4.0.0+ds-5
+Ign:128 http://deb.debian.org/debian trixie/main arm64 libjbig0 arm64 2.1-6.1+b2
+Ign:127 http://deb.debian.org/debian trixie/main arm64 libdeflate0 arm64 1.23-2
+Ign:126 http://deb.debian.org/debian trixie/main arm64 libjpeg62-turbo arm64 1:2.1.5-4
+Ign:125 http://deb.debian.org/debian trixie/main arm64 shared-mime-info arm64 2.4-5+b2
+Ign:124 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf2.0-common all 2.42.12+dfsg-4+deb13u1
+Ign:123 http://deb.debian.org/debian trixie/main arm64 librav1e0.7 arm64 0.7.1-9+b2
+Ign:122 http://deb.debian.org/debian trixie/main arm64 libopenjp2-7 arm64 2.5.3-2.1~deb13u2
+Ign:121 http://deb.debian.org/debian-security trixie-security/main arm64 libjxl0.11 arm64 0.11.2-0.1~deb13u3
+Ign:120 http://deb.debian.org/debian trixie/main arm64 liblcms2-2 arm64 2.16-2+deb13u2
+Ign:121 http://deb.debian.org/debian-security trixie-security/main arm64 libjxl0.11 arm64 0.11.2-0.1~deb13u3
+Ign:122 http://deb.debian.org/debian trixie/main arm64 libopenjp2-7 arm64 2.5.3-2.1~deb13u2
+Ign:123 http://deb.debian.org/debian trixie/main arm64 librav1e0.7 arm64 0.7.1-9+b2
+Ign:124 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf2.0-common all 2.42.12+dfsg-4+deb13u1
+Ign:125 http://deb.debian.org/debian trixie/main arm64 shared-mime-info arm64 2.4-5+b2
+Ign:126 http://deb.debian.org/debian trixie/main arm64 libjpeg62-turbo arm64 1:2.1.5-4
+Ign:127 http://deb.debian.org/debian trixie/main arm64 libdeflate0 arm64 1.23-2
+Ign:128 http://deb.debian.org/debian trixie/main arm64 libjbig0 arm64 2.1-6.1+b2
+Ign:129 http://deb.debian.org/debian trixie/main arm64 liblerc4 arm64 4.0.0+ds-5
+Ign:130 http://deb.debian.org/debian trixie/main arm64 libsharpyuv0 arm64 1.5.0-0.1
+Err:120 http://deb.debian.org/debian trixie/main arm64 liblcms2-2 arm64 2.16-2+deb13u2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:130 http://deb.debian.org/debian trixie/main arm64 libsharpyuv0 arm64 1.5.0-0.1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:129 http://deb.debian.org/debian trixie/main arm64 liblerc4 arm64 4.0.0+ds-5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:128 http://deb.debian.org/debian trixie/main arm64 libjbig0 arm64 2.1-6.1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:127 http://deb.debian.org/debian trixie/main arm64 libdeflate0 arm64 1.23-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:126 http://deb.debian.org/debian trixie/main arm64 libjpeg62-turbo arm64 1:2.1.5-4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:125 http://deb.debian.org/debian trixie/main arm64 shared-mime-info arm64 2.4-5+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:124 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf2.0-common all 2.42.12+dfsg-4+deb13u1
+Err:123 http://deb.debian.org/debian trixie/main arm64 librav1e0.7 arm64 0.7.1-9+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:122 http://deb.debian.org/debian trixie/main arm64 libopenjp2-7 arm64 2.5.3-2.1~deb13u2
+Err:121 http://deb.debian.org/debian-security trixie-security/main arm64 libjxl0.11 arm64 0.11.2-0.1~deb13u3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:131 http://deb.debian.org/debian trixie/main arm64 libwebp7 arm64 1.5.0-0.1
+Ign:132 http://deb.debian.org/debian trixie/main arm64 libtiff6 arm64 4.7.0-3+deb13u3
+Ign:133 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf-2.0-0 arm64 2.42.12+dfsg-4+deb13u1
+Ign:134 http://deb.debian.org/debian trixie/main arm64 libthai-data all 0.1.29-2
+Ign:135 http://deb.debian.org/debian trixie/main arm64 libdatrie1 arm64 0.2.13-3+b1
+Ign:136 http://deb.debian.org/debian trixie/main arm64 libthai0 arm64 0.1.29-2+b1
+Ign:137 http://deb.debian.org/debian trixie/main arm64 libpango-1.0-0 arm64 1.56.3-1
+Err:124 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf2.0-common all 2.42.12+dfsg-4+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:138 http://deb.debian.org/debian trixie/main arm64 libpangoft2-1.0-0 arm64 1.56.3-1
+Err:122 http://deb.debian.org/debian trixie/main arm64 libopenjp2-7 arm64 2.5.3-2.1~deb13u2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:139 http://deb.debian.org/debian trixie/main arm64 libpangocairo-1.0-0 arm64 1.56.3-1
+Ign:139 http://deb.debian.org/debian trixie/main arm64 libpangocairo-1.0-0 arm64 1.56.3-1
+Ign:138 http://deb.debian.org/debian trixie/main arm64 libpangoft2-1.0-0 arm64 1.56.3-1
+Ign:137 http://deb.debian.org/debian trixie/main arm64 libpango-1.0-0 arm64 1.56.3-1
+Ign:136 http://deb.debian.org/debian trixie/main arm64 libthai0 arm64 0.1.29-2+b1
+Ign:135 http://deb.debian.org/debian trixie/main arm64 libdatrie1 arm64 0.2.13-3+b1
+Ign:134 http://deb.debian.org/debian trixie/main arm64 libthai-data all 0.1.29-2
+Ign:133 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf-2.0-0 arm64 2.42.12+dfsg-4+deb13u1
+Ign:132 http://deb.debian.org/debian trixie/main arm64 libtiff6 arm64 4.7.0-3+deb13u3
+Ign:131 http://deb.debian.org/debian trixie/main arm64 libwebp7 arm64 1.5.0-0.1
+Ign:140 http://deb.debian.org/debian-security trixie-security/main arm64 librsvg2-2 arm64 2.60.0+dfsg-1+deb13u1
+Ign:141 http://deb.debian.org/debian trixie/main arm64 libshine3 arm64 3.1.1-2+b2
+Ign:131 http://deb.debian.org/debian trixie/main arm64 libwebp7 arm64 1.5.0-0.1
+Ign:132 http://deb.debian.org/debian trixie/main arm64 libtiff6 arm64 4.7.0-3+deb13u3
+Ign:133 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf-2.0-0 arm64 2.42.12+dfsg-4+deb13u1
+Ign:134 http://deb.debian.org/debian trixie/main arm64 libthai-data all 0.1.29-2
+Ign:135 http://deb.debian.org/debian trixie/main arm64 libdatrie1 arm64 0.2.13-3+b1
+Ign:136 http://deb.debian.org/debian trixie/main arm64 libthai0 arm64 0.1.29-2+b1
+Ign:137 http://deb.debian.org/debian trixie/main arm64 libpango-1.0-0 arm64 1.56.3-1
+Ign:138 http://deb.debian.org/debian trixie/main arm64 libpangoft2-1.0-0 arm64 1.56.3-1
+Ign:139 http://deb.debian.org/debian trixie/main arm64 libpangocairo-1.0-0 arm64 1.56.3-1
+Ign:141 http://deb.debian.org/debian trixie/main arm64 libshine3 arm64 3.1.1-2+b2
+Ign:140 http://deb.debian.org/debian-security trixie-security/main arm64 librsvg2-2 arm64 2.60.0+dfsg-1+deb13u1
+Err:139 http://deb.debian.org/debian trixie/main arm64 libpangocairo-1.0-0 arm64 1.56.3-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:138 http://deb.debian.org/debian trixie/main arm64 libpangoft2-1.0-0 arm64 1.56.3-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:137 http://deb.debian.org/debian trixie/main arm64 libpango-1.0-0 arm64 1.56.3-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:136 http://deb.debian.org/debian trixie/main arm64 libthai0 arm64 0.1.29-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:135 http://deb.debian.org/debian trixie/main arm64 libdatrie1 arm64 0.2.13-3+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:134 http://deb.debian.org/debian trixie/main arm64 libthai-data all 0.1.29-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:133 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf-2.0-0 arm64 2.42.12+dfsg-4+deb13u1
+Ign:132 http://deb.debian.org/debian trixie/main arm64 libtiff6 arm64 4.7.0-3+deb13u3
+Err:131 http://deb.debian.org/debian trixie/main arm64 libwebp7 arm64 1.5.0-0.1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:140 http://deb.debian.org/debian-security trixie-security/main arm64 librsvg2-2 arm64 2.60.0+dfsg-1+deb13u1
+Ign:141 http://deb.debian.org/debian trixie/main arm64 libshine3 arm64 3.1.1-2+b2
+Ign:142 http://deb.debian.org/debian trixie/main arm64 libsnappy1v5 arm64 1.2.2-1
+Ign:143 http://deb.debian.org/debian trixie/main arm64 libspeex1 arm64 1.2.1-3
+Ign:144 http://deb.debian.org/debian trixie/main arm64 libsvtav1enc2 arm64 2.3.0+dfsg-1
+Ign:145 http://deb.debian.org/debian trixie/main arm64 libsoxr0 arm64 0.1.3-4+b2
+Ign:146 http://deb.debian.org/debian trixie/main arm64 libtheoradec1 arm64 1.2.0~alpha1+dfsg-6
+Ign:147 http://deb.debian.org/debian trixie/main arm64 libtheoraenc1 arm64 1.2.0~alpha1+dfsg-6
+Err:133 http://deb.debian.org/debian trixie/main arm64 libgdk-pixbuf-2.0-0 arm64 2.42.12+dfsg-4+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:132 http://deb.debian.org/debian trixie/main arm64 libtiff6 arm64 4.7.0-3+deb13u3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:148 http://deb.debian.org/debian trixie/main arm64 libtwolame0 arm64 0.4.0-2+b2
+Err:141 http://deb.debian.org/debian trixie/main arm64 libshine3 arm64 3.1.1-2+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:140 http://deb.debian.org/debian-security trixie-security/main arm64 librsvg2-2 arm64 2.60.0+dfsg-1+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:148 http://deb.debian.org/debian trixie/main arm64 libtwolame0 arm64 0.4.0-2+b2
+Ign:147 http://deb.debian.org/debian trixie/main arm64 libtheoraenc1 arm64 1.2.0~alpha1+dfsg-6
+Ign:146 http://deb.debian.org/debian trixie/main arm64 libtheoradec1 arm64 1.2.0~alpha1+dfsg-6
+Ign:145 http://deb.debian.org/debian trixie/main arm64 libsoxr0 arm64 0.1.3-4+b2
+Ign:144 http://deb.debian.org/debian trixie/main arm64 libsvtav1enc2 arm64 2.3.0+dfsg-1
+Ign:143 http://deb.debian.org/debian trixie/main arm64 libspeex1 arm64 1.2.1-3
+Ign:142 http://deb.debian.org/debian trixie/main arm64 libsnappy1v5 arm64 1.2.2-1
+Ign:149 http://deb.debian.org/debian trixie/main arm64 libvpx9 arm64 1.15.0-2.1+deb13u1
+Ign:150 http://deb.debian.org/debian trixie/main arm64 libwebpmux3 arm64 1.5.0-0.1
+Ign:151 http://deb.debian.org/debian trixie/main arm64 libx264-164 arm64 2:0.164.3108+git31e19f9-2+b1
+Ign:152 http://deb.debian.org/debian trixie/main arm64 libnuma1 arm64 2.0.19-1
+Ign:142 http://deb.debian.org/debian trixie/main arm64 libsnappy1v5 arm64 1.2.2-1
+Ign:143 http://deb.debian.org/debian trixie/main arm64 libspeex1 arm64 1.2.1-3
+Ign:144 http://deb.debian.org/debian trixie/main arm64 libsvtav1enc2 arm64 2.3.0+dfsg-1
+Ign:145 http://deb.debian.org/debian trixie/main arm64 libsoxr0 arm64 0.1.3-4+b2
+Ign:146 http://deb.debian.org/debian trixie/main arm64 libtheoradec1 arm64 1.2.0~alpha1+dfsg-6
+Ign:147 http://deb.debian.org/debian trixie/main arm64 libtheoraenc1 arm64 1.2.0~alpha1+dfsg-6
+Ign:148 http://deb.debian.org/debian trixie/main arm64 libtwolame0 arm64 0.4.0-2+b2
+Ign:152 http://deb.debian.org/debian trixie/main arm64 libnuma1 arm64 2.0.19-1
+Ign:151 http://deb.debian.org/debian trixie/main arm64 libx264-164 arm64 2:0.164.3108+git31e19f9-2+b1
+Ign:150 http://deb.debian.org/debian trixie/main arm64 libwebpmux3 arm64 1.5.0-0.1
+Ign:149 http://deb.debian.org/debian trixie/main arm64 libvpx9 arm64 1.15.0-2.1+deb13u1
+Err:148 http://deb.debian.org/debian trixie/main arm64 libtwolame0 arm64 0.4.0-2+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:147 http://deb.debian.org/debian trixie/main arm64 libtheoraenc1 arm64 1.2.0~alpha1+dfsg-6
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:146 http://deb.debian.org/debian trixie/main arm64 libtheoradec1 arm64 1.2.0~alpha1+dfsg-6
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:145 http://deb.debian.org/debian trixie/main arm64 libsoxr0 arm64 0.1.3-4+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:144 http://deb.debian.org/debian trixie/main arm64 libsvtav1enc2 arm64 2.3.0+dfsg-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:143 http://deb.debian.org/debian trixie/main arm64 libspeex1 arm64 1.2.1-3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:142 http://deb.debian.org/debian trixie/main arm64 libsnappy1v5 arm64 1.2.2-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:149 http://deb.debian.org/debian trixie/main arm64 libvpx9 arm64 1.15.0-2.1+deb13u1
+Ign:150 http://deb.debian.org/debian trixie/main arm64 libwebpmux3 arm64 1.5.0-0.1
+Ign:151 http://deb.debian.org/debian trixie/main arm64 libx264-164 arm64 2:0.164.3108+git31e19f9-2+b1
+Ign:152 http://deb.debian.org/debian trixie/main arm64 libnuma1 arm64 2.0.19-1
+Ign:153 http://deb.debian.org/debian trixie/main arm64 libx265-215 arm64 4.1-2
+Ign:154 http://deb.debian.org/debian trixie/main arm64 libxvidcore4 arm64 2:1.3.7-1+b2
+Ign:155 http://deb.debian.org/debian trixie/main arm64 libzvbi-common all 0.2.44-1
+Ign:156 http://deb.debian.org/debian trixie/main arm64 libzvbi0t64 arm64 0.2.44-1
+Ign:157 http://deb.debian.org/debian trixie/main arm64 libudfread0 arm64 1.1.2-1+b2
+Ign:158 http://deb.debian.org/debian trixie/main arm64 libbluray2 arm64 1:1.3.4-1+b2
+Ign:159 http://deb.debian.org/debian trixie/main arm64 libchromaprint1 arm64 1.5.1-7
+Err:152 http://deb.debian.org/debian trixie/main arm64 libnuma1 arm64 2.0.19-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:151 http://deb.debian.org/debian trixie/main arm64 libx264-164 arm64 2:0.164.3108+git31e19f9-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:150 http://deb.debian.org/debian trixie/main arm64 libwebpmux3 arm64 1.5.0-0.1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:149 http://deb.debian.org/debian trixie/main arm64 libvpx9 arm64 1.15.0-2.1+deb13u1
+Ign:159 http://deb.debian.org/debian trixie/main arm64 libchromaprint1 arm64 1.5.1-7
+Ign:158 http://deb.debian.org/debian trixie/main arm64 libbluray2 arm64 1:1.3.4-1+b2
+Ign:157 http://deb.debian.org/debian trixie/main arm64 libudfread0 arm64 1.1.2-1+b2
+Ign:156 http://deb.debian.org/debian trixie/main arm64 libzvbi0t64 arm64 0.2.44-1
+Ign:155 http://deb.debian.org/debian trixie/main arm64 libzvbi-common all 0.2.44-1
+Ign:154 http://deb.debian.org/debian trixie/main arm64 libxvidcore4 arm64 2:1.3.7-1+b2
+Ign:153 http://deb.debian.org/debian trixie/main arm64 libx265-215 arm64 4.1-2
+Ign:160 http://deb.debian.org/debian trixie/main arm64 libdvdread8t64 arm64 6.1.3-2
+Ign:161 http://deb.debian.org/debian trixie/main arm64 libdvdnav4 arm64 6.1.1-3+b1
+Ign:162 http://deb.debian.org/debian trixie/main arm64 libgme0 arm64 0.6.3-7+b2
+Err:149 http://deb.debian.org/debian trixie/main arm64 libvpx9 arm64 1.15.0-2.1+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:153 http://deb.debian.org/debian trixie/main arm64 libx265-215 arm64 4.1-2
+Ign:154 http://deb.debian.org/debian trixie/main arm64 libxvidcore4 arm64 2:1.3.7-1+b2
+Ign:155 http://deb.debian.org/debian trixie/main arm64 libzvbi-common all 0.2.44-1
+Ign:156 http://deb.debian.org/debian trixie/main arm64 libzvbi0t64 arm64 0.2.44-1
+Ign:157 http://deb.debian.org/debian trixie/main arm64 libudfread0 arm64 1.1.2-1+b2
+Ign:158 http://deb.debian.org/debian trixie/main arm64 libbluray2 arm64 1:1.3.4-1+b2
+Ign:159 http://deb.debian.org/debian trixie/main arm64 libchromaprint1 arm64 1.5.1-7
+Ign:162 http://deb.debian.org/debian trixie/main arm64 libgme0 arm64 0.6.3-7+b2
+Ign:161 http://deb.debian.org/debian trixie/main arm64 libdvdnav4 arm64 6.1.1-3+b1
+Ign:160 http://deb.debian.org/debian trixie/main arm64 libdvdread8t64 arm64 6.1.3-2
+Ign:163 http://deb.debian.org/debian trixie/main arm64 libvorbisfile3 arm64 1.3.7-3
+Err:159 http://deb.debian.org/debian trixie/main arm64 libchromaprint1 arm64 1.5.1-7
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:158 http://deb.debian.org/debian trixie/main arm64 libbluray2 arm64 1:1.3.4-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:157 http://deb.debian.org/debian trixie/main arm64 libudfread0 arm64 1.1.2-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:156 http://deb.debian.org/debian trixie/main arm64 libzvbi0t64 arm64 0.2.44-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:155 http://deb.debian.org/debian trixie/main arm64 libzvbi-common all 0.2.44-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:154 http://deb.debian.org/debian trixie/main arm64 libxvidcore4 arm64 2:1.3.7-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:153 http://deb.debian.org/debian trixie/main arm64 libx265-215 arm64 4.1-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:160 http://deb.debian.org/debian trixie/main arm64 libdvdread8t64 arm64 6.1.3-2
+Ign:161 http://deb.debian.org/debian trixie/main arm64 libdvdnav4 arm64 6.1.1-3+b1
+Ign:162 http://deb.debian.org/debian trixie/main arm64 libgme0 arm64 0.6.3-7+b2
+Ign:163 http://deb.debian.org/debian trixie/main arm64 libvorbisfile3 arm64 1.3.7-3
+Ign:164 http://deb.debian.org/debian trixie/main arm64 libopenmpt0t64 arm64 0.7.13-1+b1
+Ign:165 http://deb.debian.org/debian trixie/main arm64 librabbitmq4 arm64 0.15.0-1+deb13u2
+Ign:166 http://deb.debian.org/debian trixie/main arm64 libcjson1 arm64 1.7.18-3.1+deb13u1
+Ign:167 http://deb.debian.org/debian trixie/main arm64 libmbedcrypto16 arm64 3.6.6-0.1~deb13u1
+Ign:168 http://deb.debian.org/debian trixie/main arm64 librist4 arm64 0.2.11+dfsg-1
+Ign:169 http://deb.debian.org/debian trixie/main arm64 libsrt1.5-gnutls arm64 1.5.4-1+deb13u1
+Ign:170 http://deb.debian.org/debian trixie/main arm64 libssh-4 arm64 0.11.5-0+deb13u1
+Err:162 http://deb.debian.org/debian trixie/main arm64 libgme0 arm64 0.6.3-7+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:161 http://deb.debian.org/debian trixie/main arm64 libdvdnav4 arm64 6.1.1-3+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:160 http://deb.debian.org/debian trixie/main arm64 libdvdread8t64 arm64 6.1.3-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:163 http://deb.debian.org/debian trixie/main arm64 libvorbisfile3 arm64 1.3.7-3
+Ign:170 http://deb.debian.org/debian trixie/main arm64 libssh-4 arm64 0.11.5-0+deb13u1
+Ign:169 http://deb.debian.org/debian trixie/main arm64 libsrt1.5-gnutls arm64 1.5.4-1+deb13u1
+Ign:168 http://deb.debian.org/debian trixie/main arm64 librist4 arm64 0.2.11+dfsg-1
+Ign:167 http://deb.debian.org/debian trixie/main arm64 libmbedcrypto16 arm64 3.6.6-0.1~deb13u1
+Ign:166 http://deb.debian.org/debian trixie/main arm64 libcjson1 arm64 1.7.18-3.1+deb13u1
+Ign:165 http://deb.debian.org/debian trixie/main arm64 librabbitmq4 arm64 0.15.0-1+deb13u2
+Ign:164 http://deb.debian.org/debian trixie/main arm64 libopenmpt0t64 arm64 0.7.13-1+b1
+Ign:171 http://deb.debian.org/debian trixie/main arm64 libnorm1t64 arm64 1.5.9+dfsg-3.1+b2
+Ign:172 http://deb.debian.org/debian trixie/main arm64 libpgm-5.3-0t64 arm64 5.3.128~dfsg-2.1+b1
+Ign:173 http://deb.debian.org/debian trixie/main arm64 libsodium23 arm64 1.0.18-1+deb13u1
+Err:163 http://deb.debian.org/debian trixie/main arm64 libvorbisfile3 arm64 1.3.7-3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:164 http://deb.debian.org/debian trixie/main arm64 libopenmpt0t64 arm64 0.7.13-1+b1
+Ign:165 http://deb.debian.org/debian trixie/main arm64 librabbitmq4 arm64 0.15.0-1+deb13u2
+Ign:166 http://deb.debian.org/debian trixie/main arm64 libcjson1 arm64 1.7.18-3.1+deb13u1
+Ign:167 http://deb.debian.org/debian trixie/main arm64 libmbedcrypto16 arm64 3.6.6-0.1~deb13u1
+Ign:168 http://deb.debian.org/debian trixie/main arm64 librist4 arm64 0.2.11+dfsg-1
+Ign:169 http://deb.debian.org/debian trixie/main arm64 libsrt1.5-gnutls arm64 1.5.4-1+deb13u1
+Ign:170 http://deb.debian.org/debian trixie/main arm64 libssh-4 arm64 0.11.5-0+deb13u1
+Ign:173 http://deb.debian.org/debian trixie/main arm64 libsodium23 arm64 1.0.18-1+deb13u1
+Ign:172 http://deb.debian.org/debian trixie/main arm64 libpgm-5.3-0t64 arm64 5.3.128~dfsg-2.1+b1
+Ign:171 http://deb.debian.org/debian trixie/main arm64 libnorm1t64 arm64 1.5.9+dfsg-3.1+b2
+Ign:174 http://deb.debian.org/debian trixie/main arm64 libzmq5 arm64 4.3.5-1+b3
+Ign:170 http://deb.debian.org/debian trixie/main arm64 libssh-4 arm64 0.11.5-0+deb13u1
+Ign:169 http://deb.debian.org/debian trixie/main arm64 libsrt1.5-gnutls arm64 1.5.4-1+deb13u1
+Err:168 http://deb.debian.org/debian trixie/main arm64 librist4 arm64 0.2.11+dfsg-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:167 http://deb.debian.org/debian trixie/main arm64 libmbedcrypto16 arm64 3.6.6-0.1~deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:166 http://deb.debian.org/debian trixie/main arm64 libcjson1 arm64 1.7.18-3.1+deb13u1
+Ign:165 http://deb.debian.org/debian trixie/main arm64 librabbitmq4 arm64 0.15.0-1+deb13u2
+Err:164 http://deb.debian.org/debian trixie/main arm64 libopenmpt0t64 arm64 0.7.13-1+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:171 http://deb.debian.org/debian trixie/main arm64 libnorm1t64 arm64 1.5.9+dfsg-3.1+b2
+Ign:172 http://deb.debian.org/debian trixie/main arm64 libpgm-5.3-0t64 arm64 5.3.128~dfsg-2.1+b1
+Ign:173 http://deb.debian.org/debian trixie/main arm64 libsodium23 arm64 1.0.18-1+deb13u1
+Ign:174 http://deb.debian.org/debian trixie/main arm64 libzmq5 arm64 4.3.5-1+b3
+Err:170 http://deb.debian.org/debian trixie/main arm64 libssh-4 arm64 0.11.5-0+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:169 http://deb.debian.org/debian trixie/main arm64 libsrt1.5-gnutls arm64 1.5.4-1+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:175 http://deb.debian.org/debian trixie/main arm64 libbs2b0 arm64 3.1.0+dfsg-8+b1
+Ign:176 http://deb.debian.org/debian trixie/main arm64 libflite1 arm64 2.2-7
+Err:166 http://deb.debian.org/debian trixie/main arm64 libcjson1 arm64 1.7.18-3.1+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:165 http://deb.debian.org/debian trixie/main arm64 librabbitmq4 arm64 0.15.0-1+deb13u2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:177 http://deb.debian.org/debian trixie/main arm64 libserd-0-0 arm64 0.32.4-1
+Ign:173 http://deb.debian.org/debian trixie/main arm64 libsodium23 arm64 1.0.18-1+deb13u1
+Err:172 http://deb.debian.org/debian trixie/main arm64 libpgm-5.3-0t64 arm64 5.3.128~dfsg-2.1+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:171 http://deb.debian.org/debian trixie/main arm64 libnorm1t64 arm64 1.5.9+dfsg-3.1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:174 http://deb.debian.org/debian trixie/main arm64 libzmq5 arm64 4.3.5-1+b3
+Ign:177 http://deb.debian.org/debian trixie/main arm64 libserd-0-0 arm64 0.32.4-1
+Ign:176 http://deb.debian.org/debian trixie/main arm64 libflite1 arm64 2.2-7
+Ign:175 http://deb.debian.org/debian trixie/main arm64 libbs2b0 arm64 3.1.0+dfsg-8+b1
+Ign:178 http://deb.debian.org/debian trixie/main arm64 libzix-0-0 arm64 0.6.2-1
+Ign:179 http://deb.debian.org/debian trixie/main arm64 libsord-0-0 arm64 0.16.18-1
+Ign:180 http://deb.debian.org/debian trixie/main arm64 libsratom-0-0 arm64 0.6.18-1
+Ign:181 http://deb.debian.org/debian trixie/main arm64 liblilv-0-0 arm64 0.24.26-1
+Err:173 http://deb.debian.org/debian trixie/main arm64 libsodium23 arm64 1.0.18-1+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:182 http://deb.debian.org/debian trixie/main arm64 libmysofa1 arm64 1.3.3+dfsg-1
+Ign:183 http://deb.debian.org/debian trixie/main arm64 libvulkan1 arm64 1.4.309.0-1
+Err:174 http://deb.debian.org/debian trixie/main arm64 libzmq5 arm64 4.3.5-1+b3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:175 http://deb.debian.org/debian trixie/main arm64 libbs2b0 arm64 3.1.0+dfsg-8+b1
+Ign:176 http://deb.debian.org/debian trixie/main arm64 libflite1 arm64 2.2-7
+Ign:177 http://deb.debian.org/debian trixie/main arm64 libserd-0-0 arm64 0.32.4-1
+Ign:183 http://deb.debian.org/debian trixie/main arm64 libvulkan1 arm64 1.4.309.0-1
+Ign:182 http://deb.debian.org/debian trixie/main arm64 libmysofa1 arm64 1.3.3+dfsg-1
+Ign:181 http://deb.debian.org/debian trixie/main arm64 liblilv-0-0 arm64 0.24.26-1
+Ign:180 http://deb.debian.org/debian trixie/main arm64 libsratom-0-0 arm64 0.6.18-1
+Ign:179 http://deb.debian.org/debian trixie/main arm64 libsord-0-0 arm64 0.16.18-1
+Ign:178 http://deb.debian.org/debian trixie/main arm64 libzix-0-0 arm64 0.6.2-1
+Ign:184 http://deb.debian.org/debian trixie/main arm64 libplacebo349 arm64 7.349.0-3
+Ign:185 http://deb.debian.org/debian trixie/main arm64 libsphinxbase3t64 arm64 0.8+5prealpha+1-21+b1
+Err:177 http://deb.debian.org/debian trixie/main arm64 libserd-0-0 arm64 0.32.4-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:176 http://deb.debian.org/debian trixie/main arm64 libflite1 arm64 2.2-7
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:175 http://deb.debian.org/debian trixie/main arm64 libbs2b0 arm64 3.1.0+dfsg-8+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:178 http://deb.debian.org/debian trixie/main arm64 libzix-0-0 arm64 0.6.2-1
+Ign:179 http://deb.debian.org/debian trixie/main arm64 libsord-0-0 arm64 0.16.18-1
+Ign:180 http://deb.debian.org/debian trixie/main arm64 libsratom-0-0 arm64 0.6.18-1
+Ign:181 http://deb.debian.org/debian trixie/main arm64 liblilv-0-0 arm64 0.24.26-1
+Ign:182 http://deb.debian.org/debian trixie/main arm64 libmysofa1 arm64 1.3.3+dfsg-1
+Ign:183 http://deb.debian.org/debian trixie/main arm64 libvulkan1 arm64 1.4.309.0-1
+Ign:185 http://deb.debian.org/debian trixie/main arm64 libsphinxbase3t64 arm64 0.8+5prealpha+1-21+b1
+Ign:184 http://deb.debian.org/debian trixie/main arm64 libplacebo349 arm64 7.349.0-3
+Ign:186 http://deb.debian.org/debian trixie/main arm64 libpocketsphinx3 arm64 0.8+5prealpha+1-15+b4
+Ign:187 http://deb.debian.org/debian trixie/main arm64 libfftw3-double3 arm64 3.3.10-2+b1
+Ign:188 http://deb.debian.org/debian trixie/main arm64 librubberband2 arm64 3.3.0+dfsg-2+b3
+Err:183 http://deb.debian.org/debian trixie/main arm64 libvulkan1 arm64 1.4.309.0-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:182 http://deb.debian.org/debian trixie/main arm64 libmysofa1 arm64 1.3.3+dfsg-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:181 http://deb.debian.org/debian trixie/main arm64 liblilv-0-0 arm64 0.24.26-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:180 http://deb.debian.org/debian trixie/main arm64 libsratom-0-0 arm64 0.6.18-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:179 http://deb.debian.org/debian trixie/main arm64 libsord-0-0 arm64 0.16.18-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:178 http://deb.debian.org/debian trixie/main arm64 libzix-0-0 arm64 0.6.2-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:184 http://deb.debian.org/debian trixie/main arm64 libplacebo349 arm64 7.349.0-3
+Ign:185 http://deb.debian.org/debian trixie/main arm64 libsphinxbase3t64 arm64 0.8+5prealpha+1-21+b1
+Ign:188 http://deb.debian.org/debian trixie/main arm64 librubberband2 arm64 3.3.0+dfsg-2+b3
+Ign:187 http://deb.debian.org/debian trixie/main arm64 libfftw3-double3 arm64 3.3.10-2+b1
+Ign:186 http://deb.debian.org/debian trixie/main arm64 libpocketsphinx3 arm64 0.8+5prealpha+1-15+b4
+Ign:189 http://deb.debian.org/debian trixie/main arm64 libvidstab1.1 arm64 1.1.0-2+b2
+Ign:190 http://deb.debian.org/debian trixie/main arm64 libzimg2 arm64 3.0.5+ds1-1+b2
+Ign:191 http://deb.debian.org/debian trixie/main arm64 libslang2 arm64 2.3.3-5+b2
+Ign:192 http://deb.debian.org/debian trixie/main arm64 libcaca0 arm64 0.99.beta20-5+deb13u1
+Ign:193 http://deb.debian.org/debian trixie/main arm64 libcdio19t64 arm64 2.2.0-4.1~deb13u1
+Ign:194 http://deb.debian.org/debian trixie/main arm64 libcdio-cdda2t64 arm64 10.2+2.0.2-1+b1
+Err:185 http://deb.debian.org/debian trixie/main arm64 libsphinxbase3t64 arm64 0.8+5prealpha+1-21+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:184 http://deb.debian.org/debian trixie/main arm64 libplacebo349 arm64 7.349.0-3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:186 http://deb.debian.org/debian trixie/main arm64 libpocketsphinx3 arm64 0.8+5prealpha+1-15+b4
+Ign:187 http://deb.debian.org/debian trixie/main arm64 libfftw3-double3 arm64 3.3.10-2+b1
+Ign:188 http://deb.debian.org/debian trixie/main arm64 librubberband2 arm64 3.3.0+dfsg-2+b3
+Ign:194 http://deb.debian.org/debian trixie/main arm64 libcdio-cdda2t64 arm64 10.2+2.0.2-1+b1
+Ign:193 http://deb.debian.org/debian trixie/main arm64 libcdio19t64 arm64 2.2.0-4.1~deb13u1
+Ign:192 http://deb.debian.org/debian trixie/main arm64 libcaca0 arm64 0.99.beta20-5+deb13u1
+Ign:191 http://deb.debian.org/debian trixie/main arm64 libslang2 arm64 2.3.3-5+b2
+Ign:190 http://deb.debian.org/debian trixie/main arm64 libzimg2 arm64 3.0.5+ds1-1+b2
+Ign:189 http://deb.debian.org/debian trixie/main arm64 libvidstab1.1 arm64 1.1.0-2+b2
+Ign:195 http://deb.debian.org/debian trixie/main arm64 libcdio-paranoia2t64 arm64 10.2+2.0.2-1+b1
+Ign:196 http://deb.debian.org/debian trixie/main arm64 libusb-1.0-0 arm64 2:1.0.28-1
+Err:188 http://deb.debian.org/debian trixie/main arm64 librubberband2 arm64 3.3.0+dfsg-2+b3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:187 http://deb.debian.org/debian trixie/main arm64 libfftw3-double3 arm64 3.3.10-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:186 http://deb.debian.org/debian trixie/main arm64 libpocketsphinx3 arm64 0.8+5prealpha+1-15+b4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:189 http://deb.debian.org/debian trixie/main arm64 libvidstab1.1 arm64 1.1.0-2+b2
+Ign:190 http://deb.debian.org/debian trixie/main arm64 libzimg2 arm64 3.0.5+ds1-1+b2
+Ign:191 http://deb.debian.org/debian trixie/main arm64 libslang2 arm64 2.3.3-5+b2
+Ign:192 http://deb.debian.org/debian trixie/main arm64 libcaca0 arm64 0.99.beta20-5+deb13u1
+Ign:193 http://deb.debian.org/debian trixie/main arm64 libcdio19t64 arm64 2.2.0-4.1~deb13u1
+Ign:194 http://deb.debian.org/debian trixie/main arm64 libcdio-cdda2t64 arm64 10.2+2.0.2-1+b1
+Ign:196 http://deb.debian.org/debian trixie/main arm64 libusb-1.0-0 arm64 2:1.0.28-1
+Ign:195 http://deb.debian.org/debian trixie/main arm64 libcdio-paranoia2t64 arm64 10.2+2.0.2-1+b1
+Ign:197 http://deb.debian.org/debian trixie/main arm64 libdc1394-25 arm64 2.2.6-5
+Ign:198 http://deb.debian.org/debian trixie/main arm64 libepoxy0 arm64 1.5.10-2
+Ign:199 http://deb.debian.org/debian trixie/main arm64 libglvnd0 arm64 1.7.0-1+b2
+Err:194 http://deb.debian.org/debian trixie/main arm64 libcdio-cdda2t64 arm64 10.2+2.0.2-1+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:193 http://deb.debian.org/debian trixie/main arm64 libcdio19t64 arm64 2.2.0-4.1~deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:192 http://deb.debian.org/debian trixie/main arm64 libcaca0 arm64 0.99.beta20-5+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:191 http://deb.debian.org/debian trixie/main arm64 libslang2 arm64 2.3.3-5+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:190 http://deb.debian.org/debian trixie/main arm64 libzimg2 arm64 3.0.5+ds1-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:189 http://deb.debian.org/debian trixie/main arm64 libvidstab1.1 arm64 1.1.0-2+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:195 http://deb.debian.org/debian trixie/main arm64 libcdio-paranoia2t64 arm64 10.2+2.0.2-1+b1
+Ign:196 http://deb.debian.org/debian trixie/main arm64 libusb-1.0-0 arm64 2:1.0.28-1
+Ign:199 http://deb.debian.org/debian trixie/main arm64 libglvnd0 arm64 1.7.0-1+b2
+Ign:198 http://deb.debian.org/debian trixie/main arm64 libepoxy0 arm64 1.5.10-2
+Ign:197 http://deb.debian.org/debian trixie/main arm64 libdc1394-25 arm64 2.2.6-5
+Ign:200 http://deb.debian.org/debian trixie/main arm64 libelf1t64 arm64 0.192-4
+Ign:201 http://deb.debian.org/debian trixie/main arm64 libedit2 arm64 3.1-20250104-1
+Ign:202 http://deb.debian.org/debian trixie/main arm64 libz3-4 arm64 4.13.3-1
+Ign:203 http://deb.debian.org/debian trixie/main arm64 libllvm19 arm64 1:19.1.7-3+b1
+Ign:204 http://deb.debian.org/debian trixie/main arm64 libsensors-config all 1:3.6.2-2
+Ign:205 http://deb.debian.org/debian trixie/main arm64 libsensors5 arm64 1:3.6.2-2
+Err:196 http://deb.debian.org/debian trixie/main arm64 libusb-1.0-0 arm64 2:1.0.28-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:195 http://deb.debian.org/debian trixie/main arm64 libcdio-paranoia2t64 arm64 10.2+2.0.2-1+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:197 http://deb.debian.org/debian trixie/main arm64 libdc1394-25 arm64 2.2.6-5
+Ign:198 http://deb.debian.org/debian trixie/main arm64 libepoxy0 arm64 1.5.10-2
+Ign:199 http://deb.debian.org/debian trixie/main arm64 libglvnd0 arm64 1.7.0-1+b2
+Ign:205 http://deb.debian.org/debian trixie/main arm64 libsensors5 arm64 1:3.6.2-2
+Ign:204 http://deb.debian.org/debian trixie/main arm64 libsensors-config all 1:3.6.2-2
+Ign:203 http://deb.debian.org/debian trixie/main arm64 libllvm19 arm64 1:19.1.7-3+b1
+Ign:202 http://deb.debian.org/debian trixie/main arm64 libz3-4 arm64 4.13.3-1
+Ign:201 http://deb.debian.org/debian trixie/main arm64 libedit2 arm64 3.1-20250104-1
+Ign:200 http://deb.debian.org/debian trixie/main arm64 libelf1t64 arm64 0.192-4
+Ign:206 http://deb.debian.org/debian trixie/main arm64 libxcb-present0 arm64 1.17.0-2+b1
+Ign:207 http://deb.debian.org/debian trixie/main arm64 libxcb-randr0 arm64 1.17.0-2+b1
+Err:199 http://deb.debian.org/debian trixie/main arm64 libglvnd0 arm64 1.7.0-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:198 http://deb.debian.org/debian trixie/main arm64 libepoxy0 arm64 1.5.10-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:197 http://deb.debian.org/debian trixie/main arm64 libdc1394-25 arm64 2.2.6-5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:200 http://deb.debian.org/debian trixie/main arm64 libelf1t64 arm64 0.192-4
+Ign:201 http://deb.debian.org/debian trixie/main arm64 libedit2 arm64 3.1-20250104-1
+Ign:202 http://deb.debian.org/debian trixie/main arm64 libz3-4 arm64 4.13.3-1
+Ign:203 http://deb.debian.org/debian trixie/main arm64 libllvm19 arm64 1:19.1.7-3+b1
+Ign:204 http://deb.debian.org/debian trixie/main arm64 libsensors-config all 1:3.6.2-2
+Ign:205 http://deb.debian.org/debian trixie/main arm64 libsensors5 arm64 1:3.6.2-2
+Ign:207 http://deb.debian.org/debian trixie/main arm64 libxcb-randr0 arm64 1.17.0-2+b1
+Ign:206 http://deb.debian.org/debian trixie/main arm64 libxcb-present0 arm64 1.17.0-2+b1
+Ign:208 http://deb.debian.org/debian trixie/main arm64 libxcb-sync1 arm64 1.17.0-2+b1
+Ign:209 http://deb.debian.org/debian trixie/main arm64 libxcb-xfixes0 arm64 1.17.0-2+b1
+Ign:210 http://deb.debian.org/debian trixie/main arm64 libxshmfence1 arm64 1.3.3-1
+Err:205 http://deb.debian.org/debian trixie/main arm64 libsensors5 arm64 1:3.6.2-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:204 http://deb.debian.org/debian trixie/main arm64 libsensors-config all 1:3.6.2-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:203 http://deb.debian.org/debian trixie/main arm64 libllvm19 arm64 1:19.1.7-3+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:202 http://deb.debian.org/debian trixie/main arm64 libz3-4 arm64 4.13.3-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:201 http://deb.debian.org/debian trixie/main arm64 libedit2 arm64 3.1-20250104-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:200 http://deb.debian.org/debian trixie/main arm64 libelf1t64 arm64 0.192-4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:206 http://deb.debian.org/debian trixie/main arm64 libxcb-present0 arm64 1.17.0-2+b1
+Ign:207 http://deb.debian.org/debian trixie/main arm64 libxcb-randr0 arm64 1.17.0-2+b1
+Ign:210 http://deb.debian.org/debian trixie/main arm64 libxshmfence1 arm64 1.3.3-1
+Ign:209 http://deb.debian.org/debian trixie/main arm64 libxcb-xfixes0 arm64 1.17.0-2+b1
+Ign:208 http://deb.debian.org/debian trixie/main arm64 libxcb-sync1 arm64 1.17.0-2+b1
+Ign:211 http://deb.debian.org/debian trixie/main arm64 libxcb-glx0 arm64 1.17.0-2+b1
+Ign:212 http://deb.debian.org/debian trixie/main arm64 libxxf86vm1 arm64 1:1.1.4-1+b4
+Ign:213 http://deb.debian.org/debian trixie/main arm64 libglx0 arm64 1.7.0-1+b2
+Ign:214 http://deb.debian.org/debian trixie/main arm64 libgl1 arm64 1.7.0-1+b2
+Ign:215 http://deb.debian.org/debian trixie/main arm64 libiec61883-0 arm64 1.2.0-7
+Ign:216 http://deb.debian.org/debian trixie/main arm64 libjack-jackd2-0 arm64 1.9.22~dfsg-4
+Err:207 http://deb.debian.org/debian trixie/main arm64 libxcb-randr0 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:206 http://deb.debian.org/debian trixie/main arm64 libxcb-present0 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:208 http://deb.debian.org/debian trixie/main arm64 libxcb-sync1 arm64 1.17.0-2+b1
+Ign:209 http://deb.debian.org/debian trixie/main arm64 libxcb-xfixes0 arm64 1.17.0-2+b1
+Ign:210 http://deb.debian.org/debian trixie/main arm64 libxshmfence1 arm64 1.3.3-1
+Ign:216 http://deb.debian.org/debian trixie/main arm64 libjack-jackd2-0 arm64 1.9.22~dfsg-4
+Ign:215 http://deb.debian.org/debian trixie/main arm64 libiec61883-0 arm64 1.2.0-7
+Ign:214 http://deb.debian.org/debian trixie/main arm64 libgl1 arm64 1.7.0-1+b2
+Ign:213 http://deb.debian.org/debian trixie/main arm64 libglx0 arm64 1.7.0-1+b2
+Ign:212 http://deb.debian.org/debian trixie/main arm64 libxxf86vm1 arm64 1:1.1.4-1+b4
+Ign:211 http://deb.debian.org/debian trixie/main arm64 libxcb-glx0 arm64 1.17.0-2+b1
+Ign:217 http://deb.debian.org/debian trixie/main arm64 libopenal-data all 1:1.24.2-1
+Ign:218 http://deb.debian.org/debian trixie/main arm64 libopenal1 arm64 1:1.24.2-1
+Err:210 http://deb.debian.org/debian trixie/main arm64 libxshmfence1 arm64 1.3.3-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:209 http://deb.debian.org/debian trixie/main arm64 libxcb-xfixes0 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:208 http://deb.debian.org/debian trixie/main arm64 libxcb-sync1 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:211 http://deb.debian.org/debian trixie/main arm64 libxcb-glx0 arm64 1.17.0-2+b1
+Ign:212 http://deb.debian.org/debian trixie/main arm64 libxxf86vm1 arm64 1:1.1.4-1+b4
+Ign:213 http://deb.debian.org/debian trixie/main arm64 libglx0 arm64 1.7.0-1+b2
+Ign:214 http://deb.debian.org/debian trixie/main arm64 libgl1 arm64 1.7.0-1+b2
+Ign:215 http://deb.debian.org/debian trixie/main arm64 libiec61883-0 arm64 1.2.0-7
+Ign:216 http://deb.debian.org/debian trixie/main arm64 libjack-jackd2-0 arm64 1.9.22~dfsg-4
+Ign:218 http://deb.debian.org/debian trixie/main arm64 libopenal1 arm64 1:1.24.2-1
+Ign:217 http://deb.debian.org/debian trixie/main arm64 libopenal-data all 1:1.24.2-1
+Ign:219 http://deb.debian.org/debian trixie/main arm64 libdecor-0-0 arm64 0.2.2-2
+Ign:220 http://deb.debian.org/debian trixie/main arm64 libxcursor1 arm64 1:1.2.3-1
+Ign:221 http://deb.debian.org/debian trixie/main arm64 libxi6 arm64 2:1.8.2-1
+Err:216 http://deb.debian.org/debian trixie/main arm64 libjack-jackd2-0 arm64 1.9.22~dfsg-4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:215 http://deb.debian.org/debian trixie/main arm64 libiec61883-0 arm64 1.2.0-7
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:214 http://deb.debian.org/debian trixie/main arm64 libgl1 arm64 1.7.0-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:213 http://deb.debian.org/debian trixie/main arm64 libglx0 arm64 1.7.0-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:212 http://deb.debian.org/debian trixie/main arm64 libxxf86vm1 arm64 1:1.1.4-1+b4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:211 http://deb.debian.org/debian trixie/main arm64 libxcb-glx0 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:217 http://deb.debian.org/debian trixie/main arm64 libopenal-data all 1:1.24.2-1
+Ign:218 http://deb.debian.org/debian trixie/main arm64 libopenal1 arm64 1:1.24.2-1
+Ign:221 http://deb.debian.org/debian trixie/main arm64 libxi6 arm64 2:1.8.2-1
+Ign:220 http://deb.debian.org/debian trixie/main arm64 libxcursor1 arm64 1:1.2.3-1
+Ign:219 http://deb.debian.org/debian trixie/main arm64 libdecor-0-0 arm64 0.2.2-2
+Ign:222 http://deb.debian.org/debian trixie/main arm64 xkb-data all 2.42-1
+Ign:223 http://deb.debian.org/debian trixie/main arm64 libxrandr2 arm64 2:1.5.4-1+b3
+Ign:224 http://deb.debian.org/debian trixie/main arm64 x11-common all 1:7.7+24+deb13u1
+Ign:225 http://deb.debian.org/debian trixie/main arm64 libxss1 arm64 1:1.2.3-1+b3
+Ign:226 http://deb.debian.org/debian trixie/main arm64 libsdl2-2.0-0 arm64 2.32.4+dfsg-1
+Ign:227 http://deb.debian.org/debian trixie/main arm64 libxcb-shape0 arm64 1.17.0-2+b1
+Err:218 http://deb.debian.org/debian trixie/main arm64 libopenal1 arm64 1:1.24.2-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:217 http://deb.debian.org/debian trixie/main arm64 libopenal-data all 1:1.24.2-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:219 http://deb.debian.org/debian trixie/main arm64 libdecor-0-0 arm64 0.2.2-2
+Ign:220 http://deb.debian.org/debian trixie/main arm64 libxcursor1 arm64 1:1.2.3-1
+Ign:221 http://deb.debian.org/debian trixie/main arm64 libxi6 arm64 2:1.8.2-1
+Ign:227 http://deb.debian.org/debian trixie/main arm64 libxcb-shape0 arm64 1.17.0-2+b1
+Ign:226 http://deb.debian.org/debian trixie/main arm64 libsdl2-2.0-0 arm64 2.32.4+dfsg-1
+Ign:225 http://deb.debian.org/debian trixie/main arm64 libxss1 arm64 1:1.2.3-1+b3
+Ign:224 http://deb.debian.org/debian trixie/main arm64 x11-common all 1:7.7+24+deb13u1
+Ign:223 http://deb.debian.org/debian trixie/main arm64 libxrandr2 arm64 2:1.5.4-1+b3
+Ign:222 http://deb.debian.org/debian trixie/main arm64 xkb-data all 2.42-1
+Ign:228 http://deb.debian.org/debian trixie/main arm64 libxv1 arm64 2:1.0.11-1.1+b3
+Ign:229 http://deb.debian.org/debian trixie/main arm64 libboost-filesystem1.83.0 arm64 1.83.0-4.2
+Err:221 http://deb.debian.org/debian trixie/main arm64 libxi6 arm64 2:1.8.2-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:220 http://deb.debian.org/debian trixie/main arm64 libxcursor1 arm64 1:1.2.3-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:219 http://deb.debian.org/debian trixie/main arm64 libdecor-0-0 arm64 0.2.2-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:222 http://deb.debian.org/debian trixie/main arm64 xkb-data all 2.42-1
+Ign:223 http://deb.debian.org/debian trixie/main arm64 libxrandr2 arm64 2:1.5.4-1+b3
+Ign:224 http://deb.debian.org/debian trixie/main arm64 x11-common all 1:7.7+24+deb13u1
+Ign:225 http://deb.debian.org/debian trixie/main arm64 libxss1 arm64 1:1.2.3-1+b3
+Ign:226 http://deb.debian.org/debian trixie/main arm64 libsdl2-2.0-0 arm64 2.32.4+dfsg-1
+Ign:227 http://deb.debian.org/debian trixie/main arm64 libxcb-shape0 arm64 1.17.0-2+b1
+Ign:229 http://deb.debian.org/debian trixie/main arm64 libboost-filesystem1.83.0 arm64 1.83.0-4.2
+Ign:228 http://deb.debian.org/debian trixie/main arm64 libxv1 arm64 2:1.0.11-1.1+b3
+Ign:230 http://deb.debian.org/debian trixie/main arm64 libboost-thread1.83.0 arm64 1.83.0-4.2
+Ign:231 http://deb.debian.org/debian trixie/main arm64 libboost-log1.83.0 arm64 1.83.0-4.2
+Ign:232 http://deb.debian.org/debian trixie/main arm64 libcrypt-dev arm64 1:4.4.38-1
+Err:227 http://deb.debian.org/debian trixie/main arm64 libxcb-shape0 arm64 1.17.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:226 http://deb.debian.org/debian trixie/main arm64 libsdl2-2.0-0 arm64 2.32.4+dfsg-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:225 http://deb.debian.org/debian trixie/main arm64 libxss1 arm64 1:1.2.3-1+b3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:224 http://deb.debian.org/debian trixie/main arm64 x11-common all 1:7.7+24+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:223 http://deb.debian.org/debian trixie/main arm64 libxrandr2 arm64 2:1.5.4-1+b3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:222 http://deb.debian.org/debian trixie/main arm64 xkb-data all 2.42-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:228 http://deb.debian.org/debian trixie/main arm64 libxv1 arm64 2:1.0.11-1.1+b3
+Ign:229 http://deb.debian.org/debian trixie/main arm64 libboost-filesystem1.83.0 arm64 1.83.0-4.2
+Ign:232 http://deb.debian.org/debian trixie/main arm64 libcrypt-dev arm64 1:4.4.38-1
+Ign:231 http://deb.debian.org/debian trixie/main arm64 libboost-log1.83.0 arm64 1.83.0-4.2
+Ign:230 http://deb.debian.org/debian trixie/main arm64 libboost-thread1.83.0 arm64 1.83.0-4.2
+Ign:233 http://deb.debian.org/debian trixie/main arm64 rpcsvc-proto arm64 1.4.3-1+b1
+Ign:234 http://deb.debian.org/debian trixie/main arm64 libdw1t64 arm64 0.192-4
+Ign:235 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-common1t64 arm64 2.13.9-1
+Ign:236 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-ctl5t64 arm64 2.13.9-1
+Ign:237 http://deb.debian.org/debian trixie/main arm64 liblttng-ust1t64 arm64 2.13.9-1
+Ign:238 http://deb.debian.org/debian trixie/main arm64 libyaml-0-2 arm64 0.2.5-2
+Err:229 http://deb.debian.org/debian trixie/main arm64 libboost-filesystem1.83.0 arm64 1.83.0-4.2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:228 http://deb.debian.org/debian trixie/main arm64 libxv1 arm64 2:1.0.11-1.1+b3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:230 http://deb.debian.org/debian trixie/main arm64 libboost-thread1.83.0 arm64 1.83.0-4.2
+Ign:231 http://deb.debian.org/debian trixie/main arm64 libboost-log1.83.0 arm64 1.83.0-4.2
+Ign:232 http://deb.debian.org/debian trixie/main arm64 libcrypt-dev arm64 1:4.4.38-1
+Ign:238 http://deb.debian.org/debian trixie/main arm64 libyaml-0-2 arm64 0.2.5-2
+Ign:237 http://deb.debian.org/debian trixie/main arm64 liblttng-ust1t64 arm64 2.13.9-1
+Ign:236 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-ctl5t64 arm64 2.13.9-1
+Ign:235 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-common1t64 arm64 2.13.9-1
+Ign:234 http://deb.debian.org/debian trixie/main arm64 libdw1t64 arm64 0.192-4
+Ign:233 http://deb.debian.org/debian trixie/main arm64 rpcsvc-proto arm64 1.4.3-1+b1
+Ign:239 http://deb.debian.org/debian trixie/main arm64 libcpuinfo0 arm64 0.0~git20250327.39ea79a-1
+Ign:240 http://deb.debian.org/debian trixie/main arm64 libfarmhash0 arm64 0~git20190513.0d859a8-3+b1
+Err:232 http://deb.debian.org/debian trixie/main arm64 libcrypt-dev arm64 1:4.4.38-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:231 http://deb.debian.org/debian trixie/main arm64 libboost-log1.83.0 arm64 1.83.0-4.2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:230 http://deb.debian.org/debian trixie/main arm64 libboost-thread1.83.0 arm64 1.83.0-4.2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:233 http://deb.debian.org/debian trixie/main arm64 rpcsvc-proto arm64 1.4.3-1+b1
+Ign:234 http://deb.debian.org/debian trixie/main arm64 libdw1t64 arm64 0.192-4
+Ign:235 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-common1t64 arm64 2.13.9-1
+Ign:236 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-ctl5t64 arm64 2.13.9-1
+Ign:237 http://deb.debian.org/debian trixie/main arm64 liblttng-ust1t64 arm64 2.13.9-1
+Ign:238 http://deb.debian.org/debian trixie/main arm64 libyaml-0-2 arm64 0.2.5-2
+Ign:240 http://deb.debian.org/debian trixie/main arm64 libfarmhash0 arm64 0~git20190513.0d859a8-3+b1
+Ign:239 http://deb.debian.org/debian trixie/main arm64 libcpuinfo0 arm64 0.0~git20250327.39ea79a-1
+Ign:241 http://deb.debian.org/debian-security trixie-security/main arm64 libexpat1-dev arm64 2.9.0-1~deb13u1
+Ign:242 http://deb.debian.org/debian trixie/main arm64 libfmt10 arm64 10.1.1+ds1-4
+Ign:243 http://deb.debian.org/debian trixie/main arm64 libimagequant0 arm64 2.18.0-1+b2
+Err:238 http://deb.debian.org/debian trixie/main arm64 libyaml-0-2 arm64 0.2.5-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:237 http://deb.debian.org/debian trixie/main arm64 liblttng-ust1t64 arm64 2.13.9-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:236 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-ctl5t64 arm64 2.13.9-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:235 http://deb.debian.org/debian trixie/main arm64 liblttng-ust-common1t64 arm64 2.13.9-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:234 http://deb.debian.org/debian trixie/main arm64 libdw1t64 arm64 0.192-4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:233 http://deb.debian.org/debian trixie/main arm64 rpcsvc-proto arm64 1.4.3-1+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:239 http://deb.debian.org/debian trixie/main arm64 libcpuinfo0 arm64 0.0~git20250327.39ea79a-1
+Ign:240 http://deb.debian.org/debian trixie/main arm64 libfarmhash0 arm64 0~git20190513.0d859a8-3+b1
+Ign:243 http://deb.debian.org/debian trixie/main arm64 libimagequant0 arm64 2.18.0-1+b2
+Ign:242 http://deb.debian.org/debian trixie/main arm64 libfmt10 arm64 10.1.1+ds1-4
+Ign:241 http://deb.debian.org/debian-security trixie-security/main arm64 libexpat1-dev arm64 2.9.0-1~deb13u1
+Ign:244 http://deb.debian.org/debian trixie/main arm64 libimath-3-1-29t64 arm64 3.1.12-1+b3
+Ign:245 http://deb.debian.org/debian trixie/main arm64 libjs-jquery all 3.6.1+dfsg+~3.5.14-1
+Ign:246 http://deb.debian.org/debian trixie/main arm64 libjs-underscore all 1.13.4~dfsg+~1.11.4-3
+Ign:247 http://deb.debian.org/debian trixie/main arm64 libjs-sphinxdoc all 8.1.3-5
+Ign:248 http://deb.debian.org/debian trixie/main arm64 libopenexr-3-1-30 arm64 3.1.13-2
+Ign:249 http://deb.debian.org/debian trixie/main arm64 libopusfile0 arm64 0.12-4+b3
+Err:240 http://deb.debian.org/debian trixie/main arm64 libfarmhash0 arm64 0~git20190513.0d859a8-3+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:239 http://deb.debian.org/debian trixie/main arm64 libcpuinfo0 arm64 0.0~git20250327.39ea79a-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:241 http://deb.debian.org/debian-security trixie-security/main arm64 libexpat1-dev arm64 2.9.0-1~deb13u1
+Ign:242 http://deb.debian.org/debian trixie/main arm64 libfmt10 arm64 10.1.1+ds1-4
+Ign:243 http://deb.debian.org/debian trixie/main arm64 libimagequant0 arm64 2.18.0-1+b2
+Ign:249 http://deb.debian.org/debian trixie/main arm64 libopusfile0 arm64 0.12-4+b3
+Ign:248 http://deb.debian.org/debian trixie/main arm64 libopenexr-3-1-30 arm64 3.1.13-2
+Ign:247 http://deb.debian.org/debian trixie/main arm64 libjs-sphinxdoc all 8.1.3-5
+Ign:246 http://deb.debian.org/debian trixie/main arm64 libjs-underscore all 1.13.4~dfsg+~1.11.4-3
+Ign:245 http://deb.debian.org/debian trixie/main arm64 libjs-jquery all 3.6.1+dfsg+~3.5.14-1
+Ign:244 http://deb.debian.org/debian trixie/main arm64 libimath-3-1-29t64 arm64 3.1.12-1+b3
+Ign:250 http://deb.debian.org/debian trixie/main arm64 libpython3.13 arm64 3.13.5-2+deb13u5
+Ign:251 http://deb.debian.org/debian-security trixie-security/main arm64 zlib1g-dev arm64 1:1.3.dfsg+really1.3.1-1+deb13u1
+Err:243 http://deb.debian.org/debian trixie/main arm64 libimagequant0 arm64 2.18.0-1+b2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:242 http://deb.debian.org/debian trixie/main arm64 libfmt10 arm64 10.1.1+ds1-4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:241 http://deb.debian.org/debian-security trixie-security/main arm64 libexpat1-dev arm64 2.9.0-1~deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:244 http://deb.debian.org/debian trixie/main arm64 libimath-3-1-29t64 arm64 3.1.12-1+b3
+Ign:245 http://deb.debian.org/debian trixie/main arm64 libjs-jquery all 3.6.1+dfsg+~3.5.14-1
+Ign:246 http://deb.debian.org/debian trixie/main arm64 libjs-underscore all 1.13.4~dfsg+~1.11.4-3
+Ign:247 http://deb.debian.org/debian trixie/main arm64 libjs-sphinxdoc all 8.1.3-5
+Ign:248 http://deb.debian.org/debian trixie/main arm64 libopenexr-3-1-30 arm64 3.1.13-2
+Ign:249 http://deb.debian.org/debian trixie/main arm64 libopusfile0 arm64 0.12-4+b3
+Ign:251 http://deb.debian.org/debian-security trixie-security/main arm64 zlib1g-dev arm64 1:1.3.dfsg+really1.3.1-1+deb13u1
+Ign:250 http://deb.debian.org/debian trixie/main arm64 libpython3.13 arm64 3.13.5-2+deb13u5
+Ign:252 http://deb.debian.org/debian trixie/main arm64 libpython3.13-dev arm64 3.13.5-2+deb13u5
+Ign:253 http://deb.debian.org/debian trixie/main arm64 libpython3-dev arm64 3.13.5-1
+Ign:254 http://deb.debian.org/debian trixie/main arm64 libraqm0 arm64 0.10.2-1
+Err:249 http://deb.debian.org/debian trixie/main arm64 libopusfile0 arm64 0.12-4+b3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:248 http://deb.debian.org/debian trixie/main arm64 libopenexr-3-1-30 arm64 3.1.13-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:247 http://deb.debian.org/debian trixie/main arm64 libjs-sphinxdoc all 8.1.3-5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:246 http://deb.debian.org/debian trixie/main arm64 libjs-underscore all 1.13.4~dfsg+~1.11.4-3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:245 http://deb.debian.org/debian trixie/main arm64 libjs-jquery all 3.6.1+dfsg+~3.5.14-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:244 http://deb.debian.org/debian trixie/main arm64 libimath-3-1-29t64 arm64 3.1.12-1+b3
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:250 http://deb.debian.org/debian trixie/main arm64 libpython3.13 arm64 3.13.5-2+deb13u5
+Ign:251 http://deb.debian.org/debian-security trixie-security/main arm64 zlib1g-dev arm64 1:1.3.dfsg+really1.3.1-1+deb13u1
+Ign:254 http://deb.debian.org/debian trixie/main arm64 libraqm0 arm64 0.10.2-1
+Ign:253 http://deb.debian.org/debian trixie/main arm64 libpython3-dev arm64 3.13.5-1
+Ign:252 http://deb.debian.org/debian trixie/main arm64 libpython3.13-dev arm64 3.13.5-2+deb13u5
+Ign:255 http://deb.debian.org/debian trixie/main arm64 libxmp4 arm64 4.6.2-2
+Ign:256 http://deb.debian.org/debian trixie/main arm64 libsdl2-mixer-2.0-0 arm64 2.8.1+dfsg-2
+Ign:257 http://deb.debian.org/debian trixie/main arm64 libturbojpeg0 arm64 1:2.1.5-4
+Ign:258 http://deb.debian.org/debian trixie/main arm64 libwebpdemux2 arm64 1.5.0-0.1
+Ign:259 http://deb.debian.org/debian trixie/main arm64 python3-attr all 25.3.0-1
+Ign:260 http://deb.debian.org/debian trixie/main arm64 python3-av arm64 14.2.0-1
+Err:251 http://deb.debian.org/debian-security trixie-security/main arm64 zlib1g-dev arm64 1:1.3.dfsg+really1.3.1-1+deb13u1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:250 http://deb.debian.org/debian trixie/main arm64 libpython3.13 arm64 3.13.5-2+deb13u5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:252 http://deb.debian.org/debian trixie/main arm64 libpython3.13-dev arm64 3.13.5-2+deb13u5
+Ign:253 http://deb.debian.org/debian trixie/main arm64 libpython3-dev arm64 3.13.5-1
+Ign:254 http://deb.debian.org/debian trixie/main arm64 libraqm0 arm64 0.10.2-1
+Ign:260 http://deb.debian.org/debian trixie/main arm64 python3-av arm64 14.2.0-1
+Ign:259 http://deb.debian.org/debian trixie/main arm64 python3-attr all 25.3.0-1
+Ign:258 http://deb.debian.org/debian trixie/main arm64 libwebpdemux2 arm64 1.5.0-0.1
+Ign:257 http://deb.debian.org/debian trixie/main arm64 libturbojpeg0 arm64 1:2.1.5-4
+Ign:256 http://deb.debian.org/debian trixie/main arm64 libsdl2-mixer-2.0-0 arm64 2.8.1+dfsg-2
+Ign:255 http://deb.debian.org/debian trixie/main arm64 libxmp4 arm64 4.6.2-2
+Ign:261 http://deb.debian.org/debian trixie/main arm64 python3-colorzero all 2.0-4
+Ign:262 http://deb.debian.org/debian trixie/main arm64 python3.13-dev arm64 3.13.5-2+deb13u5
+Err:254 http://deb.debian.org/debian trixie/main arm64 libraqm0 arm64 0.10.2-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:253 http://deb.debian.org/debian trixie/main arm64 libpython3-dev arm64 3.13.5-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:252 http://deb.debian.org/debian trixie/main arm64 libpython3.13-dev arm64 3.13.5-2+deb13u5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:255 http://deb.debian.org/debian trixie/main arm64 libxmp4 arm64 4.6.2-2
+Ign:256 http://deb.debian.org/debian trixie/main arm64 libsdl2-mixer-2.0-0 arm64 2.8.1+dfsg-2
+Ign:257 http://deb.debian.org/debian trixie/main arm64 libturbojpeg0 arm64 1:2.1.5-4
+Ign:258 http://deb.debian.org/debian trixie/main arm64 libwebpdemux2 arm64 1.5.0-0.1
+Ign:259 http://deb.debian.org/debian trixie/main arm64 python3-attr all 25.3.0-1
+Ign:260 http://deb.debian.org/debian trixie/main arm64 python3-av arm64 14.2.0-1
+Ign:262 http://deb.debian.org/debian trixie/main arm64 python3.13-dev arm64 3.13.5-2+deb13u5
+Ign:261 http://deb.debian.org/debian trixie/main arm64 python3-colorzero all 2.0-4
+Ign:263 http://deb.debian.org/debian trixie/main arm64 python3-dev arm64 3.13.5-1
+Ign:264 http://deb.debian.org/debian trixie/main arm64 python3-rpds-py arm64 0.21.0-2+b1
+Ign:265 http://deb.debian.org/debian trixie/main arm64 python3-referencing all 0.36.2-1
+Err:260 http://deb.debian.org/debian trixie/main arm64 python3-av arm64 14.2.0-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:259 http://deb.debian.org/debian trixie/main arm64 python3-attr all 25.3.0-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:258 http://deb.debian.org/debian trixie/main arm64 libwebpdemux2 arm64 1.5.0-0.1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:257 http://deb.debian.org/debian trixie/main arm64 libturbojpeg0 arm64 1:2.1.5-4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:256 http://deb.debian.org/debian trixie/main arm64 libsdl2-mixer-2.0-0 arm64 2.8.1+dfsg-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:255 http://deb.debian.org/debian trixie/main arm64 libxmp4 arm64 4.6.2-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:261 http://deb.debian.org/debian trixie/main arm64 python3-colorzero all 2.0-4
+Ign:262 http://deb.debian.org/debian trixie/main arm64 python3.13-dev arm64 3.13.5-2+deb13u5
+Ign:265 http://deb.debian.org/debian trixie/main arm64 python3-referencing all 0.36.2-1
+Ign:264 http://deb.debian.org/debian trixie/main arm64 python3-rpds-py arm64 0.21.0-2+b1
+Ign:263 http://deb.debian.org/debian trixie/main arm64 python3-dev arm64 3.13.5-1
+Ign:266 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema-specifications all 2023.12.1-2
+Ign:267 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema all 4.19.2-6
+Ign:268 http://deb.debian.org/debian trixie/main arm64 python3-libarchive-c all 5.1-1
+Ign:269 http://deb.debian.org/debian trixie/main arm64 python3-pil arm64 11.1.0-5+deb13u4
+Ign:270 http://deb.debian.org/debian trixie/main arm64 python3-piexif all 1.1.3-2
+Ign:271 http://deb.debian.org/debian trixie/main arm64 python3-prctl arm64 1.8.1-1+b7
+Err:262 http://deb.debian.org/debian trixie/main arm64 python3.13-dev arm64 3.13.5-2+deb13u5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:261 http://deb.debian.org/debian trixie/main arm64 python3-colorzero all 2.0-4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:263 http://deb.debian.org/debian trixie/main arm64 python3-dev arm64 3.13.5-1
+Ign:264 http://deb.debian.org/debian trixie/main arm64 python3-rpds-py arm64 0.21.0-2+b1
+Ign:265 http://deb.debian.org/debian trixie/main arm64 python3-referencing all 0.36.2-1
+Ign:271 http://deb.debian.org/debian trixie/main arm64 python3-prctl arm64 1.8.1-1+b7
+Ign:270 http://deb.debian.org/debian trixie/main arm64 python3-piexif all 1.1.3-2
+Ign:269 http://deb.debian.org/debian trixie/main arm64 python3-pil arm64 11.1.0-5+deb13u4
+Ign:268 http://deb.debian.org/debian trixie/main arm64 python3-libarchive-c all 5.1-1
+Ign:267 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema all 4.19.2-6
+Ign:266 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema-specifications all 2023.12.1-2
+Ign:272 http://deb.debian.org/debian trixie/main arm64 python3-tqdm all 4.67.1-5
+Ign:273 http://deb.debian.org/debian trixie/main arm64 python3-setuptools-whl all 78.1.1-0.1
+Err:265 http://deb.debian.org/debian trixie/main arm64 python3-referencing all 0.36.2-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:264 http://deb.debian.org/debian trixie/main arm64 python3-rpds-py arm64 0.21.0-2+b1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:263 http://deb.debian.org/debian trixie/main arm64 python3-dev arm64 3.13.5-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:266 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema-specifications all 2023.12.1-2
+Ign:267 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema all 4.19.2-6
+Ign:268 http://deb.debian.org/debian trixie/main arm64 python3-libarchive-c all 5.1-1
+Ign:269 http://deb.debian.org/debian trixie/main arm64 python3-pil arm64 11.1.0-5+deb13u4
+Ign:270 http://deb.debian.org/debian trixie/main arm64 python3-piexif all 1.1.3-2
+Ign:271 http://deb.debian.org/debian trixie/main arm64 python3-prctl arm64 1.8.1-1+b7
+Ign:273 http://deb.debian.org/debian trixie/main arm64 python3-setuptools-whl all 78.1.1-0.1
+Ign:272 http://deb.debian.org/debian trixie/main arm64 python3-tqdm all 4.67.1-5
+Ign:274 http://deb.debian.org/debian trixie/main arm64 python3.13-venv arm64 3.13.5-2+deb13u5
+Ign:275 http://deb.debian.org/debian trixie/main arm64 python3-venv arm64 3.13.5-1
+Ign:276 http://deb.debian.org/debian trixie/main arm64 sqlite3 arm64 3.46.1-7+deb13u2
+Err:271 http://deb.debian.org/debian trixie/main arm64 python3-prctl arm64 1.8.1-1+b7
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:270 http://deb.debian.org/debian trixie/main arm64 python3-piexif all 1.1.3-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:269 http://deb.debian.org/debian trixie/main arm64 python3-pil arm64 11.1.0-5+deb13u4
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:268 http://deb.debian.org/debian trixie/main arm64 python3-libarchive-c all 5.1-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:267 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema all 4.19.2-6
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:266 http://deb.debian.org/debian trixie/main arm64 python3-jsonschema-specifications all 2023.12.1-2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:272 http://deb.debian.org/debian trixie/main arm64 python3-tqdm all 4.67.1-5
+Ign:273 http://deb.debian.org/debian trixie/main arm64 python3-setuptools-whl all 78.1.1-0.1
+Ign:276 http://deb.debian.org/debian trixie/main arm64 sqlite3 arm64 3.46.1-7+deb13u2
+Ign:275 http://deb.debian.org/debian trixie/main arm64 python3-venv arm64 3.13.5-1
+Ign:274 http://deb.debian.org/debian trixie/main arm64 python3.13-venv arm64 3.13.5-2+deb13u5
+Err:273 http://deb.debian.org/debian trixie/main arm64 python3-setuptools-whl all 78.1.1-0.1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:272 http://deb.debian.org/debian trixie/main arm64 python3-tqdm all 4.67.1-5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Ign:274 http://deb.debian.org/debian trixie/main arm64 python3.13-venv arm64 3.13.5-2+deb13u5
+Ign:275 http://deb.debian.org/debian trixie/main arm64 python3-venv arm64 3.13.5-1
+Ign:276 http://deb.debian.org/debian trixie/main arm64 sqlite3 arm64 3.46.1-7+deb13u2
+Err:276 http://deb.debian.org/debian trixie/main arm64 sqlite3 arm64 3.46.1-7+deb13u2
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:275 http://deb.debian.org/debian trixie/main arm64 python3-venv arm64 3.13.5-1
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Err:274 http://deb.debian.org/debian trixie/main arm64 python3.13-venv arm64 3.13.5-2+deb13u5
+  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+Fetched 73.3 MB in 3min 48s (321 kB/s)
+E: Failed to fetch http://deb.debian.org/debian/pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3%7edeb13u5_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/g/graphite2/libgraphite2-3_1.3.14-2%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/h/harfbuzz/libharfbuzz0b_10.2.0-1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libu/libunibreak/libunibreak6_6.1-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/liba/libass/libass9_0.17.3-1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libr/libraw1394/libraw1394-11_2.1.2-2%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/liba/libavc1394/libavc1394-0_0.5.4-5%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libv/libva/libva2_2.22.0-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libv/libva/libva-drm2_2.22.0-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxext/libxext6_1.3.4-1%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxfixes/libxfixes3_6.0.0-2%2bb4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libv/libva/libva-x11-2_2.22.0-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libv/libvdpau/libvdpau1_1.5-3%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/o/ocl-icd/ocl-icd-libopencl1_2.3.3-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-render0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-shm0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxrender/libxrender1_0.9.12-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/c/codec2/libcodec2-1.2_1.2.0-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/d/dav1d/libdav1d7_1.5.1-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libg/libgsm/libgsm1_1.0.22-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/h/highway/libhwy1t64_1.2.0-2%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/l/lcms2/liblcms2-2_2.16-2%2bdeb13u2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/j/jpeg-xl/libjxl0.11_0.11.2-0.1%7edeb13u3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/o/openjpeg2/libopenjp2-7_2.5.3-2.1%7edeb13u2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/r/rust-rav1e/librav1e0.7_0.7.1-9%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/g/gdk-pixbuf/libgdk-pixbuf2.0-common_2.42.12%2bdfsg-4%2bdeb13u1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/shared-mime-info/shared-mime-info_2.4-5%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libd/libdeflate/libdeflate0_1.23-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/j/jbigkit/libjbig0_2.1-6.1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/l/lerc/liblerc4_4.0.0%2bds-5_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libw/libwebp/libsharpyuv0_1.5.0-0.1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libw/libwebp/libwebp7_1.5.0-0.1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/t/tiff/libtiff6_4.7.0-3%2bdeb13u3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.12%2bdfsg-4%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libt/libthai/libthai-data_0.1.29-2_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libd/libdatrie/libdatrie1_0.2.13-3%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libt/libthai/libthai0_0.1.29-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/pango1.0/libpango-1.0-0_1.56.3-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/pango1.0/libpangoft2-1.0-0_1.56.3-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/pango1.0/libpangocairo-1.0-0_1.56.3-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/libr/librsvg/librsvg2-2_2.60.0%2bdfsg-1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/shine/libshine3_3.1.1-2%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/snappy/libsnappy1v5_1.2.2-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/speex/libspeex1_1.2.1-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/svt-av1/libsvtav1enc2_2.3.0%2bdfsg-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libs/libsoxr/libsoxr0_0.1.3-4%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libt/libtheora/libtheoradec1_1.2.0%7ealpha1%2bdfsg-6_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libt/libtheora/libtheoraenc1_1.2.0%7ealpha1%2bdfsg-6_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/t/twolame/libtwolame0_0.4.0-2%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/libv/libvpx/libvpx9_1.15.0-2.1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libw/libwebp/libwebpmux3_1.5.0-0.1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/x/x264/libx264-164_0.164.3108%2bgit31e19f9-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/n/numactl/libnuma1_2.0.19-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/x/x265/libx265-215_4.1-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/x/xvidcore/libxvidcore4_1.3.7-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/z/zvbi/libzvbi-common_0.2.44-1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/z/zvbi/libzvbi0t64_0.2.44-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libu/libudfread/libudfread0_1.1.2-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libb/libbluray/libbluray2_1.3.4-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/c/chromaprint/libchromaprint1_1.5.1-7_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libd/libdvdread/libdvdread8t64_6.1.3-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libd/libdvdnav/libdvdnav4_6.1.1-3%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/g/game-music-emu/libgme0_0.6.3-7%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libv/libvorbis/libvorbisfile3_1.3.7-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libo/libopenmpt/libopenmpt0t64_0.7.13-1%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/libr/librabbitmq/librabbitmq4_0.15.0-1%2bdeb13u2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/c/cjson/libcjson1_1.7.18-3.1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/m/mbedtls/libmbedcrypto16_3.6.6-0.1%7edeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libr/librist/librist4_0.2.11%2bdfsg-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/s/srt/libsrt1.5-gnutls_1.5.4-1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/libs/libssh/libssh-4_0.11.5-0%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/n/norm/libnorm1t64_1.5.9%2bdfsg-3.1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libp/libpgm/libpgm-5.3-0t64_5.3.128%7edfsg-2.1%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/libs/libsodium/libsodium23_1.0.18-1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/z/zeromq3/libzmq5_4.3.5-1%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libb/libbs2b/libbs2b0_3.1.0%2bdfsg-8%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/f/flite/libflite1_2.2-7_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/serd/libserd-0-0_0.32.4-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/z/zix/libzix-0-0_0.6.2-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/sord/libsord-0-0_0.16.18-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/sratom/libsratom-0-0_0.6.18-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/l/lilv/liblilv-0-0_0.24.26-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libm/libmysofa/libmysofa1_1.3.3%2bdfsg-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/v/vulkan-loader/libvulkan1_1.4.309.0-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libp/libplacebo/libplacebo349_7.349.0-3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/sphinxbase/libsphinxbase3t64_0.8%2b5prealpha%2b1-21%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/pocketsphinx/libpocketsphinx3_0.8%2b5prealpha%2b1-15%2bb4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/f/fftw3/libfftw3-double3_3.3.10-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/r/rubberband/librubberband2_3.3.0%2bdfsg-2%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libv/libvidstab/libvidstab1.1_1.1.0-2%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/z/zimg/libzimg2_3.0.5%2bds1-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/slang2/libslang2_2.3.3-5%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libc/libcaca/libcaca0_0.99.beta20-5%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libc/libcdio/libcdio19t64_2.2.0-4.1%7edeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libc/libcdio-paranoia/libcdio-cdda2t64_10.2%2b2.0.2-1%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libc/libcdio-paranoia/libcdio-paranoia2t64_10.2%2b2.0.2-1%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libu/libusb-1.0/libusb-1.0-0_1.0.28-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libd/libdc1394/libdc1394-25_2.2.6-5_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libe/libepoxy/libepoxy0_1.5.10-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libg/libglvnd/libglvnd0_1.7.0-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/e/elfutils/libelf1t64_0.192-4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libe/libedit/libedit2_3.1-20250104-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/z/z3/libz3-4_4.13.3-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/l/lm-sensors/libsensors-config_3.6.2-2_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/l/lm-sensors/libsensors5_3.6.2-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-present0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-randr0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-sync1_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxshmfence/libxshmfence1_1.3.3-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-glx0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1%2bb4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libg/libglvnd/libglx0_1.7.0-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libg/libglvnd/libgl1_1.7.0-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libi/libiec61883/libiec61883-0_1.2.0-7_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/j/jackd2/libjack-jackd2-0_1.9.22%7edfsg-4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/o/openal-soft/libopenal-data_1.24.2-1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/o/openal-soft/libopenal1_1.24.2-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libd/libdecor-0/libdecor-0-0_0.2.2-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcursor/libxcursor1_1.2.3-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxi/libxi6_1.8.2-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/x/xkeyboard-config/xkb-data_2.42-1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxrandr/libxrandr2_1.5.4-1%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/x/xorg/x11-common_7.7%2b24%2bdeb13u1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxss/libxss1_1.2.3-1%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libs/libsdl2/libsdl2-2.0-0_2.32.4%2bdfsg-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-shape0_1.17.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxv/libxv1_1.0.11-1.1%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/b/boost1.83/libboost-filesystem1.83.0_1.83.0-4.2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/b/boost1.83/libboost-thread1.83.0_1.83.0-4.2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/b/boost1.83/libboost-log1.83.0_1.83.0-4.2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/l/linux/linux-libc-dev_6.18.60-1%2brpt1_all.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxcrypt/libcrypt-dev_4.4.38-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3-1%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/g/glibc/libc6-dev_2.41-12%2brpt1%2bdeb13u4_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/e/elfutils/libdw1t64_0.192-4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/u/ust/liblttng-ust-common1t64_2.13.9-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/u/ust/liblttng-ust-ctl5t64_2.13.9-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/u/ust/liblttng-ust1t64_2.13.9-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/libp/libpisp/libpisp-common_1.7.0-1_all.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/libp/libpisp/libpisp1_1.7.0-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/liby/libyaml/libyaml-0-2_0.2.5-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/libc/libcamera/libcamera0.7_0.7.2%2brpt20261009-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/c/cpuinfo/libcpuinfo0_0.0%7egit20250327.39ea79a-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/f/farmhash/libfarmhash0_0%7egit20190513.0d859a8-3%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/t/tensorflow/libtensorflow-lite2.20.0_2.20.0-1%2brpt1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/libc/libcamera/libcamera-ipa_0.7.2%2brpt20261009-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/e/expat/libexpat1-dev_2.9.0-1%7edeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/f/fmtlib/libfmt10_10.1.1%2bds1-4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libi/libimagequant/libimagequant0_2.18.0-1%2bb2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/i/imath/libimath-3-1-29t64_3.1.12-1%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/n/node-jquery/libjs-jquery_3.6.1%2bdfsg%2b%7e3.5.14-1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/u/underscore/libjs-underscore_1.13.4%7edfsg%2b%7e1.11.4-3_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/sphinx/libjs-sphinxdoc_8.1.3-5_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/k/kms%2b%2b/libkms%2b%2b0_0%7egit20250807.1813ada-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/l/lg-gpio/liblgpio1_0.2.2-1%7erpt1%2btrixie_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/o/openexr/libopenexr-3-1-30_3.1.13-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/o/opusfile/libopusfile0_0.12-4%2bb3_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python3.13/libpython3.13_3.13.5-2%2bdeb13u5_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/main/z/zlib/zlib1g-dev_1.3.dfsg%2breally1.3.1-1%2bdeb13u1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python3.13/libpython3.13-dev_3.13.5-2%2bdeb13u5_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python3-defaults/libpython3-dev_3.13.5-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/r/raqm/libraqm0_0.10.2-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libx/libxmp/libxmp4_4.6.2-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libs/libsdl2-mixer/libsdl2-mixer-2.0-0_2.8.1%2bdfsg-2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libturbojpeg0_2.1.5-4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/libw/libwebp/libwebpdemux2_1.5.0-0.1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python-attrs/python3-attr_25.3.0-1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python-av/python3-av_14.2.0-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/c/colorzero/python3-colorzero_2.0-4_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python3.13/python3.13-dev_3.13.5-2%2bdeb13u5_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python3-defaults/python3-dev_3.13.5-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/g/gpiozero/python3-gpiozero_2.0.1-0%2brpt1%2btrixie_all.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/r/rpds-py/python3-rpds-py_0.21.0-2%2bb1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/r/referencing/python3-referencing_0.36.2-1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python-jsonschema-specifications/python3-jsonschema-specifications_2023.12.1-2_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python-jsonschema/python3-jsonschema_4.19.2-6_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/k/kms%2b%2b/python3-kms%2b%2b_0%7egit20250807.1813ada-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/l/lg-gpio/python3-lgpio_0.2.2-1%7erpt1%2btrixie_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python-libarchive-c/python3-libarchive-c_5.1-1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/libc/libcamera/python3-libcamera_0.7.2%2brpt20261009-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/p/pip-openexr/python3-openexr_1.3.10-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/p/pidng/python3-pidng_4.0.9%2bgit20260513.b096d0b-1_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/pillow/python3-pil_11.1.0-5%2bdeb13u4_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/piexif/python3-piexif_1.1.3-2_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python-prctl/python3-prctl_1.8.1-1%2bb7_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/s/simplejpeg/python3-simplejpeg_1.8.1-1%2btrixie_arm64.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/t/tqdm/python3-tqdm_4.67.1-5_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/v/videodev2/python3-videodev2_0.0.4-1_all.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/p/picamera2/python3-picamera2_0.3.38-1_all.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://archive.raspberrypi.com/debian/pool/main/p/python-pip/python3-pip-whl_25.1.1%2bdfsg-1%2brpt1_all.deb  Unable to connect to archive.raspberrypi.com:http: [IP: 176.126.243.3 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/setuptools/python3-setuptools-whl_78.1.1-0.1_all.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python3.13/python3.13-venv_3.13.5-2%2bdeb13u5_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/p/python3-defaults/python3-venv_3.13.5-1_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Failed to fetch http://deb.debian.org/debian/pool/main/s/sqlite3/sqlite3_3.46.1-7%2bdeb13u2_arm64.deb  Unable to connect to debian.map.fastlydns.net:80: Could not resolve 'deb.debian.org' [IP: 146.75.54.132 80]
+E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?
+exit=100

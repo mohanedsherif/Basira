@@ -1,0 +1,31 @@
+--- E1: OCR text longer than the 2 s queue TTL gets dropped
+[Voice] Cache miss — local TTS: line 0
+[Voice] Cache miss — local TTS: line 1
+[Voice] Cache miss — local TTS: line 2
+   lines queued=10 spoken=3: ['line 0', 'line 1', 'line 2']
+--- E2: playback failure deletes the cached audio (missing device)
+[Voice] Playback error: mixer not initialized
+   cached file still exists after failed play: False
+--- E3: local TTS on non-Windows
+   mentions espeak/piper/aplay: False | only paths: win32com, pyttsx3, powershell
+--- E4: pinhole distance with the shipped constants
+   240x176: true 2.0 m, box 177px -> announced 6.0 m (f_true=208, FOCAL_LENGTH=600)
+   320x240: true 2.0 m, box 236px -> announced 4.5 m (f_true=277, FOCAL_LENGTH=600)
+   800x600: true 2.0 m, box 589px -> announced 1.5 m (f_true=693, FOCAL_LENGTH=600)
+   1536x864: true 2.0 m, box 1131px -> announced 1.0 m (f_true=1330, FOCAL_LENGTH=600)
+--- E5: unhandled exception kills the detector thread silently
+   thread died: error OpenCV(4.13.0) D:\a\opencv-python\opencv-python\opencv\modules\imgproc
+   alive: False | voice warnings: []
+--- E6: frozen camera produces no warning
+   voice warnings after camera loss: []
+--- E7: identity cache never expires
+   _latest_identity keyed by label_direction, no timestamp; grep expiry: False
+--- E8: labels configured but not in COCO-80
+0
+  File "C:\Users\Mohanad sherif\dev\graduationProject\.venv\Lib\site-packages\torch\cuda\__init__.py", line 484, in _lazy_init
+    raise AssertionError("Torch not compiled with CUDA enabled")
+AssertionError: Torch not compiled with CUDA enabled
+
+[exited with code 1]
+
+[exited with code 0]

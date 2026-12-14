@@ -1,39 +1,22 @@
-ultralytics
-opencv-python<5   # OpenCV 5 removed CascadeClassifier (used by emotion detection)
+# Core runtime on any platform. Versions are the ones the test suite last passed with.
+ultralytics==8.4.84
+opencv-python>=4.11,<4.14   # 4.13 tested on Windows; setup_pi.sh caps it on NumPy 1.x systems
 numpy
 requests
-edge-tts
 pygame
-click>=8.4.2,<9
+piper-tts         # offline Arabic and English speech
+psutil
 
-# Optional for voice questions (A key): push-to-talk mic + Whisper speech-to-text
-# sounddevice
-# faster-whisper
+# Optional cloud voices (only with BASIRA_TTS_ALLOW_CLOUD=true):
+edge-tts
+gTTS
 
-# Optional for hands-free voice commands from the Basira Glass mic
-# (src/basira/voice_command): Silero VAD runtime + faster-whisper above
-# (or set DEEPGRAM_API_KEY to use Deepgram instead of Whisper)
-# onnxruntime
-# sherpa-onnx      # speaker identification (who is talking)
+# Optional on-demand Arabic + English OCR. Install before using text reading:
+# easyocr
 
-# The AI assistant (D/R/A/T keys) also needs Ollama running locally:
-#   https://ollama.com  then:  ollama pull qwen2.5vl:3b
+# Optional: fastest runtime for MiDaS depth (.tflite) on Raspberry Pi.
+# Without it, depth falls back to the .onnx model through OpenCV.
+# ai-edge-litert
 
 # Optional for emotion detection when models/emotion_model.tflite is added.
-# TensorFlow currently has limited support on Python 3.13, so use Python 3.10-3.12
-# if you want to enable this optional model runtime:
 # tensorflow
-
-# Optional for Omi devices over Bluetooth LE (Omi Glass / pendant); also needs
-# the system Opus library (Pi: apt install libopus0). See docs/pi5_setup.md.
-# bleak
-# opuslib
-
-# Text reading ("read this") needs no pip package: it runs the Tesseract 5 program.
-#   Pi / Debian:  sudo apt install tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng
-#   Windows:      UB-Mannheim Tesseract installer, with Arabic selected
-# Without it, "read" falls back to the vision LLM (Ollama). See docs/ocr.md.
-
-# Raspberry Pi 5 only: NCNN runtime (exported YOLO) + offline Piper TTS
-# ncnn
-# piper-tts

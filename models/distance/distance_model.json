@@ -1,0 +1,176 @@
+{
+  "kind": "basira-distance-pinhole",
+  "formula": "depth_m = a * (box_height_px / focal_px) ** (-b), b = 1; a = effective height (m)",
+  "classes": {
+    "car": {
+      "a": 1.704374,
+      "b": 1.0,
+      "train_objects": 15397,
+      "held_out_days": {
+        "objects": 15397,
+        "median_error": 0.0608,
+        "p90_error": 0.1505,
+        "within_15pct": 0.8993,
+        "within_25pct": 0.9855
+      },
+      "fit_on_all": {
+        "objects": 15397,
+        "median_error": 0.0618,
+        "mean_error": 0.0739,
+        "p90_error": 0.1497,
+        "within_15pct": 0.901,
+        "within_25pct": 0.9857,
+        "by_distance": {
+          "5-10 m": {
+            "objects": 1107,
+            "median_error": 0.1306
+          },
+          "10-20 m": {
+            "objects": 4410,
+            "median_error": 0.0542
+          },
+          "20-40 m": {
+            "objects": 7927,
+            "median_error": 0.0607
+          },
+          "40-inf m": {
+            "objects": 1953,
+            "median_error": 0.053
+          }
+        }
+      },
+      "passed": true,
+      "distance_range_m": [
+        6.5,
+        74.2
+      ]
+    },
+    "person": {
+      "a": 1.830001,
+      "b": 1.0,
+      "train_objects": 3502,
+      "held_out_days": {
+        "objects": 3502,
+        "median_error": 0.0513,
+        "p90_error": 0.1211,
+        "within_15pct": 0.9612,
+        "within_25pct": 0.9977
+      },
+      "fit_on_all": {
+        "objects": 3502,
+        "median_error": 0.0459,
+        "mean_error": 0.0542,
+        "p90_error": 0.1107,
+        "within_15pct": 0.9672,
+        "within_25pct": 0.998,
+        "by_distance": {
+          "0-5 m": {
+            "objects": 1,
+            "median_error": 0.1633
+          },
+          "5-10 m": {
+            "objects": 1099,
+            "median_error": 0.048
+          },
+          "10-20 m": {
+            "objects": 1325,
+            "median_error": 0.046
+          },
+          "20-40 m": {
+            "objects": 981,
+            "median_error": 0.0434
+          },
+          "40-inf m": {
+            "objects": 96,
+            "median_error": 0.0368
+          }
+        }
+      },
+      "passed": true,
+      "distance_range_m": [
+        5.0,
+        54.8
+      ]
+    },
+    "truck": {
+      "a": 3.659927,
+      "b": 1.0,
+      "train_objects": 715,
+      "held_out_days": {
+        "objects": 48,
+        "median_error": 0.2654,
+        "p90_error": 0.4032,
+        "within_15pct": 0.0,
+        "within_25pct": 0.3958
+      },
+      "fit_on_all": {
+        "objects": 715,
+        "median_error": 0.145,
+        "mean_error": 0.1385,
+        "p90_error": 0.2195,
+        "within_15pct": 0.5133,
+        "within_25pct": 0.9287,
+        "by_distance": {
+          "5-10 m": {
+            "objects": 3,
+            "median_error": 0.0612
+          },
+          "10-20 m": {
+            "objects": 38,
+            "median_error": 0.1661
+          },
+          "20-40 m": {
+            "objects": 153,
+            "median_error": 0.1151
+          },
+          "40-inf m": {
+            "objects": 521,
+            "median_error": 0.1563
+          }
+        }
+      },
+      "passed": false,
+      "distance_range_m": [
+        8.2,
+        94.4
+      ]
+    }
+  },
+  "pass_rule": {
+    "median_error_max": 0.15,
+    "within_25pct_min": 0.8,
+    "evaluation": "leave-one-recording-day-out on KITTI training labels"
+  },
+  "filters": {
+    "max_truncation": 0.15,
+    "max_occlusion": 1,
+    "min_box_px": 25,
+    "class_map": {
+      "Pedestrian": "person",
+      "Car": "car",
+      "Truck": "truck"
+    }
+  },
+  "data": {
+    "name": "KITTI 3D object detection benchmark (training labels + calibration)",
+    "licence": "CC BY-NC-SA 3.0",
+    "distance": "z (depth) of the laser-measured 3D centre",
+    "labels_sha256": "4efc76220d867e1c31bb980bbf8cbc02599f02a9cb4350effa98dbb04aaed880",
+    "calib_sha256": "8f7777c2221d79fcb0303838d832311ad4d324c8b9d8243a8ec06952c72802bb",
+    "skipped": {
+      "filtered (truncated/occluded/small)": 14709,
+      "Cyclist": 1627,
+      "DontCare": 11295,
+      "Misc": 973,
+      "Van": 2914,
+      "Tram": 511,
+      "Person_sitting": 222
+    }
+  },
+  "limits": [
+    "Trained on street scenes from a car-mounted camera (1.65 m high), not indoors or from a head-mounted camera.",
+    "Human-drawn KITTI boxes, not YOLO boxes: YOLO's box tightness on the Pi is not measured by this evaluation.",
+    "Standing pedestrians only: a sitting or crouching person is reported FARTHER than they are."
+  ],
+  "created": "2026-12-05T00:04:42+00:00"
+}

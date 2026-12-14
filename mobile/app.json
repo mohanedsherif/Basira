@@ -5,12 +5,13 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.basira.glasses",
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "Basira connects to your Basira glasses on the same WiFi to manage the people they recognise."
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
       }
     },
     "android": {
@@ -19,30 +20,13 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false,
-      "package": "com.basira.glasses"
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-router",
-      "expo-status-bar",
       "expo-secure-store",
-      [
-        "expo-location",
-        {
-          "locationWhenInUsePermission": "Basira sends your location to your caregiver when you ask for help with the SOS button."
-        }
-      ],
-      [
-        "expo-image-picker",
-        {
-          "photosPermission": "Basira uses your photos to save the faces of people the wearer knows.",
-          "cameraPermission": "Basira uses the camera to photograph people the wearer knows."
-        }
-      ],
       [
         "expo-build-properties",
         {
@@ -50,11 +34,8 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
-    ],
-    "scheme": "basira",
-    "experiments": {
-      "typedRoutes": true
-    }
+      ],
+      "expo-status-bar"
+    ]
   }
 }

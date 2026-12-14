@@ -1,0 +1,84 @@
+{
+  "host": "NOT A RASPBERRY PI (Windows AMD64)",
+  "engines": [
+    "piper",
+    "espeak",
+    "sapi"
+  ],
+  "results": {
+    "en": {
+      "cached_ms": {
+        "count": 29,
+        "mean_ms": 1.5665103448303979,
+        "median_ms": 1.552700001411722,
+        "p95_ms": 1.783140000043204,
+        "p99_ms": 1.8802600003255063,
+        "min_ms": 1.198800000565825,
+        "max_ms": 1.9147000002703862,
+        "std_ms": 0.11602054019580002,
+        "fps": 638.361567990965
+      },
+      "uncached_ms": {
+        "count": 30,
+        "mean_ms": 95.62107000007624,
+        "median_ms": 95.22220000053494,
+        "p95_ms": 103.11671499957811,
+        "p99_ms": 123.06591000045958,
+        "min_ms": 83.94010000120034,
+        "max_ms": 130.96580000092217,
+        "std_ms": 8.669454074575423,
+        "fps": 10.457946140941559
+      },
+      "status": {
+        "running": true,
+        "muted": false,
+        "audio_output_ok": true,
+        "engines": [
+          "piper",
+          "espeak",
+          "sapi"
+        ],
+        "spoken": 60,
+        "failed": 0,
+        "last_error": null
+      }
+    },
+    "ar": {
+      "cached_ms": {
+        "count": 29,
+        "mean_ms": 1.5599655172740439,
+        "median_ms": 1.5509000004385598,
+        "p95_ms": 1.6575000001466833,
+        "p99_ms": 1.6842999999062158,
+        "min_ms": 1.5040999987832038,
+        "max_ms": 1.692699999694014,
+        "std_ms": 0.04838486712960718,
+        "fps": 641.0398107693088
+      },
+      "uncached_ms": {
+        "count": 30,
+        "mean_ms": 157.77512666669887,
+        "median_ms": 154.86479999981384,
+        "p95_ms": 170.99752999938573,
+        "p99_ms": 224.70912899974797,
+        "min_ms": 140.83430000027874,
+        "max_ms": 246.07629999991332,
+        "std_ms": 18.500164943534543,
+        "fps": 6.338134667529106
+      },
+      "status": {
+        "running": true,
+        "muted": false,
+        "audio_output_ok": true,
+        "engines": [
+          "piper",
+          "espeak",
+          "sapi"
+        ],
+        "spoken": 60,
+        "failed": 0,
+        "last_error": null
+      }
+    }
+  }
+}

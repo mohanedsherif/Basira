@@ -1,0 +1,34 @@
+# Installed by scripts/deploy/setup_pi.sh, which replaces __USER__, __UID__, __HOME__ and
+# __PROFILE__ (basira-core or basira-full).
+[Unit]
+Description=Basira smart glasses
+After=sound.target network.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=__USER__
+SupplementaryGroups=video audio gpio render
+WorkingDirectory=__HOME__/basira/app
+EnvironmentFile=-__HOME__/basira/.env
+Environment=BASIRA_PROFILE=__PROFILE__
+Environment=BASIRA_RUNTIME_DIR=__HOME__/basira/data
+Environment=BASIRA_MODELS_DIR=__HOME__/basira/models
+Environment=PYTHONPATH=__HOME__/basira/app/src
+Environment=PYTHONUNBUFFERED=1
+# Reach the user's PipeWire session; setup_pi.sh enables lingering so it runs without a login.
+Environment=XDG_RUNTIME_DIR=/run/user/__UID__
+ExecStart=__HOME__/basira/venv/bin/python -m basira
+Restart=on-failure
+RestartSec=5
+# The app reports to systemd only while the detector thread is alive.
+WatchdogSec=30
+TimeoutStopSec=15
+MemoryMax=6G
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

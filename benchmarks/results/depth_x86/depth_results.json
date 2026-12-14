@@ -1,0 +1,50 @@
+{
+  "images": 200,
+  "threads": 2,
+  "backends": {
+    "onnx": {
+      "status": "measured",
+      "latency": {
+        "count": 200,
+        "mean_ms": 151.79454099993563,
+        "median_ms": 151.4278500008004,
+        "p95_ms": 167.27667500090317,
+        "p99_ms": 173.30944799949066,
+        "min_ms": 135.12289999925997,
+        "max_ms": 176.92929999975604,
+        "std_ms": 7.330374963694703,
+        "fps": 6.587852194239476
+      }
+    },
+    "tflite": {
+      "status": "measured",
+      "latency": {
+        "count": 200,
+        "mean_ms": 67.10654849992352,
+        "median_ms": 68.28630000018165,
+        "p95_ms": 69.97865499997715,
+        "p99_ms": 70.64509899881159,
+        "min_ms": 42.11079999913636,
+        "max_ms": 70.86689999960072,
+        "std_ms": 3.839047080605637,
+        "fps": 14.901675355887804
+      }
+    }
+  },
+  "onnx_vs_tflite_correlation": 0.9999999999989616,
+  "obstacle_rate_on_general_photos": 0.61,
+  "stability": {
+    "darker": {
+      "mean_map_correlation": 0.9833974625019625,
+      "obstacle_decision_unchanged": 0.91
+    },
+    "brighter": {
+      "mean_map_correlation": 0.975323376308443,
+      "obstacle_decision_unchanged": 0.9
+    },
+    "noise": {
+      "mean_map_correlation": 0.9627465901608048,
+      "obstacle_decision_unchanged": 0.92
+    }
+  }
+}

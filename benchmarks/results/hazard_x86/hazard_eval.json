@@ -1,0 +1,1397 @@
+{
+  "report": {
+    "created": "2026-12-03 15:33",
+    "measured_on": "PC (AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD, cuda); held-out ROD test split (grouped by source photo/video/session). NOT measured on the glasses.",
+    "dataset": "ROD-Dataset, huggingface.co/datasets/Abtinzandi/Obstacle-Detection-Dataset-YOLO (MIT)",
+    "model": "hazard_yolo11n_416.pt",
+    "input_size": 416,
+    "confidence": 0.35,
+    "confidence_chosen_on": "validation split",
+    "validation_at_confidence": {
+      "threshold": 0.35,
+      "tp": 830,
+      "fp": 138,
+      "fn": 478,
+      "objects": 1308,
+      "precision": 0.857,
+      "recall": 0.635,
+      "f1": 0.729,
+      "false_negative_rate": 0.365,
+      "false_positives_per_image": 0.057
+    },
+    "gate": {
+      "precision": 0.75,
+      "recall": 0.5,
+      "min_test_objects": 30,
+      "required_on": "validation and test"
+    },
+    "classes": {
+      "stairs": {
+        "precision": 0.843,
+        "recall": 0.78,
+        "ap50": 0.839,
+        "test_objects": 254,
+        "false_negatives": 56,
+        "validation_precision": 0.934,
+        "validation_recall": 0.84,
+        "recall_low_light": 0.622,
+        "recall_motion_blur": 0.571,
+        "status": "experimental",
+        "why_not": []
+      },
+      "pole": {
+        "precision": 0.554,
+        "recall": 0.391,
+        "ap50": 0.379,
+        "test_objects": 92,
+        "false_negatives": 56,
+        "validation_precision": 0.491,
+        "validation_recall": 0.429,
+        "recall_low_light": 0.228,
+        "recall_motion_blur": 0.12,
+        "status": "unreliable",
+        "why_not": [
+          "validation precision 0.491 < 0.75",
+          "validation recall 0.429 < 0.5",
+          "test precision 0.554 < 0.75",
+          "test recall 0.391 < 0.5"
+        ]
+      },
+      "manhole": {
+        "precision": 0.41,
+        "recall": 0.043,
+        "ap50": 0.184,
+        "test_objects": 375,
+        "false_negatives": 359,
+        "validation_precision": 0.542,
+        "validation_recall": 0.052,
+        "recall_low_light": 0.027,
+        "recall_motion_blur": 0.0,
+        "status": "unreliable",
+        "why_not": [
+          "validation precision 0.542 < 0.75",
+          "validation recall 0.052 < 0.5",
+          "test precision 0.41 < 0.75",
+          "test recall 0.043 < 0.5"
+        ]
+      },
+      "guard rail": {
+        "precision": 0.677,
+        "recall": 0.283,
+        "ap50": 0.314,
+        "test_objects": 237,
+        "false_negatives": 170,
+        "validation_precision": 0.617,
+        "validation_recall": 0.362,
+        "recall_low_light": 0.245,
+        "recall_motion_blur": 0.076,
+        "status": "unreliable",
+        "why_not": [
+          "validation precision 0.617 < 0.75",
+          "validation recall 0.362 < 0.5",
+          "test precision 0.677 < 0.75",
+          "test recall 0.283 < 0.5"
+        ]
+      },
+      "trash bin": {
+        "precision": 0.89,
+        "recall": 0.909,
+        "ap50": 0.889,
+        "test_objects": 231,
+        "false_negatives": 21,
+        "validation_precision": 0.938,
+        "validation_recall": 0.981,
+        "recall_low_light": 0.84,
+        "recall_motion_blur": 0.792,
+        "status": "experimental",
+        "why_not": []
+      },
+      "traffic cone": {
+        "precision": 0.888,
+        "recall": 0.957,
+        "ap50": 0.957,
+        "test_objects": 141,
+        "false_negatives": 6,
+        "validation_precision": 0.958,
+        "validation_recall": 0.968,
+        "recall_low_light": 0.936,
+        "recall_motion_blur": 0.922,
+        "status": "experimental",
+        "why_not": []
+      },
+      "traffic barrel": {
+        "precision": 1.0,
+        "recall": 0.774,
+        "ap50": 0.879,
+        "test_objects": 84,
+        "false_negatives": 19,
+        "validation_precision": 1.0,
+        "validation_recall": 0.984,
+        "recall_low_light": 0.762,
+        "recall_motion_blur": 0.81,
+        "status": "experimental",
+        "why_not": []
+      },
+      "plant pot": {
+        "precision": 0.988,
+        "recall": 0.923,
+        "ap50": 0.966,
+        "test_objects": 91,
+        "false_negatives": 7,
+        "validation_precision": 0.903,
+        "validation_recall": 0.824,
+        "recall_low_light": 0.56,
+        "recall_motion_blur": 0.802,
+        "status": "experimental",
+        "why_not": []
+      },
+      "electrical box": {
+        "precision": 0.947,
+        "recall": 0.922,
+        "ap50": 0.922,
+        "test_objects": 77,
+        "false_negatives": 6,
+        "validation_precision": 0.869,
+        "validation_recall": 1.0,
+        "recall_low_light": 0.909,
+        "recall_motion_blur": 0.857,
+        "status": "experimental",
+        "why_not": []
+      },
+      "bicycle rack": {
+        "precision": 0.872,
+        "recall": 0.919,
+        "ap50": 0.937,
+        "test_objects": 37,
+        "false_negatives": 3,
+        "validation_precision": 1.0,
+        "validation_recall": 0.96,
+        "recall_low_light": 0.622,
+        "recall_motion_blur": 0.297,
+        "status": "experimental",
+        "why_not": []
+      },
+      "tree": {
+        "precision": 0.831,
+        "recall": 0.81,
+        "ap50": 0.817,
+        "test_objects": 310,
+        "false_negatives": 59,
+        "validation_precision": 0.86,
+        "validation_recall": 0.737,
+        "recall_low_light": 0.532,
+        "recall_motion_blur": 0.335,
+        "status": "experimental",
+        "why_not": []
+      }
+    }
+  },
+  "test": {
+    "conditions": {
+      "clean": {
+        "overall": {
+          "threshold": 0.35,
+          "tp": 1167,
+          "fp": 225,
+          "fn": 762,
+          "objects": 1929,
+          "precision": 0.838,
+          "recall": 0.605,
+          "f1": 0.703,
+          "false_negative_rate": 0.395,
+          "false_positives_per_image": 0.062
+        },
+        "map50": 0.735,
+        "classes": {
+          "stairs": {
+            "threshold": 0.35,
+            "tp": 198,
+            "fp": 37,
+            "fn": 56,
+            "objects": 254,
+            "precision": 0.843,
+            "recall": 0.78,
+            "f1": 0.81,
+            "false_negative_rate": 0.22,
+            "false_positives_per_image": 0.01,
+            "ap50": 0.839
+          },
+          "pole": {
+            "threshold": 0.35,
+            "tp": 36,
+            "fp": 29,
+            "fn": 56,
+            "objects": 92,
+            "precision": 0.554,
+            "recall": 0.391,
+            "f1": 0.459,
+            "false_negative_rate": 0.609,
+            "false_positives_per_image": 0.008,
+            "ap50": 0.379
+          },
+          "manhole": {
+            "threshold": 0.35,
+            "tp": 16,
+            "fp": 23,
+            "fn": 359,
+            "objects": 375,
+            "precision": 0.41,
+            "recall": 0.043,
+            "f1": 0.077,
+            "false_negative_rate": 0.957,
+            "false_positives_per_image": 0.006,
+            "ap50": 0.184
+          },
+          "guard rail": {
+            "threshold": 0.35,
+            "tp": 67,
+            "fp": 32,
+            "fn": 170,
+            "objects": 237,
+            "precision": 0.677,
+            "recall": 0.283,
+            "f1": 0.399,
+            "false_negative_rate": 0.717,
+            "false_positives_per_image": 0.009,
+            "ap50": 0.314
+          },
+          "trash bin": {
+            "threshold": 0.35,
+            "tp": 210,
+            "fp": 26,
+            "fn": 21,
+            "objects": 231,
+            "precision": 0.89,
+            "recall": 0.909,
+            "f1": 0.899,
+            "false_negative_rate": 0.091,
+            "false_positives_per_image": 0.007,
+            "ap50": 0.889
+          },
+          "traffic cone": {
+            "threshold": 0.35,
+            "tp": 135,
+            "fp": 17,
+            "fn": 6,
+            "objects": 141,
+            "precision": 0.888,
+            "recall": 0.957,
+            "f1": 0.922,
+            "false_negative_rate": 0.043,
+            "false_positives_per_image": 0.005,
+            "ap50": 0.957
+          },
+          "traffic barrel": {
+            "threshold": 0.35,
+            "tp": 65,
+            "fp": 0,
+            "fn": 19,
+            "objects": 84,
+            "precision": 1.0,
+            "recall": 0.774,
+            "f1": 0.872,
+            "false_negative_rate": 0.226,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.879
+          },
+          "plant pot": {
+            "threshold": 0.35,
+            "tp": 84,
+            "fp": 1,
+            "fn": 7,
+            "objects": 91,
+            "precision": 0.988,
+            "recall": 0.923,
+            "f1": 0.955,
+            "false_negative_rate": 0.077,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.966
+          },
+          "electrical box": {
+            "threshold": 0.35,
+            "tp": 71,
+            "fp": 4,
+            "fn": 6,
+            "objects": 77,
+            "precision": 0.947,
+            "recall": 0.922,
+            "f1": 0.934,
+            "false_negative_rate": 0.078,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.922
+          },
+          "bicycle rack": {
+            "threshold": 0.35,
+            "tp": 34,
+            "fp": 5,
+            "fn": 3,
+            "objects": 37,
+            "precision": 0.872,
+            "recall": 0.919,
+            "f1": 0.895,
+            "false_negative_rate": 0.081,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.937
+          },
+          "tree": {
+            "threshold": 0.35,
+            "tp": 251,
+            "fp": 51,
+            "fn": 59,
+            "objects": 310,
+            "precision": 0.831,
+            "recall": 0.81,
+            "f1": 0.82,
+            "false_negative_rate": 0.19,
+            "false_positives_per_image": 0.014,
+            "ap50": 0.817
+          }
+        }
+      },
+      "low_light": {
+        "overall": {
+          "threshold": 0.35,
+          "tp": 946,
+          "fp": 136,
+          "fn": 983,
+          "objects": 1929,
+          "precision": 0.874,
+          "recall": 0.49,
+          "f1": 0.628,
+          "false_negative_rate": 0.51,
+          "false_positives_per_image": 0.037
+        },
+        "map50": 0.641,
+        "classes": {
+          "stairs": {
+            "threshold": 0.35,
+            "tp": 158,
+            "fp": 21,
+            "fn": 96,
+            "objects": 254,
+            "precision": 0.883,
+            "recall": 0.622,
+            "f1": 0.73,
+            "false_negative_rate": 0.378,
+            "false_positives_per_image": 0.006,
+            "ap50": 0.666
+          },
+          "pole": {
+            "threshold": 0.35,
+            "tp": 21,
+            "fp": 16,
+            "fn": 71,
+            "objects": 92,
+            "precision": 0.568,
+            "recall": 0.228,
+            "f1": 0.326,
+            "false_negative_rate": 0.772,
+            "false_positives_per_image": 0.004,
+            "ap50": 0.294
+          },
+          "manhole": {
+            "threshold": 0.35,
+            "tp": 10,
+            "fp": 9,
+            "fn": 365,
+            "objects": 375,
+            "precision": 0.526,
+            "recall": 0.027,
+            "f1": 0.051,
+            "false_negative_rate": 0.973,
+            "false_positives_per_image": 0.002,
+            "ap50": 0.168
+          },
+          "guard rail": {
+            "threshold": 0.35,
+            "tp": 58,
+            "fp": 18,
+            "fn": 179,
+            "objects": 237,
+            "precision": 0.763,
+            "recall": 0.245,
+            "f1": 0.371,
+            "false_negative_rate": 0.755,
+            "false_positives_per_image": 0.005,
+            "ap50": 0.268
+          },
+          "trash bin": {
+            "threshold": 0.35,
+            "tp": 194,
+            "fp": 33,
+            "fn": 37,
+            "objects": 231,
+            "precision": 0.855,
+            "recall": 0.84,
+            "f1": 0.847,
+            "false_negative_rate": 0.16,
+            "false_positives_per_image": 0.009,
+            "ap50": 0.817
+          },
+          "traffic cone": {
+            "threshold": 0.35,
+            "tp": 132,
+            "fp": 18,
+            "fn": 9,
+            "objects": 141,
+            "precision": 0.88,
+            "recall": 0.936,
+            "f1": 0.907,
+            "false_negative_rate": 0.064,
+            "false_positives_per_image": 0.005,
+            "ap50": 0.938
+          },
+          "traffic barrel": {
+            "threshold": 0.35,
+            "tp": 64,
+            "fp": 3,
+            "fn": 20,
+            "objects": 84,
+            "precision": 0.955,
+            "recall": 0.762,
+            "f1": 0.848,
+            "false_negative_rate": 0.238,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.814
+          },
+          "plant pot": {
+            "threshold": 0.35,
+            "tp": 51,
+            "fp": 0,
+            "fn": 40,
+            "objects": 91,
+            "precision": 1.0,
+            "recall": 0.56,
+            "f1": 0.718,
+            "false_negative_rate": 0.44,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.756
+          },
+          "electrical box": {
+            "threshold": 0.35,
+            "tp": 70,
+            "fp": 4,
+            "fn": 7,
+            "objects": 77,
+            "precision": 0.946,
+            "recall": 0.909,
+            "f1": 0.927,
+            "false_negative_rate": 0.091,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.921
+          },
+          "bicycle rack": {
+            "threshold": 0.35,
+            "tp": 23,
+            "fp": 0,
+            "fn": 14,
+            "objects": 37,
+            "precision": 1.0,
+            "recall": 0.622,
+            "f1": 0.767,
+            "false_negative_rate": 0.378,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.753
+          },
+          "tree": {
+            "threshold": 0.35,
+            "tp": 165,
+            "fp": 14,
+            "fn": 145,
+            "objects": 310,
+            "precision": 0.922,
+            "recall": 0.532,
+            "f1": 0.675,
+            "false_negative_rate": 0.468,
+            "false_positives_per_image": 0.004,
+            "ap50": 0.657
+          }
+        }
+      },
+      "motion_blur": {
+        "overall": {
+          "threshold": 0.35,
+          "tp": 809,
+          "fp": 140,
+          "fn": 1120,
+          "objects": 1929,
+          "precision": 0.852,
+          "recall": 0.419,
+          "f1": 0.562,
+          "false_negative_rate": 0.581,
+          "false_positives_per_image": 0.038
+        },
+        "map50": 0.561,
+        "classes": {
+          "stairs": {
+            "threshold": 0.35,
+            "tp": 145,
+            "fp": 38,
+            "fn": 109,
+            "objects": 254,
+            "precision": 0.792,
+            "recall": 0.571,
+            "f1": 0.664,
+            "false_negative_rate": 0.429,
+            "false_positives_per_image": 0.01,
+            "ap50": 0.633
+          },
+          "pole": {
+            "threshold": 0.35,
+            "tp": 11,
+            "fp": 2,
+            "fn": 81,
+            "objects": 92,
+            "precision": 0.846,
+            "recall": 0.12,
+            "f1": 0.21,
+            "false_negative_rate": 0.88,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.207
+          },
+          "manhole": {
+            "threshold": 0.35,
+            "tp": 0,
+            "fp": 0,
+            "fn": 375,
+            "objects": 375,
+            "precision": null,
+            "recall": 0.0,
+            "f1": 0.0,
+            "false_negative_rate": 1.0,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.084
+          },
+          "guard rail": {
+            "threshold": 0.35,
+            "tp": 18,
+            "fp": 2,
+            "fn": 219,
+            "objects": 237,
+            "precision": 0.9,
+            "recall": 0.076,
+            "f1": 0.14,
+            "false_negative_rate": 0.924,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.124
+          },
+          "trash bin": {
+            "threshold": 0.35,
+            "tp": 183,
+            "fp": 31,
+            "fn": 48,
+            "objects": 231,
+            "precision": 0.855,
+            "recall": 0.792,
+            "f1": 0.822,
+            "false_negative_rate": 0.208,
+            "false_positives_per_image": 0.008,
+            "ap50": 0.808
+          },
+          "traffic cone": {
+            "threshold": 0.35,
+            "tp": 130,
+            "fp": 9,
+            "fn": 11,
+            "objects": 141,
+            "precision": 0.935,
+            "recall": 0.922,
+            "f1": 0.929,
+            "false_negative_rate": 0.078,
+            "false_positives_per_image": 0.002,
+            "ap50": 0.932
+          },
+          "traffic barrel": {
+            "threshold": 0.35,
+            "tp": 68,
+            "fp": 5,
+            "fn": 16,
+            "objects": 84,
+            "precision": 0.932,
+            "recall": 0.81,
+            "f1": 0.866,
+            "false_negative_rate": 0.19,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.847
+          },
+          "plant pot": {
+            "threshold": 0.35,
+            "tp": 73,
+            "fp": 23,
+            "fn": 18,
+            "objects": 91,
+            "precision": 0.76,
+            "recall": 0.802,
+            "f1": 0.781,
+            "false_negative_rate": 0.198,
+            "false_positives_per_image": 0.006,
+            "ap50": 0.77
+          },
+          "electrical box": {
+            "threshold": 0.35,
+            "tp": 66,
+            "fp": 0,
+            "fn": 11,
+            "objects": 77,
+            "precision": 1.0,
+            "recall": 0.857,
+            "f1": 0.923,
+            "false_negative_rate": 0.143,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.882
+          },
+          "bicycle rack": {
+            "threshold": 0.35,
+            "tp": 11,
+            "fp": 6,
+            "fn": 26,
+            "objects": 37,
+            "precision": 0.647,
+            "recall": 0.297,
+            "f1": 0.407,
+            "false_negative_rate": 0.703,
+            "false_positives_per_image": 0.002,
+            "ap50": 0.404
+          },
+          "tree": {
+            "threshold": 0.35,
+            "tp": 104,
+            "fp": 24,
+            "fn": 206,
+            "objects": 310,
+            "precision": 0.812,
+            "recall": 0.335,
+            "f1": 0.475,
+            "false_negative_rate": 0.665,
+            "false_positives_per_image": 0.007,
+            "ap50": 0.485
+          }
+        }
+      },
+      "distant": {
+        "overall": {
+          "threshold": 0.35,
+          "tp": 1131,
+          "fp": 173,
+          "fn": 798,
+          "objects": 1929,
+          "precision": 0.867,
+          "recall": 0.586,
+          "f1": 0.7,
+          "false_negative_rate": 0.414,
+          "false_positives_per_image": 0.047
+        },
+        "map50": 0.733,
+        "classes": {
+          "stairs": {
+            "threshold": 0.35,
+            "tp": 178,
+            "fp": 32,
+            "fn": 76,
+            "objects": 254,
+            "precision": 0.848,
+            "recall": 0.701,
+            "f1": 0.767,
+            "false_negative_rate": 0.299,
+            "false_positives_per_image": 0.009,
+            "ap50": 0.766
+          },
+          "pole": {
+            "threshold": 0.35,
+            "tp": 28,
+            "fp": 15,
+            "fn": 64,
+            "objects": 92,
+            "precision": 0.651,
+            "recall": 0.304,
+            "f1": 0.415,
+            "false_negative_rate": 0.696,
+            "false_positives_per_image": 0.004,
+            "ap50": 0.409
+          },
+          "manhole": {
+            "threshold": 0.35,
+            "tp": 11,
+            "fp": 2,
+            "fn": 364,
+            "objects": 375,
+            "precision": 0.846,
+            "recall": 0.029,
+            "f1": 0.057,
+            "false_negative_rate": 0.971,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.25
+          },
+          "guard rail": {
+            "threshold": 0.35,
+            "tp": 72,
+            "fp": 28,
+            "fn": 165,
+            "objects": 237,
+            "precision": 0.72,
+            "recall": 0.304,
+            "f1": 0.427,
+            "false_negative_rate": 0.696,
+            "false_positives_per_image": 0.008,
+            "ap50": 0.308
+          },
+          "trash bin": {
+            "threshold": 0.35,
+            "tp": 202,
+            "fp": 21,
+            "fn": 29,
+            "objects": 231,
+            "precision": 0.906,
+            "recall": 0.874,
+            "f1": 0.89,
+            "false_negative_rate": 0.126,
+            "false_positives_per_image": 0.006,
+            "ap50": 0.894
+          },
+          "traffic cone": {
+            "threshold": 0.35,
+            "tp": 131,
+            "fp": 18,
+            "fn": 10,
+            "objects": 141,
+            "precision": 0.879,
+            "recall": 0.929,
+            "f1": 0.903,
+            "false_negative_rate": 0.071,
+            "false_positives_per_image": 0.005,
+            "ap50": 0.942
+          },
+          "traffic barrel": {
+            "threshold": 0.35,
+            "tp": 70,
+            "fp": 2,
+            "fn": 14,
+            "objects": 84,
+            "precision": 0.972,
+            "recall": 0.833,
+            "f1": 0.897,
+            "false_negative_rate": 0.167,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.867
+          },
+          "plant pot": {
+            "threshold": 0.35,
+            "tp": 84,
+            "fp": 3,
+            "fn": 7,
+            "objects": 91,
+            "precision": 0.966,
+            "recall": 0.923,
+            "f1": 0.944,
+            "false_negative_rate": 0.077,
+            "false_positives_per_image": 0.001,
+            "ap50": 0.933
+          },
+          "electrical box": {
+            "threshold": 0.35,
+            "tp": 71,
+            "fp": 1,
+            "fn": 6,
+            "objects": 77,
+            "precision": 0.986,
+            "recall": 0.922,
+            "f1": 0.953,
+            "false_negative_rate": 0.078,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.934
+          },
+          "bicycle rack": {
+            "threshold": 0.35,
+            "tp": 35,
+            "fp": 1,
+            "fn": 2,
+            "objects": 37,
+            "precision": 0.972,
+            "recall": 0.946,
+            "f1": 0.959,
+            "false_negative_rate": 0.054,
+            "false_positives_per_image": 0.0,
+            "ap50": 0.932
+          },
+          "tree": {
+            "threshold": 0.35,
+            "tp": 249,
+            "fp": 50,
+            "fn": 61,
+            "objects": 310,
+            "precision": 0.833,
+            "recall": 0.803,
+            "f1": 0.818,
+            "false_negative_rate": 0.197,
+            "false_positives_per_image": 0.014,
+            "ap50": 0.829
+          }
+        }
+      },
+      "occluded": {
+        "overall": {
+          "threshold": 0.35,
+          "tp": 466,
+          "fp": 630,
+          "fn": 1463,
+          "objects": 1929,
+          "precision": 0.425,
+          "recall": 0.242,
+          "f1": 0.308,
+          "false_negative_rate": 0.758,
+          "false_positives_per_image": 0.173
+        },
+        "map50": 0.383,
+        "classes": {
+          "stairs": {
+            "threshold": 0.35,
+            "tp": 7,
+            "fp": 230,
+            "fn": 247,
+            "objects": 254,
+            "precision": 0.03,
+            "recall": 0.028,
+            "f1": 0.029,
+            "false_negative_rate": 0.972,
+            "false_positives_per_image": 0.063,
+            "ap50": 0.004
+          },
+          "pole": {
+            "threshold": 0.35,
+            "tp": 13,
+            "fp": 21,
+            "fn": 79,
+            "objects": 92,
+            "precision": 0.382,
+            "recall": 0.141,
+            "f1": 0.206,
+            "false_negative_rate": 0.859,
+            "false_positives_per_image": 0.006,
+            "ap50": 0.142
+          },
+          "manhole": {
+            "threshold": 0.35,
+            "tp": 1,
+            "fp": 19,
+            "fn": 374,
+            "objects": 375,
+            "precision": 0.05,
+            "recall": 0.003,
+            "f1": 0.005,
+            "false_negative_rate": 0.997,
+            "false_positives_per_image": 0.005,
+            "ap50": 0.01
+          },
+          "guard rail": {
+            "threshold": 0.35,
+            "tp": 30,
+            "fp": 70,
+            "fn": 207,
+            "objects": 237,
+            "precision": 0.3,
+            "recall": 0.127,
+            "f1": 0.178,
+            "false_negative_rate": 0.873,
+            "false_positives_per_image": 0.019,
+            "ap50": 0.073
+          },
+          "trash bin": {
+            "threshold": 0.35,
+            "tp": 136,
+            "fp": 45,
+            "fn": 95,
+            "objects": 231,
+            "precision": 0.751,
+            "recall": 0.589,
+            "f1": 0.66,
+            "false_negative_rate": 0.411,
+            "false_positives_per_image": 0.012,
+            "ap50": 0.619
+          },
+          "traffic cone": {
+            "threshold": 0.35,
+            "tp": 65,
+            "fp": 45,
+            "fn": 76,
+            "objects": 141,
+            "precision": 0.591,
+            "recall": 0.461,
+            "f1": 0.518,
+            "false_negative_rate": 0.539,
+            "false_positives_per_image": 0.012,
+            "ap50": 0.488
+          },
+          "traffic barrel": {
+            "threshold": 0.35,
+            "tp": 45,
+            "fp": 35,
+            "fn": 39,
+            "objects": 84,
+            "precision": 0.562,
+            "recall": 0.536,
+            "f1": 0.549,
+            "false_negative_rate": 0.464,
+            "false_positives_per_image": 0.01,
+            "ap50": 0.518
+          },
+          "plant pot": {
+            "threshold": 0.35,
+            "tp": 79,
+            "fp": 7,
+            "fn": 12,
+            "objects": 91,
+            "precision": 0.919,
+            "recall": 0.868,
+            "f1": 0.893,
+            "false_negative_rate": 0.132,
+            "false_positives_per_image": 0.002,
+            "ap50": 0.904
+          },
+          "electrical box": {
+            "threshold": 0.35,
+            "tp": 55,
+            "fp": 18,
+            "fn": 22,
+            "objects": 77,
+            "precision": 0.753,
+            "recall": 0.714,
+            "f1": 0.733,
+            "false_negative_rate": 0.286,
+            "false_positives_per_image": 0.005,
+            "ap50": 0.763
+          },
+          "bicycle rack": {
+            "threshold": 0.35,
+            "tp": 27,
+            "fp": 22,
+            "fn": 10,
+            "objects": 37,
+            "precision": 0.551,
+            "recall": 0.73,
+            "f1": 0.628,
+            "false_negative_rate": 0.27,
+            "false_positives_per_image": 0.006,
+            "ap50": 0.685
+          },
+          "tree": {
+            "threshold": 0.35,
+            "tp": 8,
+            "fp": 118,
+            "fn": 302,
+            "objects": 310,
+            "precision": 0.063,
+            "recall": 0.026,
+            "f1": 0.037,
+            "false_negative_rate": 0.974,
+            "false_positives_per_image": 0.032,
+            "ap50": 0.012
+          }
+        }
+      }
+    },
+    "pc_gpu_latency_ms_median": 9.1
+  },
+  "coco_models_on_rod_test": {
+    "yolo11n.pt@416": {
+      "clean": {
+        "recall": 0.625,
+        "objects": 3659,
+        "classes": {
+          "bench": {
+            "recall": 0.8,
+            "objects": 100,
+            "false_negatives": 20
+          },
+          "bicycle": {
+            "recall": 0.435,
+            "objects": 69,
+            "false_negatives": 39
+          },
+          "bus": {
+            "recall": 0.684,
+            "objects": 155,
+            "false_negatives": 49
+          },
+          "car": {
+            "recall": 0.725,
+            "objects": 1037,
+            "false_negatives": 285
+          },
+          "chair": {
+            "recall": 0.627,
+            "objects": 255,
+            "false_negatives": 95
+          },
+          "dog": {
+            "recall": 0.619,
+            "objects": 105,
+            "false_negatives": 40
+          },
+          "fire hydrant": {
+            "recall": 1.0,
+            "objects": 37,
+            "false_negatives": 0
+          },
+          "motorcycle": {
+            "recall": 0.624,
+            "objects": 133,
+            "false_negatives": 50
+          },
+          "person": {
+            "recall": 0.538,
+            "objects": 1634,
+            "false_negatives": 755
+          },
+          "truck": {
+            "recall": 0.701,
+            "objects": 134,
+            "false_negatives": 40
+          }
+        }
+      },
+      "low_light": {
+        "recall": 0.617,
+        "objects": 3659,
+        "classes": {
+          "bench": {
+            "recall": 0.87,
+            "objects": 100,
+            "false_negatives": 13
+          },
+          "bicycle": {
+            "recall": 0.435,
+            "objects": 69,
+            "false_negatives": 39
+          },
+          "bus": {
+            "recall": 0.652,
+            "objects": 155,
+            "false_negatives": 54
+          },
+          "car": {
+            "recall": 0.716,
+            "objects": 1037,
+            "false_negatives": 294
+          },
+          "chair": {
+            "recall": 0.682,
+            "objects": 255,
+            "false_negatives": 81
+          },
+          "dog": {
+            "recall": 0.657,
+            "objects": 105,
+            "false_negatives": 36
+          },
+          "fire hydrant": {
+            "recall": 1.0,
+            "objects": 37,
+            "false_negatives": 0
+          },
+          "motorcycle": {
+            "recall": 0.617,
+            "objects": 133,
+            "false_negatives": 51
+          },
+          "person": {
+            "recall": 0.518,
+            "objects": 1634,
+            "false_negatives": 787
+          },
+          "truck": {
+            "recall": 0.664,
+            "objects": 134,
+            "false_negatives": 45
+          }
+        }
+      },
+      "motion_blur": {
+        "recall": 0.475,
+        "objects": 3659,
+        "classes": {
+          "bench": {
+            "recall": 0.33,
+            "objects": 100,
+            "false_negatives": 67
+          },
+          "bicycle": {
+            "recall": 0.406,
+            "objects": 69,
+            "false_negatives": 41
+          },
+          "bus": {
+            "recall": 0.542,
+            "objects": 155,
+            "false_negatives": 71
+          },
+          "car": {
+            "recall": 0.558,
+            "objects": 1037,
+            "false_negatives": 458
+          },
+          "chair": {
+            "recall": 0.455,
+            "objects": 255,
+            "false_negatives": 139
+          },
+          "dog": {
+            "recall": 0.429,
+            "objects": 105,
+            "false_negatives": 60
+          },
+          "fire hydrant": {
+            "recall": 0.676,
+            "objects": 37,
+            "false_negatives": 12
+          },
+          "motorcycle": {
+            "recall": 0.511,
+            "objects": 133,
+            "false_negatives": 65
+          },
+          "person": {
+            "recall": 0.453,
+            "objects": 1634,
+            "false_negatives": 893
+          },
+          "truck": {
+            "recall": 0.134,
+            "objects": 134,
+            "false_negatives": 116
+          }
+        }
+      }
+    },
+    "yolo11s.pt@416": {
+      "clean": {
+        "recall": 0.673,
+        "objects": 3659,
+        "classes": {
+          "bench": {
+            "recall": 0.91,
+            "objects": 100,
+            "false_negatives": 9
+          },
+          "bicycle": {
+            "recall": 0.493,
+            "objects": 69,
+            "false_negatives": 35
+          },
+          "bus": {
+            "recall": 0.748,
+            "objects": 155,
+            "false_negatives": 39
+          },
+          "car": {
+            "recall": 0.748,
+            "objects": 1037,
+            "false_negatives": 261
+          },
+          "chair": {
+            "recall": 0.651,
+            "objects": 255,
+            "false_negatives": 89
+          },
+          "dog": {
+            "recall": 0.657,
+            "objects": 105,
+            "false_negatives": 36
+          },
+          "fire hydrant": {
+            "recall": 1.0,
+            "objects": 37,
+            "false_negatives": 0
+          },
+          "motorcycle": {
+            "recall": 0.692,
+            "objects": 133,
+            "false_negatives": 41
+          },
+          "person": {
+            "recall": 0.6,
+            "objects": 1634,
+            "false_negatives": 654
+          },
+          "truck": {
+            "recall": 0.754,
+            "objects": 134,
+            "false_negatives": 33
+          }
+        }
+      },
+      "low_light": {
+        "recall": 0.671,
+        "objects": 3659,
+        "classes": {
+          "bench": {
+            "recall": 0.91,
+            "objects": 100,
+            "false_negatives": 9
+          },
+          "bicycle": {
+            "recall": 0.464,
+            "objects": 69,
+            "false_negatives": 37
+          },
+          "bus": {
+            "recall": 0.742,
+            "objects": 155,
+            "false_negatives": 40
+          },
+          "car": {
+            "recall": 0.766,
+            "objects": 1037,
+            "false_negatives": 243
+          },
+          "chair": {
+            "recall": 0.686,
+            "objects": 255,
+            "false_negatives": 80
+          },
+          "dog": {
+            "recall": 0.657,
+            "objects": 105,
+            "false_negatives": 36
+          },
+          "fire hydrant": {
+            "recall": 1.0,
+            "objects": 37,
+            "false_negatives": 0
+          },
+          "motorcycle": {
+            "recall": 0.699,
+            "objects": 133,
+            "false_negatives": 40
+          },
+          "person": {
+            "recall": 0.581,
+            "objects": 1634,
+            "false_negatives": 685
+          },
+          "truck": {
+            "recall": 0.746,
+            "objects": 134,
+            "false_negatives": 34
+          }
+        }
+      },
+      "motion_blur": {
+        "recall": 0.541,
+        "objects": 3659,
+        "classes": {
+          "bench": {
+            "recall": 0.54,
+            "objects": 100,
+            "false_negatives": 46
+          },
+          "bicycle": {
+            "recall": 0.449,
+            "objects": 69,
+            "false_negatives": 38
+          },
+          "bus": {
+            "recall": 0.677,
+            "objects": 155,
+            "false_negatives": 50
+          },
+          "car": {
+            "recall": 0.601,
+            "objects": 1037,
+            "false_negatives": 414
+          },
+          "chair": {
+            "recall": 0.675,
+            "objects": 255,
+            "false_negatives": 83
+          },
+          "dog": {
+            "recall": 0.648,
+            "objects": 105,
+            "false_negatives": 37
+          },
+          "fire hydrant": {
+            "recall": 0.946,
+            "objects": 37,
+            "false_negatives": 2
+          },
+          "motorcycle": {
+            "recall": 0.624,
+            "objects": 133,
+            "false_negatives": 50
+          },
+          "person": {
+            "recall": 0.47,
+            "objects": 1634,
+            "false_negatives": 866
+          },
+          "truck": {
+            "recall": 0.291,
+            "objects": 134,
+            "false_negatives": 95
+          }
+        }
+      }
+    }
+  },
+  "split": {
+    "split_images": {
+      "test": 3649,
+      "train": 18244,
+      "val": 2433
+    },
+    "split_boxes": {
+      "train": {
+        "manhole": 1875,
+        "tree": 1556,
+        "guard rail": 1188,
+        "plant pot": 472,
+        "traffic cone": 706,
+        "stairs": 1264,
+        "traffic barrel": 431,
+        "trash bin": 1163,
+        "pole": 463,
+        "bicycle rack": 182,
+        "electrical box": 383
+      },
+      "val": {
+        "guard rail": 160,
+        "tree": 209,
+        "manhole": 251,
+        "stairs": 169,
+        "trash bin": 155,
+        "traffic cone": 94,
+        "bicycle rack": 25,
+        "traffic barrel": 61,
+        "plant pot": 68,
+        "electrical box": 53,
+        "pole": 63
+      },
+      "test": {
+        "stairs": 254,
+        "guard rail": 237,
+        "tree": 310,
+        "manhole": 375,
+        "traffic cone": 141,
+        "trash bin": 231,
+        "bicycle rack": 37,
+        "traffic barrel": 84,
+        "plant pot": 91,
+        "electrical box": 77,
+        "pole": 92
+      }
+    },
+    "groups": 13795,
+    "published_split_leakage": {
+      "valid": {
+        "images": 3511,
+        "leaking_into_train": 1155,
+        "share": 0.329
+      },
+      "test": {
+        "images": 1629,
+        "leaking_into_train": 572,
+        "share": 0.3511
+      }
+    }
+  }
+}

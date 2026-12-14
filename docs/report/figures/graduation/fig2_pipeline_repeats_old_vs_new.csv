@@ -1,0 +1,4 @@
+scenario,old,new
+Class flicker: one car read as car/truck/car...,2,1
+Boundary jitter: a person standing on the left/ahead border,2,1
+Duplicate boxes: one vehicle reported as car AND truck in every frame,2,1

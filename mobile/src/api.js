@@ -1,0 +1,122 @@
+// Client for the Basira local API (src/basira/api/server.py). No React Native imports, so the
+// same file runs under Node for the contract tests.
+
+export const TERMINAL_SOS_STATES = ['accepted', 'failed', 'unknown', 'dry_run', 'cancelled'];
+
+// Worded to claim only what the glasses know. "accepted" is not "delivered": Telegram took the
+// message, and nothing reports whether a person read it.
+const SOS_TEXT = {
+  pending: 'Saved on the glasses, sending now.',
+  sending: 'Sending now.',
+  retrying: 'Could not send yet. Still trying.',
+  accepted: 'Accepted by Telegram. We cannot confirm anyone has read it. Call someone if you can.',
+  failed: 'Could not be sent. Call for help another way.',
+  unknown: 'Delivery unknown: it may or may not have arrived. Call for help another way.',
+  dry_run: 'Test mode: nothing was sent to anyone.',
+  cancelled: 'Cancelled.',
+};
+
+export function describeSosStatus(status) {
+  return SOS_TEXT[status] ?? `Unknown status: ${status}`;
+}
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function normaliseBaseUrl(address) {
+  const trimmed = address.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  return /:\d+$/.test(withScheme) ? withScheme : `${withScheme}:8765`;
+}
+
+export function newRequestId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function send({ baseUrl, token, fetchImpl, timeoutMs }, method, path, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Expo Web's JSON POST causes a browser OPTIONS preflight. The Pi only permits it for
+  // explicit development origins; Android Expo Go has no browser CORS enforcement.
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let response;
+  try {
+    response = await fetchImpl(`${baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    throw new ApiError(error.name === 'AbortError' ? 'The glasses did not answer in time' : 'Cannot reach the glasses', 0);
+  } finally {
+    clearTimeout(timer);
+  }
+  let payload = {};
+  try {
+    payload = await response.json();
+  } catch {
+    // An empty or non-JSON body is handled by the status check below.
+  }
+  if (!response.ok) {
+    throw new ApiError(payload.error ?? `Request failed (${response.status})`, response.status);
+  }
+  return payload;
+}
+
+// Exchange the 6-digit code printed by scripts/deploy/pair_phone.sh on the glasses for the API
+// token. Returns { baseUrl, token } to keep in secure storage. No token is needed to call it.
+export async function pairWithCode({ address, code, fetchImpl = fetch, timeoutMs = 5000 }) {
+  const baseUrl = normaliseBaseUrl(address ?? '');
+  const pin = String(code ?? '').replace(/\s+/g, '');
+  if (!baseUrl) throw new ApiError('Enter the glasses address.', 0);
+  if (!/^\d{6}$/.test(pin)) throw new ApiError('The pairing code has 6 digits.', 0);
+  try {
+    const { token } = await send({ baseUrl, fetchImpl, timeoutMs }, 'POST', '/pair', { pin });
+    return { baseUrl, token };
+  } catch (error) {
+    if (error.status === 403) throw new ApiError('Wrong pairing code. Check it and try again.', 403);
+    if (error.status === 409) {
+      throw new ApiError('Pairing is not open, or the code was used or expired. Run pair_phone.sh on the glasses and use the new code.', 409);
+    }
+    throw error;
+  }
+}
+
+// Reads that the app repeats every couple of seconds use readTimeoutMs: the glasses answer them in
+// well under a second on the local network (measured 80-260 ms), so waiting longer only delays
+// noticing that they are off. Actions (commands, settings, SOS) keep the longer timeoutMs.
+export function createClient({ baseUrl, token, fetchImpl = fetch, timeoutMs = 5000, readTimeoutMs = 3000 }) {
+  const request = (method, path, body) => send({ baseUrl, token, fetchImpl, timeoutMs }, method, path, body);
+  const read = (path) => send({ baseUrl, token, fetchImpl, timeoutMs: readTimeoutMs }, 'GET', path);
+
+  return {
+    health: () => read('/health'),
+    // Opens a pairing window for another phone; answers { pin, expires_in }.
+    startPairing: () => request('POST', '/pairing/start'),
+    status: () => read('/status'),
+    detections: () => read('/detections'),
+    // Demonstration view: models, objects with track ids, alert reasons, measured performance.
+    diagnostics: () => read('/diagnostics'),
+    command: (name) => request('POST', `/commands/${name}`),
+    settings: (values) => request('POST', '/settings', values),
+    faces: () => read('/faces'),
+    deleteFace: (id) => request('DELETE', `/faces/${encodeURIComponent(id)}`),
+    sosList: () => read('/sos'),
+    sosEvent: (id) => read(`/sos/${encodeURIComponent(id)}`),
+    sosCancel: (id) => request('POST', `/sos/${encodeURIComponent(id)}/cancel`),
+    // Voice assistant: the glasses record and transcribe; the app starts it and follows its state.
+    voiceStatus: () => read('/voice'),
+    voiceStart: () => request('POST', '/voice/start'),
+    voiceCancel: () => request('POST', '/voice/cancel'),
+    // Reuse the same requestId when retrying, so a lost reply cannot raise a second alert.
+    sos: ({ requestId, message, latitude, longitude }) =>
+      request('POST', '/sos', { request_id: requestId, message, latitude, longitude }),
+  };
+}

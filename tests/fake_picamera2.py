@@ -1,0 +1,123 @@
+"""
+A stand-in for picamera2 with the real library's method signatures (checked against
+raspberrypi/picamera2 main, picamera2/picamera2.py). A wrong keyword therefore fails here the
+way it would on the device. It proves the adapter's logic, not that a real sensor works.
+"""
+
+import sys
+import types
+
+import numpy as np
+
+
+class FakePicamera2:
+    cameras = [{"Model": "imx708_wide", "Id": "/base/axi/csi", "Num": 0, "Location": 2, "Rotation": 0}]
+    instances = []
+    fail_after = None          # raise on the Nth capture, like a dropped ribbon cable
+    timeout_every = 0
+    controls_available = {"AfMode": (0, 2, 0), "FrameRate": (1, 120, 30)}
+
+    @staticmethod
+    def global_camera_info():
+        return list(FakePicamera2.cameras)
+
+    def __init__(self, camera_num=0):
+        self.camera_num = camera_num
+        self.configured = None
+        self.started = False
+        self.closed = False
+        self.captures = 0
+        self.set_controls_calls = []
+        self.camera_controls = dict(self.controls_available)
+        FakePicamera2.instances.append(self)
+
+    def create_video_configuration(self, main={}, lores=None, raw={}, transform=None, colour_space=None,
+                                   buffer_count=6, controls={}, display="main", encode="main",
+                                   queue=True, sensor={}, use_case="video"):
+        return {"kind": "video", "main": main, "controls": controls, "queue": queue, "sensor": dict(sensor),
+                "transform": transform}
+
+    def create_still_configuration(self, main={}, lores=None, raw={}, transform=None, colour_space=None,
+                                   buffer_count=1, controls={}, display=None, encode=None, queue=True,
+                                   sensor={}, use_case="still"):
+        return {"kind": "still", "main": main, "transform": transform}
+
+    def configure(self, camera_config=None):
+        self.configured = camera_config
+
+    def start(self, config=None, show_preview=False):
+        assert self.configured is not None, "start() before configure()"
+        self.started = True
+
+    # IMX708 modes as `rpicam-hello --list-cameras` reports them on a Pi 5:
+    # 1536x864 is a centre crop of the sensor, 2304x1296 the whole sensor binned.
+    SENSOR_MODES = {(1536, 864): (768, 432, 3072, 1728), (2304, 1296): (0, 0, 4608, 2592)}
+
+    def _sensor_mode(self):
+        requested = (self.configured or {}).get("sensor", {}).get("output_size")
+        return tuple(requested) if requested in self.SENSOR_MODES else (1536, 864)
+
+    def camera_configuration(self):
+        return {**(self.configured or {}), "sensor": {"output_size": self._sensor_mode(), "bit_depth": 10}}
+
+    def capture_metadata(self, wait=None, signal_function=None):
+        assert self.started and not self.closed, "metadata from a stopped camera"
+        x, y, w, h = self.SENSOR_MODES[self._sensor_mode()]
+        out_w, out_h = self.configured["main"]["size"]
+        crop_w = min(w, round(h * out_w / out_h))      # the ISP keeps the output aspect ratio
+        return {"ScalerCrop": (x + (w - crop_w) // 2, y, crop_w, h)}
+
+    def set_controls(self, controls):
+        self.set_controls_calls.append(controls)
+
+    def capture_array(self, name="main", wait=None, signal_function=None):
+        assert self.started and not self.closed, "capture on a stopped camera"
+        self.captures += 1
+        if self.fail_after is not None and self.captures > self.fail_after:
+            raise RuntimeError("Device timeout detected")
+        if self.timeout_every and self.captures % self.timeout_every == 0:
+            raise TimeoutError
+        w, h = self.configured["main"]["size"]
+        frame = np.zeros((h, w, 3), np.uint8)
+        frame[:, :, 0] = 255          # RGB888 in Picamera2 terms: byte 0 is blue
+        return frame
+
+    def switch_mode_and_capture_array(self, camera_config, name="main", wait=None,
+                                      signal_function=None, delay=0):
+        self.still_configs = getattr(self, "still_configs", []) + [camera_config]
+        w, h = camera_config["main"]["size"]
+        return np.zeros((h, w, 3), np.uint8)
+
+    def stop(self):
+        self.started = False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeTransform:
+    """libcamera.Transform(hflip=0, vflip=0, transpose=0, rotation=0) as the real binding takes it."""
+    def __init__(self, hflip=0, vflip=0, transpose=0, rotation=0):
+        if rotation:          # the binding folds rotation into flips; only 0/180 are used here
+            hflip, vflip = hflip ^ 1, vflip ^ 1
+        self.hflip, self.vflip, self.transpose = int(bool(hflip)), int(bool(vflip)), int(bool(transpose))
+
+    def __eq__(self, other):
+        return isinstance(other, FakeTransform) and vars(self) == vars(other)
+
+    def __repr__(self):
+        return f"<Transform hflip={self.hflip} vflip={self.vflip} transpose={self.transpose}>"
+
+
+def install(monkeypatch):
+    FakePicamera2.instances = []
+    FakePicamera2.fail_after = None
+    FakePicamera2.timeout_every = 0
+    FakePicamera2.cameras = [{"Model": "imx708_wide", "Id": "/base/axi/csi", "Num": 0}]
+    module = types.ModuleType("picamera2")
+    module.Picamera2 = FakePicamera2
+    monkeypatch.setitem(sys.modules, "picamera2", module)
+    libcamera = types.ModuleType("libcamera")
+    libcamera.Transform = FakeTransform
+    monkeypatch.setitem(sys.modules, "libcamera", libcamera)
+    return FakePicamera2

@@ -10,55 +10,30 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "ultralytics",
-    "opencv-python<5",
+    "opencv-python",
     "numpy",
     "requests",
-    "edge-tts",
     "pygame",
-    "click>=8.4.2,<9",
+    "piper-tts",
+    "psutil",
 ]
 
 [project.optional-dependencies]
-# Hands-free voice commands and push-to-talk questions
-voice = ["faster-whisper", "sounddevice", "onnxruntime", "sherpa-onnx"]
-# Omi devices over Bluetooth LE (Omi Glass / pendant); also needs system libopus
-omi = ["bleak", "opuslib"]
-# Raspberry Pi 5: NCNN runtime for the exported YOLO model and offline Piper TTS.
-# Picamera2 comes from apt (python3-picamera2), see docs/pi5_setup.md.
-pi = ["ncnn", "piper-tts"]
-dev = ["pytest", "ruff"]
+ocr = ["easyocr"]
+cloud-tts = ["edge-tts", "gTTS"]
 
 [project.scripts]
 basira = "basira.app:main"
-basira-faces = "basira.tools.faces:main"
 basira-calibrate = "basira.tools.calibrate:main"
-basira-doctor = "basira.tools.doctor:main"
-basira-ocr-bench = "basira.tools.ocr_bench:main"
-basira-mobile-api = "basira.api.mobile:main"
-basira-omi-scan = "basira.omi.scan:main"
+basira-register-face = "basira.tools.register_face:main"
+basira-pair = "basira.tools.pair:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
-
-[tool.ruff]
-line-length = 110
-src = ["src", "tests"]
-extend-exclude = ["third_party", "prototypes", "mobile", "hardware/omi_glass"]  # omi_glass: unmodified upstream
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
-ignore = [
-    "E501",          # long prompts and config comments read better unwrapped
-    "E702", "E731",  # short one-liners are used on purpose
-    "B905",          # zip(strict=) needs Python 3.10+ everywhere it runs
-    "UP031",
+markers = [
+    "hardware: needs a real Raspberry Pi with the CSI camera; skipped elsewhere",
+    "slow: long-running stability or memory test",
 ]
-
-[tool.ruff.lint.per-file-ignores]
-# sets YOLO_CONFIG_DIR before importing ultralytics
-"src/basira/vision/detector.py" = ["E402"]
-"tests/**" = ["E741"]

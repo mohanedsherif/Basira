@@ -1,0 +1,46 @@
+﻿...............................................s........................ [ 19%]
+....................s................................................... [ 38%]
+........................................................................ [ 57%]
+........................................................................ [ 76%]
+........................................................................ [ 95%]
+.................                                                        [100%]
+============================== warnings summary ===============================
+tests/test_face_and_ocr.py::test_easyocr_reads_english_for_real
+  C:\Users\Mohanad sherif\dev\graduationProject\.venv\Lib\site-packages\easyocr\detection.py:81: DeprecationWarning: torch.ao.quantization is deprecated and will be removed in 2.10. 
+  For migrations of users: 
+  1. Eager mode quantization (torch.ao.quantization.quantize, torch.ao.quantization.quantize_dynamic), please migrate to use torchao eager mode quantize_ API instead 
+  2. FX graph mode quantization (torch.ao.quantization.quantize_fx.prepare_fx,torch.ao.quantization.quantize_fx.convert_fx, please migrate to use torchao pt2e quantization API instead (prepare_pt2e, convert_pt2e) 
+  3. pt2e quantization has been migrated to torchao (https://github.com/pytorch/ao/tree/main/torchao/quantization/pt2e) 
+  see https://github.com/pytorch/ao/issues/2259 for more details
+    torch.quantization.quantize_dynamic(net, dtype=torch.qint8, inplace=True)
+
+tests/test_face_and_ocr.py::test_easyocr_reads_english_for_real
+tests/test_face_and_ocr.py::test_easyocr_reads_english_for_real
+  C:\Users\Mohanad sherif\dev\graduationProject\.venv\Lib\site-packages\torch\ao\quantization\quantize.py:570: DeprecationWarning: torch.ao.quantization is deprecated and will be removed in 2.10. 
+  For migrations of users: 
+  1. Eager mode quantization (torch.ao.quantization.quantize, torch.ao.quantization.quantize_dynamic), please migrate to use torchao eager mode quantize_ API instead 
+  2. FX graph mode quantization (torch.ao.quantization.quantize_fx.prepare_fx,torch.ao.quantization.quantize_fx.convert_fx, please migrate to use torchao pt2e quantization API instead (prepare_pt2e, convert_pt2e) 
+  3. pt2e quantization has been migrated to torchao (https://github.com/pytorch/ao/tree/main/torchao/quantization/pt2e) 
+  see https://github.com/pytorch/ao/issues/2259 for more details
+    convert(model, mapping, inplace=True)
+
+tests/test_face_and_ocr.py::test_easyocr_reads_english_for_real
+  C:\Users\Mohanad sherif\dev\graduationProject\.venv\Lib\site-packages\easyocr\recognition.py:177: DeprecationWarning: torch.ao.quantization is deprecated and will be removed in 2.10. 
+  For migrations of users: 
+  1. Eager mode quantization (torch.ao.quantization.quantize, torch.ao.quantization.quantize_dynamic), please migrate to use torchao eager mode quantize_ API instead 
+  2. FX graph mode quantization (torch.ao.quantization.quantize_fx.prepare_fx,torch.ao.quantization.quantize_fx.convert_fx, please migrate to use torchao pt2e quantization API instead (prepare_pt2e, convert_pt2e) 
+  3. pt2e quantization has been migrated to torchao (https://github.com/pytorch/ao/tree/main/torchao/quantization/pt2e) 
+  see https://github.com/pytorch/ao/issues/2259 for more details
+    torch.quantization.quantize_dynamic(model, dtype=torch.qint8, inplace=True)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 5 durations =============================
+45.64s call     tests/test_e2e_simulation.py::test_memory_stays_flat_over_many_frames
+6.32s call     tests/test_e2e_simulation.py::test_real_entry_point_runs_headless_and_exits_cleanly
+6.07s call     tests/test_benchmark_metrics.py::test_benchmark_script_end_to_end
+4.44s call     tests/test_e2e_simulation.py::test_entry_point_fails_loudly_without_a_model
+3.70s call     tests/test_deployment.py::test_redeploy_keeps_data_and_backs_everything_up
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_app_modes.py:187: unix sockets
+SKIPPED [1] tests\test_camera_adapters.py:255: needs Raspberry Pi hardware
+375 passed, 2 skipped, 4 warnings in 169.48s (0:02:49)

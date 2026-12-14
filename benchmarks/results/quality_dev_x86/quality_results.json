@@ -1,0 +1,921 @@
+{
+  "host": "NOT A RASPBERRY PI (Windows AMD64)",
+  "images": 67,
+  "image_sources": [
+    "C:\\Users\\Mohanad sherif\\dev\\graduationProject\\datasets\\basira_provisional\\eval\\images",
+    "C:\\Users\\Mohanad sherif\\dev\\graduationProject\\datasets\\coco128_split\\eval.txt"
+  ],
+  "app_conf": 0.85,
+  "ground_truth_data": "C:\\Users\\Mohanad sherif\\dev\\graduationProject\\datasets\\coco128_split\\coco128_eval.yaml",
+  "models": [
+    {
+      "model": "C:\\Users\\Mohanad sherif\\dev\\graduationProject\\models\\yolo11n.pt",
+      "format": "pytorch",
+      "input_size": 224,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 166,
+        "candidate_detections": 166,
+        "matched": 166,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 72,
+        "priority_missed": 0,
+        "mean_iou": 1.0,
+        "mean_conf_delta": 0.0,
+        "mean_abs_conf_delta": 0.0,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 26,
+        "candidate_detections": 26,
+        "matched": 26,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 14,
+        "priority_missed": 0,
+        "mean_iou": 1.0,
+        "mean_conf_delta": 0.0,
+        "mean_abs_conf_delta": 0.0,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 16,
+        "missed": 0,
+        "added": 0,
+        "baseline_danger_alerts": 7,
+        "danger_missed": 0,
+        "danger_added": 0
+      },
+      "ground_truth": {
+        "precision": 0.5418367389949186,
+        "recall": 0.32297914109328074,
+        "mAP50": 0.3825222354330909,
+        "mAP50_95": 0.29199457727794875,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.4952265247534666,
+            "AP50_95": 0.30088105049909164
+          },
+          "bicycle": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "car": {
+            "AP50": 0.08857142857142856,
+            "AP50_95": 0.06508333333333334
+          },
+          "motorcycle": {
+            "AP50": 0.3586111111111111,
+            "AP50_95": 0.2675277777777778
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          },
+          "train": {
+            "AP50": 0.4086538461538461,
+            "AP50_95": 0.25328974358974354
+          },
+          "truck": {
+            "AP50": 0.3835294117647059,
+            "AP50_95": 0.1944264705882353
+          },
+          "traffic light": {
+            "AP50": 0.15500000000000003,
+            "AP50_95": 0.12400000000000003
+          },
+          "stop sign": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "dog": {
+            "AP50": 0.8253571428571427,
+            "AP50_95": 0.7369642857142856
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_224.onnx",
+      "format": "onnx",
+      "input_size": 224,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 166,
+        "candidate_detections": 166,
+        "matched": 166,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 72,
+        "priority_missed": 0,
+        "mean_iou": 0.9999994847820601,
+        "mean_conf_delta": -5.762979208704937e-08,
+        "mean_abs_conf_delta": 4.694763436374894e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 26,
+        "candidate_detections": 26,
+        "matched": 26,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 14,
+        "priority_missed": 0,
+        "mean_iou": 0.9999996787784778,
+        "mean_conf_delta": 4.8142213087815506e-08,
+        "mean_abs_conf_delta": 1.444266392634465e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 16,
+        "missed": 0,
+        "added": 0,
+        "baseline_danger_alerts": 7,
+        "danger_missed": 0,
+        "danger_added": 0
+      },
+      "ground_truth": {
+        "precision": 0.5540147598496213,
+        "recall": 0.3801039730060611,
+        "mAP50": 0.39299500028121714,
+        "mAP50_95": 0.2968954712357043,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.5137813374790978,
+            "AP50_95": 0.3102459256699434
+          },
+          "bicycle": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "car": {
+            "AP50": 0.10344444444444444,
+            "AP50_95": 0.07446666666666665
+          },
+          "motorcycle": {
+            "AP50": 0.7450000000000001,
+            "AP50_95": 0.6207500000000001
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          },
+          "train": {
+            "AP50": 0.995,
+            "AP50_95": 0.9066666666666666
+          },
+          "truck": {
+            "AP50": 0.31603291316526605,
+            "AP50_95": 0.15941316526610644
+          },
+          "traffic light": {
+            "AP50": 0.15500000000000003,
+            "AP50_95": 0.12400000000000003
+          },
+          "stop sign": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "dog": {
+            "AP50": 0.895,
+            "AP50_95": 0.75
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_224_ncnn_model",
+      "format": "ncnn",
+      "input_size": 224,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 166,
+        "candidate_detections": 166,
+        "matched": 166,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 72,
+        "priority_missed": 0,
+        "mean_iou": 0.9999992510510242,
+        "mean_conf_delta": -1.075397054833102e-07,
+        "mean_abs_conf_delta": 7.344656680003706e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 26,
+        "candidate_detections": 26,
+        "matched": 26,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 14,
+        "priority_missed": 0,
+        "mean_iou": 0.9999995147404298,
+        "mean_conf_delta": -4.126475407527043e-08,
+        "mean_abs_conf_delta": 2.2007868840144232e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 16,
+        "missed": 0,
+        "added": 0,
+        "baseline_danger_alerts": 7,
+        "danger_missed": 0,
+        "danger_added": 0
+      },
+      "ground_truth": {
+        "precision": 0.5540148463931296,
+        "recall": 0.380103959784838,
+        "mAP50": 0.39299500028121714,
+        "mAP50_95": 0.2968954712357043,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.5137813374790978,
+            "AP50_95": 0.3102459256699434
+          },
+          "bicycle": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "car": {
+            "AP50": 0.10344444444444444,
+            "AP50_95": 0.07446666666666665
+          },
+          "motorcycle": {
+            "AP50": 0.7450000000000001,
+            "AP50_95": 0.6207500000000001
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          },
+          "train": {
+            "AP50": 0.995,
+            "AP50_95": 0.9066666666666666
+          },
+          "truck": {
+            "AP50": 0.31603291316526605,
+            "AP50_95": 0.15941316526610644
+          },
+          "traffic light": {
+            "AP50": 0.15500000000000003,
+            "AP50_95": 0.12400000000000003
+          },
+          "stop sign": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "dog": {
+            "AP50": 0.895,
+            "AP50_95": 0.75
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_224_int8.onnx",
+      "format": "onnx",
+      "input_size": 224,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 166,
+        "candidate_detections": 62,
+        "matched": 61,
+        "class_mismatches": 0,
+        "missed": 105,
+        "extra": 1,
+        "images_with_count_change": 47,
+        "priority_baseline": 72,
+        "priority_missed": 45,
+        "mean_iou": 0.9326466756959225,
+        "mean_conf_delta": 0.4318538308143616,
+        "mean_abs_conf_delta": 0.4318538308143616,
+        "recall_vs_baseline": 0.3674698795180723,
+        "precision_vs_baseline": 0.9838709677419355,
+        "priority_recall_vs_baseline": 0.375
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 26,
+        "candidate_detections": 62,
+        "matched": 25,
+        "class_mismatches": 0,
+        "missed": 1,
+        "extra": 37,
+        "images_with_count_change": 23,
+        "priority_baseline": 14,
+        "priority_missed": 1,
+        "mean_iou": 0.9496274494815857,
+        "mean_conf_delta": 0.3398151969909668,
+        "mean_abs_conf_delta": 0.3398151969909668,
+        "recall_vs_baseline": 0.9615384615384616,
+        "precision_vs_baseline": 0.4032258064516129,
+        "priority_recall_vs_baseline": 0.9285714285714286
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 16,
+        "missed": 2,
+        "added": 16,
+        "baseline_danger_alerts": 7,
+        "danger_missed": 1,
+        "danger_added": 3
+      },
+      "ground_truth": {
+        "precision": 0.324808935920047,
+        "recall": 0.15277382971618564,
+        "mAP50": 0.14795561434450324,
+        "mAP50_95": 0.12642043965734442,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.21870370370370368,
+            "AP50_95": 0.15594603174603175
+          },
+          "bicycle": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "car": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "motorcycle": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          },
+          "train": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "truck": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "traffic light": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "stop sign": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "dog": {
+            "AP50": 0.245,
+            "AP50_95": 0.24500000000000002
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_320.onnx",
+      "format": "onnx",
+      "input_size": 320,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 228,
+        "candidate_detections": 228,
+        "matched": 228,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 88,
+        "priority_missed": 0,
+        "mean_iou": 0.9999993275655358,
+        "mean_conf_delta": -3.372368059660259e-08,
+        "mean_abs_conf_delta": 4.893855044716283e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 41,
+        "candidate_detections": 41,
+        "matched": 41,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 23,
+        "priority_missed": 0,
+        "mean_iou": 0.9999996726497895,
+        "mean_conf_delta": 5.815087295160061e-09,
+        "mean_abs_conf_delta": 1.3665455143626142e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 26,
+        "missed": 0,
+        "added": 0,
+        "baseline_danger_alerts": 8,
+        "danger_missed": 0,
+        "danger_added": 0
+      },
+      "ground_truth": {
+        "precision": 0.5389215094448169,
+        "recall": 0.46399736721407275,
+        "mAP50": 0.5042462338995429,
+        "mAP50_95": 0.3863819339122273,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.664060261117702,
+            "AP50_95": 0.43122430084023666
+          },
+          "bicycle": {
+            "AP50": 0.002532467532467533,
+            "AP50_95": 0.00118357683982684
+          },
+          "car": {
+            "AP50": 0.13248148148148148,
+            "AP50_95": 0.10194074074074075
+          },
+          "motorcycle": {
+            "AP50": 0.7450000000000001,
+            "AP50_95": 0.6950000000000001
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          },
+          "train": {
+            "AP50": 0.9125000000000002,
+            "AP50_95": 0.8212500000000003
+          },
+          "truck": {
+            "AP50": 0.3977380952380952,
+            "AP50_95": 0.25223809523809526
+          },
+          "traffic light": {
+            "AP50": 0.2025,
+            "AP50_95": 0.13830813953488372
+          },
+          "stop sign": {
+            "AP50": 0.11055555555555555,
+            "AP50_95": 0.07738888888888888
+          },
+          "dog": {
+            "AP50": 0.995,
+            "AP50_95": 0.7892307692307692
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_320_ncnn_model",
+      "format": "ncnn",
+      "input_size": 320,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 228,
+        "candidate_detections": 228,
+        "matched": 228,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 88,
+        "priority_missed": 0,
+        "mean_iou": 0.9999993149921635,
+        "mean_conf_delta": 4.5749179103918246e-08,
+        "mean_abs_conf_delta": 5.942164805897495e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 41,
+        "candidate_detections": 41,
+        "matched": 41,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 23,
+        "priority_missed": 0,
+        "mean_iou": 0.9999996205866668,
+        "mean_conf_delta": 2.3260349180640245e-08,
+        "mean_abs_conf_delta": 1.6282244426448172e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 26,
+        "missed": 0,
+        "added": 0,
+        "baseline_danger_alerts": 8,
+        "danger_missed": 0,
+        "danger_added": 0
+      },
+      "ground_truth": {
+        "precision": 0.5389214356616481,
+        "recall": 0.4639970651269702,
+        "mAP50": 0.5042462338995429,
+        "mAP50_95": 0.3863819358203355,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.664060261117702,
+            "AP50_95": 0.4312244210510497
+          },
+          "bicycle": {
+            "AP50": 0.002532467532467533,
+            "AP50_95": 0.00118357683982684
+          },
+          "car": {
+            "AP50": 0.13248148148148148,
+            "AP50_95": 0.10194074074074075
+          },
+          "motorcycle": {
+            "AP50": 0.7450000000000001,
+            "AP50_95": 0.6950000000000001
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          },
+          "train": {
+            "AP50": 0.9125000000000002,
+            "AP50_95": 0.8212500000000003
+          },
+          "truck": {
+            "AP50": 0.3977380952380952,
+            "AP50_95": 0.25223809523809526
+          },
+          "traffic light": {
+            "AP50": 0.2025,
+            "AP50_95": 0.13830813953488372
+          },
+          "stop sign": {
+            "AP50": 0.11055555555555555,
+            "AP50_95": 0.07738888888888888
+          },
+          "dog": {
+            "AP50": 0.995,
+            "AP50_95": 0.7892307692307692
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_320_int8.onnx",
+      "format": "onnx",
+      "input_size": 320,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 228,
+        "candidate_detections": 51,
+        "matched": 51,
+        "class_mismatches": 0,
+        "missed": 177,
+        "extra": 0,
+        "images_with_count_change": 51,
+        "priority_baseline": 88,
+        "priority_missed": 63,
+        "mean_iou": 0.9295898175394939,
+        "mean_conf_delta": 0.7009754928888059,
+        "mean_abs_conf_delta": 0.7009754928888059,
+        "recall_vs_baseline": 0.2236842105263158,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 0.28409090909090906
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 41,
+        "candidate_detections": 51,
+        "matched": 34,
+        "class_mismatches": 0,
+        "missed": 7,
+        "extra": 17,
+        "images_with_count_change": 19,
+        "priority_baseline": 23,
+        "priority_missed": 4,
+        "mean_iou": 0.9355940726313875,
+        "mean_conf_delta": 0.6656517456559574,
+        "mean_abs_conf_delta": 0.6656517456559574,
+        "recall_vs_baseline": 0.8292682926829268,
+        "precision_vs_baseline": 0.6666666666666666,
+        "priority_recall_vs_baseline": 0.8260869565217391
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 26,
+        "missed": 5,
+        "added": 8,
+        "baseline_danger_alerts": 8,
+        "danger_missed": 2,
+        "danger_added": 1
+      },
+      "ground_truth": {
+        "precision": 0.32464096749811033,
+        "recall": 0.15719734642040406,
+        "mAP50": 0.15616402116402114,
+        "mAP50_95": 0.13121008639923204,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.16833333333333333,
+            "AP50_95": 0.12927710981828627
+          },
+          "bicycle": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "car": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "motorcycle": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          },
+          "train": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "truck": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "traffic light": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "stop sign": {
+            "AP50": 0.0,
+            "AP50_95": 0.0
+          },
+          "dog": {
+            "AP50": 0.245,
+            "AP50_95": 0.2205
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.8955
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_416.onnx",
+      "format": "onnx",
+      "input_size": 416,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 282,
+        "candidate_detections": 282,
+        "matched": 282,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 110,
+        "priority_missed": 0,
+        "mean_iou": 0.9999994561462768,
+        "mean_conf_delta": -9.331720095154241e-08,
+        "mean_abs_conf_delta": 4.746178363231902e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 50,
+        "candidate_detections": 50,
+        "matched": 50,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 27,
+        "priority_missed": 0,
+        "mean_iou": 0.9999997376383684,
+        "mean_conf_delta": -2.741813659667969e-08,
+        "mean_abs_conf_delta": 1.1801719665527344e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 32,
+        "missed": 0,
+        "added": 0,
+        "baseline_danger_alerts": 9,
+        "danger_missed": 0,
+        "danger_added": 0
+      },
+      "ground_truth": {
+        "precision": 0.6085577644016833,
+        "recall": 0.5565613369111915,
+        "mAP50": 0.6079437799983944,
+        "mAP50_95": 0.46328007761468554,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.7213207435546416,
+            "AP50_95": 0.4883228300056106
+          },
+          "bicycle": {
+            "AP50": 0.03727822580645161,
+            "AP50_95": 0.019897177419354838
+          },
+          "car": {
+            "AP50": 0.2854825396825397,
+            "AP50_95": 0.1679207203907204
+          },
+          "motorcycle": {
+            "AP50": 0.995,
+            "AP50_95": 0.8949999999999999
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          },
+          "train": {
+            "AP50": 0.9125000000000002,
+            "AP50_95": 0.8877500000000002
+          },
+          "truck": {
+            "AP50": 0.5636785714285715,
+            "AP50_95": 0.3478650793650794
+          },
+          "traffic light": {
+            "AP50": 0.15371148459383752,
+            "AP50_95": 0.12896638655462184
+          },
+          "stop sign": {
+            "AP50": 0.995,
+            "AP50_95": 0.6965
+          },
+          "dog": {
+            "AP50": 0.995,
+            "AP50_95": 0.9199999999999999
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          }
+        }
+      }
+    },
+    {
+      "model": "models/exported/yolo11n/yolo11n_416_ncnn_model",
+      "format": "ncnn",
+      "input_size": 416,
+      "consistency@0.25": {
+        "images": 67,
+        "baseline_detections": 282,
+        "candidate_detections": 282,
+        "matched": 282,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 110,
+        "priority_missed": 0,
+        "mean_iou": 0.999999329802661,
+        "mean_conf_delta": -6.182396665532538e-08,
+        "mean_abs_conf_delta": 6.940136564538834e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "consistency@0.85": {
+        "images": 67,
+        "baseline_detections": 50,
+        "candidate_detections": 50,
+        "matched": 50,
+        "class_mismatches": 0,
+        "missed": 0,
+        "extra": 0,
+        "images_with_count_change": 0,
+        "priority_baseline": 27,
+        "priority_missed": 0,
+        "mean_iou": 0.9999996214417115,
+        "mean_conf_delta": -2.384185791015625e-08,
+        "mean_abs_conf_delta": 1.5974044799804688e-07,
+        "recall_vs_baseline": 1.0,
+        "precision_vs_baseline": 1.0,
+        "priority_recall_vs_baseline": 1.0
+      },
+      "hazard_announcements": {
+        "baseline_announcements": 32,
+        "missed": 0,
+        "added": 0,
+        "baseline_danger_alerts": 9,
+        "danger_missed": 0,
+        "danger_added": 0
+      },
+      "ground_truth": {
+        "precision": 0.6085583278200195,
+        "recall": 0.5565613099585802,
+        "mAP50": 0.6079437799983944,
+        "mAP50_95": 0.46328007761468554,
+        "priority_classes": {
+          "person": {
+            "AP50": 0.7213207435546416,
+            "AP50_95": 0.4883228300056106
+          },
+          "bicycle": {
+            "AP50": 0.03727822580645161,
+            "AP50_95": 0.019897177419354838
+          },
+          "car": {
+            "AP50": 0.2854825396825397,
+            "AP50_95": 0.1679207203907204
+          },
+          "motorcycle": {
+            "AP50": 0.995,
+            "AP50_95": 0.8949999999999999
+          },
+          "bus": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          },
+          "train": {
+            "AP50": 0.9125000000000002,
+            "AP50_95": 0.8877500000000002
+          },
+          "truck": {
+            "AP50": 0.5636785714285715,
+            "AP50_95": 0.3478650793650794
+          },
+          "traffic light": {
+            "AP50": 0.15371148459383752,
+            "AP50_95": 0.12896638655462184
+          },
+          "stop sign": {
+            "AP50": 0.995,
+            "AP50_95": 0.6965
+          },
+          "dog": {
+            "AP50": 0.995,
+            "AP50_95": 0.9199999999999999
+          },
+          "bear": {
+            "AP50": 0.995,
+            "AP50_95": 0.9949999999999999
+          }
+        }
+      }
+    }
+  ]
+}
