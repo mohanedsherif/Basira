@@ -114,3 +114,12 @@ spoken metres are right on the glasses, CPU cost of the 2304x1296 mode. Pi teste
   96 % within 15 %; car 6.1 %, 90 %; truck 26.5 % → excluded.
 * `pytest -q`: 846 passed, 1 failed (`test_no_distance_phrases_without_calibration`, expected
   after the model was added; test updated), 4 skipped; `tests/test_voice_pipeline.py` rerun: 61 passed.
+
+## 2026-12-05 ~05:30 — Pi: release 112ff6b, metres switched on (user-run)
+
+* Install 112ff6b: HEALTHY; camera `sensor mode (2304, 1296) | sensor area 3456x2592`.
+* First `/diagnostics` showed `direction only`, `model_classes: []`: the `basira-core` profile sets
+  `BASIRA_DISTANCE_MODE=off` on purpose ("never speak metres in core"). The user chose to enable
+  metres: `BASIRA_DISTANCE_MODE=auto` in `~/basira/.env` (backup `.env.bak_before_distance_on`).
+* After restart: `metric (trained model + lens data): car, person`, lens focal ratio 1.306.
+* Not yet done: listening at tape-measured 2 / 3 / 4 m.
