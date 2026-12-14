@@ -6,6 +6,11 @@ import * as SecureStore from 'expo-secure-store';
 
 import { createCredentialStore } from './src/credentials';
 import DiagnosticsPanel from './src/DiagnosticsPanel';
+import OcrPanel from './src/OcrPanel';
+import BasiraOcr from './modules/basira-ocr';
+import { DEFAULT_OCR_SETTINGS, createOcrWorker } from './src/ocr';
+import { cloudProvider, nativeProvider } from './src/ocrProviders';
+import { createOcrSettingsStore, sanitiseOcrSettings } from './src/ocrSettings';
 
 import {
   TERMINAL_SOS_STATES,
@@ -39,6 +44,10 @@ const LANGUAGE_NAMES = { en: 'English', ar: 'Arabic', both: 'Both' };
 const LEVEL_STYLE = { danger: 'danger', high: 'warning', medium: 'warning', low: 'safe' };
 // SecureStore on Android/iOS; memory only on web (see src/credentials.js).
 const credentials = createCredentialStore({ platform: Platform.OS, secureStore: SecureStore });
+const ocrSettingsStore = createOcrSettingsStore({ platform: Platform.OS, secureStore: SecureStore });
+// The on-device reader, or null in Expo Go / on web (the native module is not compiled in there).
+const NATIVE_OCR = nativeProvider(BasiraOcr);
+const WORKER_ID = `${Platform.OS}-${Math.random().toString(36).slice(2, 10)}`;
 const WEB_SESSION_NOTE = 'In the browser the connection is kept only until this page is reloaded. '
   + 'After a reload, pair again with a new code.';
 
@@ -227,6 +236,18 @@ function Screen() {
   const [showDiagnostics, setShowDiagnostics] = useState(false);   // demo view, polls only while open
   const pendingRequest = useRef(null);
   const connectingRef = useRef(false);
+  // Text reading on this phone: preferences, the optional cloud token, and the worker's state.
+  const [ocrSettings, setOcrSettings] = useState(DEFAULT_OCR_SETTINGS);
+  const [cloudToken, setCloudToken] = useState('');
+  const [ocrWorker, setOcrWorker] = useState({ state: 'idle' });
+  const [appActive, setAppActive] = useState(AppState.currentState !== 'background');
+  const ocrSettingsRef = useRef(DEFAULT_OCR_SETTINGS);
+  const cleanOcrSettings = useMemo(() => sanitiseOcrSettings(ocrSettings), [ocrSettings]);
+  ocrSettingsRef.current = cleanOcrSettings;
+  const ocrProviders = useMemo(() => [
+    NATIVE_OCR,
+    cloudProvider({ endpoint: cleanOcrSettings.cloudEndpoint, token: cloudToken }),
+  ].filter(Boolean), [cleanOcrSettings.cloudEndpoint, cloudToken]);
 
   useEffect(() => { markTiming('first render'); }, []);
 
@@ -332,6 +353,47 @@ function Screen() {
       subscription.remove();
     };
   }, [client]);
+
+  useEffect(() => {
+    ocrSettingsStore.load().then(({ settings, cloudToken: token }) => {
+      setOcrSettings(settings);
+      setCloudToken(token);
+    });
+    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+
+  const changeOcrSettings = useCallback((next) => {
+    setOcrSettings(next);
+    ocrSettingsStore.save(next).catch(() => setStorageNotice('Could not save the reading settings on this device.'));
+  }, []);
+
+  const changeCloudToken = useCallback((token) => {
+    setCloudToken(token);
+    ocrSettingsStore.saveCloudToken(token).catch(() => setStorageNotice('Could not save the cloud token on this device.'));
+  }, []);
+
+  // The reading worker runs only while the app is in the foreground and connected. It is stopped
+  // in the background: a suspended JavaScript worker would only make the glasses wait.
+  useEffect(() => {
+    if (!client || !appActive || !ocrProviders.length) {
+      setOcrWorker({ state: 'idle' });
+      return undefined;
+    }
+    const worker = createOcrWorker({
+      client,
+      providers: ocrProviders,
+      getSettings: () => ocrSettingsRef.current,
+      workerId: WORKER_ID,
+      platform: Platform.OS,
+      appVersion: '1.0.0',
+      onEvent: (event) => {
+        if (['online', 'offline', 'idle'].includes(event.type)) setOcrWorker({ state: event.type });
+      },
+    });
+    worker.start();
+    return () => worker.stop();
+  }, [client, appActive, ocrProviders]);
 
   // Follow an alert until its outcome is known.
   const sosId = sosEvent?.id;
@@ -472,6 +534,18 @@ function Screen() {
         </View>
 
         <VoicePanel client={client} online={online} />
+
+        <OcrPanel
+          client={client}
+          cloudToken={cloudToken}
+          onChangeCloudToken={changeCloudToken}
+          onChangeSettings={changeOcrSettings}
+          online={online}
+          providers={ocrProviders}
+          settings={ocrSettings}
+          uiLanguage={status?.language === 'ar' ? 'ar' : 'en'}
+          worker={ocrWorker}
+        />
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Demonstration view</Text>

@@ -1,0 +1,10 @@
+{
+  "name": "basira-ocr",
+  "version": "0.1.0",
+  "description": "On-device text recognition for BASIRA: ML Kit (Android, Latin script) and Apple Vision (iOS).",
+  "main": "index.js",
+  "license": "MIT",
+  "author": "BASIRA",
+  "homepage": "https://github.com/",
+  "private": true
+}
