@@ -35,7 +35,7 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
 
 Text reading on the phone (audit_reports/MOBILE_OCR_API_CONTRACT.md). Same bearer token; the
 picture and the result additionally need the job's claim token, issued to one worker per claim:
-    GET  /ocr/capabilities           who reads (pi_easyocr | mobile | off), phones online, limits
+    GET  /ocr/capabilities           who reads (pi_easyocr | mobile_cloud | off), phones online, limits
     POST /ocr/request                {"english"} start a reading (same as /commands/read)
     POST /ocr/cancel                 cancel the reading in progress
     GET  /ocr/jobs                   active and recent jobs (text only; never images)
@@ -44,7 +44,9 @@ picture and the result additionally need the job's claim token, issued to one wo
     POST /ocr/jobs/<id>/speak        read a finished job aloud again (explicit user request only)
     POST /ocr/worker/poll            {"worker_id", "providers", "wait_s"} long poll for pending jobs
     POST /ocr/jobs/<id>/claim        {"worker_id"} -> {"claim_token", "claim_expires_in", "job"}
-    GET  /ocr/jobs/<id>/image        header X-Basira-Claim: <token> -> image/jpeg (binary, no-store)
+    GET  /ocr/jobs/<id>/images       header X-Basira-Claim: <token> -> {"images": [{index, bytes, ...}]}
+    GET  /ocr/jobs/<id>/images/<n>   header X-Basira-Claim: <token> -> image/jpeg (binary, no-store)
+    GET  /ocr/jobs/<id>/image        the same for photograph 0 (older apps)
     POST /ocr/jobs/<id>/result       {"claim_token", "status", "provider", "lines", ...}
 """
 
@@ -308,7 +310,8 @@ class Handler(BaseHTTPRequestHandler):
                 return {"mode": status["mode"], "allow_cloud": status["allow_cloud"],
                         "worker_online": status["worker_online"], "workers": status["workers"],
                         "languages_online": status["languages_online"], "job_timeout_s": status["job_timeout_s"],
-                        "claim_seconds": jobs.claim_seconds, "max_image_bytes": jobs.max_image_bytes}
+                        "claim_seconds": jobs.claim_seconds, "max_image_bytes": jobs.max_image_bytes,
+                        "worker_presence": status["worker_presence"], "capture_count": status["capture_count"]}
             if method == "POST" and rest == ["request"]:
                 body = self._read_json()
                 english = body.get("english", False)
@@ -331,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
                 wait = _number(body.get("wait_s"), "wait_s") or 0.0
                 pending = jobs.wait_for_pending(body["worker_id"], max(0.0, min(wait, 20.0)))
                 return {"jobs": pending, "mode": self.controller.ocr_mode,
-                        "allow_cloud": Config.OCR_ALLOW_CLOUD}
+                        "allow_cloud": self.controller.ocr_mode == "mobile_cloud"}
             if len(rest) >= 2 and rest[0] == "jobs":
                 job_id = rest[1]
                 if not OCR_JOB_ID.fullmatch(job_id):
@@ -351,6 +354,12 @@ class Handler(BaseHTTPRequestHandler):
                     return jobs.claim(job_id, self._read_json().get("worker_id"))
                 if method == "GET" and action == ["image"]:
                     return self._reply_jpeg(jobs.image(job_id, self.headers.get("X-Basira-Claim")))
+                if method == "GET" and action == ["images"]:
+                    return {"images": jobs.images(job_id, self.headers.get("X-Basira-Claim"))}
+                if method == "GET" and len(action) == 2 and action[0] == "images":
+                    if not re.fullmatch(r"[0-9]", action[1]):
+                        raise ApiError(404, "no such image", "not_found")
+                    return self._reply_jpeg(jobs.image(job_id, self.headers.get("X-Basira-Claim"), int(action[1])))
                 if method == "POST" and action == ["result"]:
                     body = self._read_json()
                     token = body.pop("claim_token", None)

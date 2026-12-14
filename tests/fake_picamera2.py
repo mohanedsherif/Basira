@@ -43,7 +43,8 @@ class FakePicamera2:
     def create_still_configuration(self, main={}, lores=None, raw={}, transform=None, colour_space=None,
                                    buffer_count=1, controls={}, display=None, encode=None, queue=True,
                                    sensor={}, use_case="still"):
-        return {"kind": "still", "main": main, "transform": transform, "controls": dict(controls)}
+        return {"kind": "still", "main": main, "transform": transform, "controls": dict(controls),
+                "buffer_count": buffer_count, "queue": queue}
 
     def configure(self, camera_config=None):
         self.configured = camera_config
@@ -107,6 +108,27 @@ class FakePicamera2:
         return FakeRequest(frame, {"AfState": 2, "LensPosition": controls.get("LensPosition", 1.0),
                                    "ExposureTime": 20000, "AnalogueGain": 2.0, "SensorTimestamp": 123})
 
+    # Burst stills: switch_mode once, capture_request per photograph, switch_mode back.
+    restore_fails = False
+    repeat_timestamp = False
+
+    def switch_mode(self, camera_config, wait=None, signal_function=None):
+        assert self.started and not self.closed, "switch_mode on a stopped camera"
+        if camera_config.get("kind") == "video" and self.restore_fails:
+            raise RuntimeError("Failed to start camera")
+        self.mode_switches = getattr(self, "mode_switches", []) + [camera_config]
+        self.configured = camera_config
+
+    def capture_request(self, wait=None, signal_function=None, flush=None):
+        assert self.started and not self.closed, "capture on a stopped camera"
+        self.requests = getattr(self, "requests", 0) + 1
+        w, h = self.configured["main"]["size"]
+        frame = np.full((h, w, 3), 40 + 20 * self.requests % 200, np.uint8)   # each frame differs
+        controls = self.configured.get("controls") or {}
+        stamp = 1_000_000 if self.repeat_timestamp else 1_000_000 * self.requests
+        return FakeRequest(frame, {"AfState": 2, "LensPosition": controls.get("LensPosition", 1.0),
+                                   "ExposureTime": 20000, "AnalogueGain": 2.0, "SensorTimestamp": stamp})
+
     def stop(self):
         self.started = False
 
@@ -148,6 +170,8 @@ def install(monkeypatch):
     FakePicamera2.instances = []
     FakePicamera2.fail_after = None
     FakePicamera2.timeout_every = 0
+    FakePicamera2.restore_fails = False
+    FakePicamera2.repeat_timestamp = False
     FakePicamera2.cameras = [{"Model": "imx708_wide", "Id": "/base/axi/csi", "Num": 0}]
     module = types.ModuleType("picamera2")
     module.Picamera2 = FakePicamera2

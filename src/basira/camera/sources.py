@@ -75,10 +75,24 @@ class CaptureCamera(FrameBuffer):
             if frame is not None and frame_id > before:
                 return frame, {"source": "live_frame", "fresh": True, "autofocus": "unsupported",
                                "interruption_ms": 0, "frame_age_ms": int((time.monotonic() - published) * 1000),
-                               "wait_ms": int((time.monotonic() - started) * 1000)}
+                               "wait_ms": int((time.monotonic() - started) * 1000), "frame_id": frame_id}
             if time.monotonic() - started > timeout:
                 raise RuntimeError(f"No fresh camera frame within {timeout:g} s; the camera may be frozen.")
             time.sleep(0.02)
+
+    def capture_burst(self, count, interval_s, timeout=None):
+        """count fresh stills, at least interval_s apart: [(frame, info), ...]. Each one is a frame
+        published after the previous one was taken (capture_still), so none repeats or predates
+        the request. Sources with a still mode (CSI) override this."""
+        shots = []
+        for index in range(int(count)):
+            if index:
+                time.sleep(max(0.0, float(interval_s)))
+            frame, info = self.capture_still(timeout)
+            if shots and info.get("frame_id") is not None and info["frame_id"] == shots[-1][1].get("frame_id"):
+                raise RuntimeError("the camera returned the same frame twice")
+            shots.append((frame, dict(info, index=index, captured_at=time.time())))
+        return shots
 
     def _open(self):
         raise NotImplementedError
@@ -257,6 +271,8 @@ class Picamera2Camera(CaptureCamera):
         self._cam       = None
         self._device_lock = threading.Lock()   # capture vs. mode switch for OCR stills
         self._still_config = None
+        self._video_config = None
+        self._reopen_needed = False            # a burst could not restore the video mode
         # Every OCR still pauses the live video (mode switch): how long each pause lasted, in ms.
         # Measured, never assumed; shown in diagnostics so the loss of hazard coverage is visible.
         self.still_interruptions_ms = deque(maxlen=50)
@@ -290,6 +306,8 @@ class Picamera2Camera(CaptureCamera):
             sensor={"output_size": sensor_size} if sensor_size else {},
         )
         self._cam.configure(config)
+        self._video_config = config
+        self._reopen_needed = False
         self._still_config = self._cam.create_still_configuration(
             main={"size": (Config.CAMERA_STILL_WIDTH, Config.CAMERA_STILL_HEIGHT), "format": "RGB888"},
             transform=transform,
@@ -335,6 +353,10 @@ class Picamera2Camera(CaptureCamera):
         return optics
 
     def _read(self):
+        if self._reopen_needed:
+            # The video mode could not be restored after an OCR burst: reopen the camera rather
+            # than run detection on still-mode frames (the reader thread reconnects on this error).
+            raise RuntimeError("the video mode was not restored after an OCR capture")
         with self._device_lock:
             try:
                 frame = self._cam.capture_array("main", wait=Config.CAMERA_READ_TIMEOUT)
@@ -433,6 +455,88 @@ class Picamera2Camera(CaptureCamera):
                 value = metadata[key]
                 info[key] = value if isinstance(value, (int, float)) else str(value)
         return frame, info
+
+    def capture_burst(self, count, interval_s, timeout=None):
+        """count OCR stills of one reading target: ONE autofocus scan (in video mode, no pause),
+        ONE switch to the still mode, count captures interval_s apart, ONE switch back.
+
+        Live video, and so obstacle detection, is paused from the first switch to the end of the
+        switch back. That pause is measured, kept in still_interruptions_ms, and returned in every
+        shot's info. It is bounded: the burst stops taking photographs once `timeout` seconds have
+        passed (at least one is always attempted), and BASIRA_OCR_CAPTURE_COUNT x INTERVAL is
+        limited to 2 s by the configuration check. If the video mode cannot be restored, the
+        camera is reopened by the reader thread instead of carrying on in the still mode.
+
+        Freshness: every frame comes from a request completed after the mode switch made by this
+        call (queue=False, so no frame captured earlier is handed back), and sensor timestamps
+        must strictly increase, so no frame is returned twice."""
+        cam = self._cam
+        if cam is None:
+            raise RuntimeError("CSI camera is not running.")
+        if not (hasattr(cam, "switch_mode") and hasattr(cam, "capture_request")):
+            return super().capture_burst(count, interval_s, timeout)     # very old picamera2
+        timeout = Config.OCR_CAPTURE_TIMEOUT if timeout is None else timeout
+        count, interval_s = max(1, int(count)), max(0.0, float(interval_s))
+        common = {"source": "still_burst", "fresh": True, "autofocus": "unsupported"}
+        has_af = "AfMode" in getattr(cam, "camera_controls", {})
+        lens = None
+        if has_af and Config.OCR_AUTOFOCUS:
+            common["autofocus"], lens, common["autofocus_ms"] = self._autofocus(cam)
+        elif has_af:
+            common["autofocus"] = "off"
+        controls = {}
+        if lens is not None and common["autofocus"] == "focused":
+            controls = {"AfMode": 0, "LensPosition": lens}      # all photographs at the focus just found
+        config = cam.create_still_configuration(
+            main={"size": (Config.CAMERA_STILL_WIDTH, Config.CAMERA_STILL_HEIGHT), "format": "RGB888"},
+            transform=self._transform(), controls=controls, buffer_count=2, queue=False)
+        shots, last_stamp = [], None
+        with self._device_lock:
+            started = time.monotonic()
+            try:
+                cam.switch_mode(config)
+                common["switch_ms"] = int((time.monotonic() - started) * 1000)
+                for index in range(count):
+                    if index:
+                        due = shots[-1][1]["_taken"] + interval_s
+                        if due - started > timeout:
+                            break                       # bounded: keep what was taken
+                        time.sleep(max(0.0, due - time.monotonic()))
+                    request = cam.capture_request(wait=Config.CAMERA_READ_TIMEOUT)
+                    try:
+                        frame = request.make_array("main")
+                        metadata = dict(request.get_metadata() or {})
+                    finally:
+                        request.release()
+                    if self._validated(frame) is None:
+                        raise RuntimeError("CSI camera returned an invalid still image.")
+                    stamp = metadata.get("SensorTimestamp")
+                    if isinstance(stamp, (int, float)) and last_stamp is not None and stamp <= last_stamp:
+                        raise RuntimeError("the camera returned a frame that is not newer than the previous one")
+                    last_stamp = stamp if isinstance(stamp, (int, float)) else last_stamp
+                    info = dict(common, index=index, captured_at=time.time(), _taken=time.monotonic())
+                    for key in ("AfState", "LensPosition", "ExposureTime", "AnalogueGain", "Lux", "SensorTimestamp"):
+                        if key in metadata:
+                            value = metadata[key]
+                            info[key] = value if isinstance(value, (int, float)) else str(value)
+                    shots.append((frame, info))
+            finally:
+                try:
+                    cam.switch_mode(self._video_config)
+                except Exception as e:
+                    self._reopen_needed = True
+                    print(f"[Camera] could not restore the video mode after OCR, reopening: {e}")
+                paused = int((time.monotonic() - started) * 1000)
+                self.still_interruptions_ms.append(paused)
+                if has_af:
+                    try:
+                        cam.set_controls({"AfMode": 2})    # back to continuous for live video
+                    except Exception as e:
+                        print(f"[Camera] could not restore continuous autofocus: {e}")
+        for _, info in shots:
+            info.pop("_taken", None)
+            info["interruption_ms"] = paused
+        return shots
 
     def _close(self):
         cam, self._cam = self._cam, None

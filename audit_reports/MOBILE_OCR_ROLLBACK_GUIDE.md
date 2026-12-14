@@ -1,5 +1,9 @@
 # BASIRA — Mobile OCR Rollback Guide
 
+> **Superseded (2026-12-14):** the native on-device OCR described here (ML Kit / Apple Vision) was replaced by
+> cloud reading through the phone. See `CLOUD_OCR_ARCHITECTURE.md`, `CLOUD_OCR_DEPLOYMENT_GUIDE.md` and
+> `CLOUD_OCR_TEST_RESULTS.md`. Kept for the record; the job system it describes is still the base.
+
 The mobile OCR path is switched by configuration, and the code keeps EasyOCR intact. You can
 therefore roll back at three levels, cheapest first. None of them touches `~/basira/data`
 (faces, SOS database) or the venv.

@@ -69,3 +69,47 @@ def encode_jpeg(frame, quality=88, max_bytes=3 * 1024 * 1024):
         if w <= 640:
             raise RuntimeError("the image cannot be made small enough")
         current = cv2.resize(current, (int(w * 0.75), int(h * 0.75)), interpolation=cv2.INTER_AREA)
+
+
+# A photograph is "unusable" only when it shows next to nothing at all: almost black (lens covered,
+# no light), almost white (blown out) or almost uniform. Deliberately extreme, so a dim but legible
+# page is still sent: the model, not a threshold, decides whether text can be read.
+UNUSABLE_DARK_MEAN = 12.0
+UNUSABLE_BRIGHT_MEAN = 248.0
+UNUSABLE_FLAT_STD = 3.0
+DUPLICATE_MEAN_DIFF = 0.25     # grey levels, on a 64-px-wide thumbnail
+
+
+def _thumbnail(frame):
+    h, w = frame.shape[:2]
+    small = cv2.resize(frame, (64, max(1, round(64 * h / float(w)))), interpolation=cv2.INTER_AREA)
+    return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype("float32")
+
+
+def unusable(quality):
+    return (quality["brightness"] < UNUSABLE_DARK_MEAN or quality["brightness"] > UNUSABLE_BRIGHT_MEAN
+            or quality["contrast"] < UNUSABLE_FLAT_STD)
+
+
+def assess_burst(frames):
+    """Quality of each photograph of a burst, plus duplicate detection. Diagnostic only: nothing
+    is discarded because another photograph is sharper. Returns (per_frame, summary)."""
+    per_frame, thumbs = [], []
+    for index, frame in enumerate(frames):
+        quality = assess(frame)
+        thumb = _thumbnail(frame)
+        duplicate_of = None
+        for earlier, other in enumerate(thumbs):
+            if other.shape == thumb.shape and float(abs(other - thumb).mean()) < DUPLICATE_MEAN_DIFF:
+                duplicate_of = earlier
+                break
+        thumbs.append(thumb)
+        quality.update(index=index, duplicate_of=duplicate_of, unusable=unusable(quality))
+        per_frame.append(quality)
+    sharpest = max(range(len(per_frame)), key=lambda i: per_frame[i]["sharpness"]) if per_frame else None
+    hints = sorted({h for q in per_frame for h in q["hints"]
+                    if all(h in other["hints"] for other in per_frame)})    # shared by every photograph
+    summary = {"count": len(per_frame), "all_unusable": bool(per_frame) and all(q["unusable"] for q in per_frame),
+               "duplicates": sum(1 for q in per_frame if q["duplicate_of"] is not None),
+               "sharpest_index": sharpest, "hints": hints, "thresholds": "provisional"}
+    return per_frame, summary

@@ -1,11 +1,12 @@
 // Text reading: the Read Text button, the reading's progress and result, and the reading settings.
 // English or Arabic (following the glasses' language setting), right-to-left for Arabic.
-// Every state shown comes from the glasses (GET /ocr/jobs/<id>); nothing is simulated.
-// Uses only core React Native components.
+// Every state shown comes from the glasses (GET /ocr/jobs/<id>) or from this phone's own worker
+// (collecting / sending the photographs); nothing is simulated. Core React Native components only.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
+import { cloudConfigured } from './cloudOcr';
 import { describeJob, isRtl, isTerminal, jobLanguage, ocrText, readText } from './ocr';
 
 function Button({ label, hint, onPress, disabled = false, primary = false }) {
@@ -43,14 +44,14 @@ function SettingSwitch({ label, detail, value, onValueChange, disabled = false, 
 }
 
 const PROVIDER_NAMES = {
-  mlkit_latin: 'ML Kit (on this phone, Latin script)',
-  apple_vision: 'Apple Vision (on this phone)',
-  cloud_proxy: 'Cloud service',
+  cloud_openai: 'BASIRA cloud reader (OpenAI)',
   pi_easyocr: 'EasyOCR on the glasses (experimental)',
   none: '-',
 };
 
-export default function OcrPanel({ client, online, uiLanguage, worker, providers, settings, cloudToken,
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
+
+export default function OcrPanel({ client, online, uiLanguage, worker, settings, cloudToken,
   onChangeSettings, onChangeCloudToken }) {
   const t = ocrText(uiLanguage);
   const rtl = uiLanguage === 'ar';
@@ -98,24 +99,26 @@ export default function OcrPanel({ client, online, uiLanguage, worker, providers
   const active = busy && !isTerminal(job);
   const lines = job?.lines ?? [];
   const failed = job && ['failed', 'expired', 'cancelled'].includes(job.state);
-  const providerOk = providers.some((p) => p.offline && p.available);
-  const cloudConfigured = Boolean(settings.cloudEndpoint && cloudToken);
-  let workerLine = t.workerOn;
-  if (!providerOk && !cloudConfigured) workerLine = t.workerNoProvider;
-  else if (!settings.workerEnabled) workerLine = t.workerOff;
+  const configured = cloudConfigured(settings.cloudEndpoint, cloudToken);
+  let workerLine = t.workerReady;
+  if (!configured) workerLine = t.workerNotSetUp;
+  else if (!settings.cloudEnabled) workerLine = t.workerOff;
   else if (worker.state === 'offline') workerLine = t.workerOffline;
+  // This phone's own progress on this job is more precise than the glasses' state.
+  const stage = active && job && worker.jobId === job.id && t.stages[worker.stage] ? t.stages[worker.stage] : null;
   const languages = jobLanguage(job).map((l) => t.languages[l] ?? l).join(', ');
+  const timings = job?.timings_ms ?? {};
 
   return (
     <View style={[styles.section, rtl && styles.sectionRtl]}>
       <Text accessibilityRole="header" style={[styles.title, rtl && styles.textRtl]}>{t.title}</Text>
       <Text style={[styles.muted, rtl && styles.textRtl]}>{workerLine}</Text>
-      {providerOk ? <Text style={[styles.muted, rtl && styles.textRtl]}>{t.background}</Text> : null}
+      {configured && settings.cloudEnabled ? <Text style={[styles.muted, rtl && styles.textRtl]}>{t.background}</Text> : null}
 
       <Button
         disabled={!client || !online || active}
-        hint={uiLanguage === 'ar' ? 'تلتقط النظارة صورة ويقرأ الهاتف النص ثم تنطقه النظارة'
-          : 'The glasses take a picture, this phone reads the text, and the glasses speak it'}
+        hint={uiLanguage === 'ar' ? 'تلتقط النظارة ثلاث صور ويرسلها الهاتف للقراءة ثم تنطق النظارة النص'
+          : 'The glasses take three photographs, this phone has them read, and the glasses speak the text'}
         label={active ? t.reading : t.read}
         onPress={read}
         primary
@@ -124,7 +127,7 @@ export default function OcrPanel({ client, online, uiLanguage, worker, providers
 
       {job ? (
         <Text accessibilityLiveRegion="polite" style={[styles.state, failed && styles.error, rtl && styles.textRtl]}>
-          {describeJob(job, uiLanguage)}
+          {stage ?? describeJob(job, uiLanguage)}
         </Text>
       ) : null}
       {notice ? <Text accessibilityLiveRegion="assertive" style={[styles.error, rtl && styles.textRtl]}>{notice}</Text> : null}
@@ -142,13 +145,17 @@ export default function OcrPanel({ client, online, uiLanguage, worker, providers
           ))}
         </View>
       ) : null}
+      {job?.uncertain ? <Text style={[styles.warning, rtl && styles.textRtl]}>{t.uncertain}</Text> : null}
 
       {job && isTerminal(job) ? (
         <View style={styles.meta}>
           <Text style={[styles.muted, rtl && styles.textRtl]}>
             {t.provider}: {PROVIDER_NAMES[job.provider] ?? job.provider}
             {languages ? `  ·  ${t.language}: ${languages}` : ''}
-            {job.timings_ms?.total != null ? `  ·  ${t.duration}: ${(job.timings_ms.total / 1000).toFixed(1)} s` : ''}
+          </Text>
+          <Text style={[styles.muted, rtl && styles.textRtl]}>
+            {timings.total != null ? `${t.duration}: ${seconds(timings.total)}` : ''}
+            {timings.model != null ? `  ·  ${t.aiTime}: ${seconds(timings.model)}` : ''}
           </Text>
         </View>
       ) : null}
@@ -168,31 +175,16 @@ export default function OcrPanel({ client, online, uiLanguage, worker, providers
       />
       {showSettings ? (
         <View style={styles.settings}>
+          <Text style={[styles.muted, rtl && styles.textRtl]}>{t.privacy}</Text>
           <SettingSwitch
-            detail={uiLanguage === 'ar' ? 'يعمل فقط والتطبيق مفتوح' : 'Works only while the app is open'}
-            label={uiLanguage === 'ar' ? 'القراءة على هذا الهاتف' : 'Read on this phone'}
-            onValueChange={(v) => onChangeSettings({ ...settings, workerEnabled: v })}
+            detail={configured
+              ? (uiLanguage === 'ar' ? 'تُرسل الصور فقط عندما تطلب قراءة نص' : 'Photographs are sent only when you ask to read text')
+              : (uiLanguage === 'ar' ? 'أدخل عنوان الخدمة والرمز أولاً' : 'Enter the service address and token first')}
+            disabled={!configured}
+            label={uiLanguage === 'ar' ? 'القراءة السحابية' : 'Cloud reading'}
+            onValueChange={(v) => onChangeSettings({ ...settings, cloudEnabled: v })}
             rtl={rtl}
-            value={settings.workerEnabled}
-          />
-          <SettingSwitch
-            detail={uiLanguage === 'ar' ? 'لا تغادر الصور شبكتك المحلية' : 'Pictures never leave your local network'}
-            label={uiLanguage === 'ar' ? 'دون اتصال فقط' : 'Offline only'}
-            onValueChange={(v) => onChangeSettings({ ...settings, mode: v ? 'offline' : 'auto', cloudConsent: v ? false : settings.cloudConsent })}
-            rtl={rtl}
-            value={settings.mode === 'offline'}
-          />
-          <SettingSwitch
-            detail={cloudConfigured
-              ? (uiLanguage === 'ar'
-                ? 'تُرسل الصورة إلى خدمة القراءة السحابية عندما لا يستطيع الهاتف قراءتها. يجب أن تسمح النظارة بذلك أيضاً.'
-                : 'The picture is sent to the cloud reading service when this phone cannot read it. The glasses must allow it too.')
-              : (uiLanguage === 'ar' ? 'لا توجد خدمة سحابية مُعدّة' : 'No cloud service is set up')}
-            disabled={!cloudConfigured || settings.mode === 'offline'}
-            label={uiLanguage === 'ar' ? 'السماح بالقراءة السحابية' : 'Allow cloud reading'}
-            onValueChange={(v) => onChangeSettings({ ...settings, cloudConsent: v })}
-            rtl={rtl}
-            value={settings.cloudConsent}
+            value={settings.cloudEnabled && configured}
           />
           <Button
             hint={uiLanguage === 'ar' ? 'تلميح يرسل مع كل طلب قراءة' : 'A hint sent with each reading request'}
@@ -203,20 +195,20 @@ export default function OcrPanel({ client, online, uiLanguage, worker, providers
             }}
           />
           <Text style={[styles.muted, rtl && styles.textRtl]}>
-            {uiLanguage === 'ar' ? 'خدمة القراءة السحابية (اختياري، HTTPS فقط)' : 'Cloud reading service (optional, HTTPS only)'}
+            {uiLanguage === 'ar' ? 'عنوان خدمة القراءة (HTTPS)' : 'Reading service address (HTTPS)'}
           </Text>
           <TextInput
-            accessibilityLabel="Cloud reading service address"
+            accessibilityLabel="Reading service address"
             autoCapitalize="none"
             autoCorrect={false}
-            onChangeText={(v) => onChangeSettings({ ...settings, cloudEndpoint: v, cloudConsent: false }, { draft: true })}
+            onChangeText={(v) => onChangeSettings({ ...settings, cloudEndpoint: v, cloudEnabled: false })}
             placeholder="https://..."
             placeholderTextColor="#9eb2bf"
             style={styles.input}
             value={settings.cloudEndpoint}
           />
           <TextInput
-            accessibilityLabel="Cloud reading service token"
+            accessibilityLabel="Reading service token"
             autoCapitalize="none"
             autoCorrect={false}
             onChangeText={onChangeCloudToken}
@@ -239,6 +231,7 @@ const styles = StyleSheet.create({
   muted: { color: '#9eb2bf', fontSize: 13, lineHeight: 18, marginBottom: 4 },
   state: { color: '#e8f1f5', fontSize: 16, fontWeight: '700', marginTop: 10 },
   error: { color: '#ff9b9b', fontSize: 15, fontWeight: '700', marginTop: 8 },
+  warning: { color: '#ffd27a', fontSize: 14, fontWeight: '600', marginTop: 8 },
   button: { alignItems: 'center', backgroundColor: '#24404d', borderRadius: 8, justifyContent: 'center',
     marginTop: 10, minHeight: 52, paddingHorizontal: 14, paddingVertical: 12 },
   primary: { backgroundColor: '#64d8cb', minHeight: 64 },

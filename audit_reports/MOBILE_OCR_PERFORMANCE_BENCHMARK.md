@@ -1,5 +1,9 @@
 # BASIRA — Mobile OCR Performance Benchmark
 
+> **Superseded (2026-12-14):** the native on-device OCR described here (ML Kit / Apple Vision) was replaced by
+> cloud reading through the phone. See `CLOUD_OCR_ARCHITECTURE.md`, `CLOUD_OCR_DEPLOYMENT_GUIDE.md` and
+> `CLOUD_OCR_TEST_RESULTS.md`. Kept for the record; the job system it describes is still the base.
+
 Rule for this page: only measured values appear as numbers. Every number names the machine it
 was measured on. "pending" means not yet measured. These are a few samples, not a statistically
 representative accuracy benchmark.

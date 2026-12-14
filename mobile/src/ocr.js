@@ -1,113 +1,61 @@
-// Text reading on the phone. Plain JS (no React Native imports) so it is tested under Node
-// (tests/ocr.test.mjs). Two parts:
+// Text reading through the phone (glasses provider mobile_cloud). Plain JS (no React Native
+// imports) so it is tested under Node (tests/ocr.test.mjs). Two parts:
 //
 // 1. The WORKER: while the app is open in the foreground, it long-polls the glasses for reading
-//    jobs, claims one, downloads the JPEG (raw bytes, claim token required), reads it with the
-//    best permitted provider and posts the result. The picture is held in memory only and dropped
-//    as soon as the provider has finished; nothing is written to the phone's storage.
-//    Background: NOT supported. iOS suspends JavaScript in the background, and Android may too;
-//    the glasses notice (no poll for a while) and say "needs the Basira app open on your phone".
+//    jobs, claims one, downloads its photographs (raw JPEG bytes, claim token required), sends them
+//    in ONE request to the BASIRA cloud OCR backend, and posts the checked result to the glasses.
+//    The photographs are held in memory only and dropped as soon as the request is over.
+//    The phone does no OCR itself and holds no OpenAI key.
+//    Background: NOT supported. Android and iOS may suspend JavaScript in the background; the
+//    glasses notice (no poll for a while, or a claim that lapses) and say so.
 //
 // 2. The READ FLOW for the app's own "Read text" button: ask the glasses, then follow the job.
 
-import { describeProviders } from './ocrProviders.js';
+import { CLOUD_PROVIDER_ID, CloudError, cloudConfigured, recognizeImages } from './cloudOcr.js';
 
 export const TERMINAL_OCR_STATES = ['completed', 'no_text', 'failed', 'cancelled', 'expired'];
 export const DEFAULT_OCR_SETTINGS = Object.freeze({
-  workerEnabled: true,       // this phone reads for the glasses while the app is open
-  mode: 'offline',           // 'offline' (never cloud) or 'auto' (offline first, cloud if consented)
-  cloudConsent: false,       // the user explicitly allowed pictures to go to the cloud service
+  cloudEnabled: false,       // the user explicitly switched cloud reading on (consent): off by default
   preferredLanguage: 'auto', // 'auto', 'en' or 'ar': a hint, sent with the request
   cloudEndpoint: '',
 });
-const MAX_LINES = 200;
-const MAX_LINE_CHARS = 1000;
-const PROVIDER_COOLDOWN_MS = 60000;   // a provider that said "unavailable" is not retried for a minute
 const SUBMIT_ATTEMPTS = 3;
 
 export function isTerminal(job) {
   return Boolean(job && TERMINAL_OCR_STATES.includes(job.state));
 }
 
-// Provider output -> the result lines the glasses accept. Confidence is passed on only when the
-// provider really gave a number in 0..1; it is never invented.
-export function normaliseLines(raw) {
-  const out = [];
-  for (const line of Array.isArray(raw) ? raw : []) {
-    if (!line || typeof line.text !== 'string') continue;
-    const text = line.text.normalize('NFC').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
-      .slice(0, MAX_LINE_CHARS);
-    if (!text) continue;
-    const confidence = typeof line.confidence === 'number' && line.confidence >= 0 && line.confidence <= 1
-      ? line.confidence : null;
-    const language = typeof line.language === 'string' && /^[a-z]{2,3}$/.test(line.language) ? line.language : null;
-    out.push({ text, language, confidence });
-    if (out.length >= MAX_LINES) break;
-  }
-  return out;
+// What the glasses are told about this phone's reader (POST /ocr/worker/poll "providers").
+// available is false when cloud reading is off or not set up: the glasses then say so at once.
+export function describeReader(settings, token) {
+  return [{ id: CLOUD_PROVIDER_ID, languages: ['en', 'ar'], offline: false,
+    available: Boolean(settings.cloudEnabled && cloudConfigured(settings.cloudEndpoint, token)) }];
 }
 
-// Providers this phone may use right now, given the user's settings and the glasses' policy.
-// Cloud needs: mode 'auto', the user's consent, and (per job) the glasses' allow_cloud.
-export function permittedProviders(providers, settings) {
-  return providers.filter((p) => p && (p.offline || (settings.mode === 'auto' && settings.cloudConsent)));
+// A cloud answer -> the result body the glasses accept (perception/ocr_jobs.py parse_result).
+export function toGlassesResult(result, timings) {
+  return {
+    status: result.status,
+    provider: CLOUD_PROVIDER_ID,
+    lines: result.lines.map((line) => ({ text: line.text, language: line.language, confidence: null })),
+    uncertain: result.uncertain,
+    processing_ms: timings.cloud ?? null,
+    timings_ms: timings,
+  };
 }
 
-// Choose for one job: offline first; cloud only when permitted on both sides. Returns
-// { provider, languages } or { error: { code, message } }.
-export function chooseProvider(providers, job, settings, unavailableUntil = {}, now = Date.now()) {
-  const hint = job.language_hint ?? (settings.preferredLanguage === 'auto' ? null : settings.preferredLanguage);
-  const usable = permittedProviders(providers, settings)
-    .filter((p) => p.available && !(unavailableUntil[p.id] > now))
-    .filter((p) => p.offline || job.cloud_allowed === true);
-  const speaks = (p) => !hint || p.languages.includes(hint);
-  const pick = usable.find((p) => p.offline && speaks(p)) ?? usable.find((p) => !p.offline && speaks(p));
-  if (pick) {
-    const languages = hint ? [hint, ...pick.languages.filter((l) => l !== hint)] : pick.languages;
-    return { provider: pick, languages };
-  }
-  if (usable.length) {
-    return { error: { code: 'unsupported_language',
-      message: hint === 'ar' ? 'This phone cannot read Arabic offline' : 'This phone cannot read that language' } };
-  }
-  return { error: { code: 'provider_unavailable', message: 'No text reader is available on this phone' } };
-}
-
-function withTimeout(promise, ms, setTimer, clearTimer) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimer(() => reject(Object.assign(new Error('Reading took too long'), { code: 'timeout' })), ms);
-    }),
-  ]).finally(() => clearTimer(timer));
-}
-
-const PROVIDER_CODES = ['timeout', 'network', 'unsupported_language', 'image_decode_failed', 'provider_error',
-  'provider_unavailable', 'malformed_response'];
-
-export function failureCode(error) {
-  return PROVIDER_CODES.includes(error?.code) ? error.code : 'provider_error';
-}
-
-// The worker. getSettings() is read for every job, so a changed setting applies at once.
-// Events (onEvent): online, offline, idle, claimed, reading, submitted, skipped, error.
+// The worker. getSettings() and getToken() are read for every job, so a changed setting applies
+// at once. Events (onEvent): online, offline, idle, claimed, downloading, sending, submitted,
+// skipped, error. recognize is injectable for tests.
 export function createOcrWorker({
-  client, providers, getSettings, workerId, platform = null, appVersion = null,
-  onEvent = () => {}, waitS = 10, recognizeTimeoutMs = 20000, now = Date.now,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  setTimer = setTimeout, clearTimer = clearTimeout,
+  client, getSettings, getToken, workerId, platform = null, appVersion = null,
+  onEvent = () => {}, waitS = 10, cloudTimeoutMs = 30000, cloudFetch = fetch, recognize = recognizeImages,
+  now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   let stopped = false;
   let running = null;
-  let glassesAllowCloud = false;      // from the last poll; cloud is never offered before it says yes
-  const unavailableUntil = {};
 
-  const capabilities = () => {
-    const settings = getSettings();
-    const usable = permittedProviders(providers, settings).filter((p) => p.offline || glassesAllowCloud);
-    return describeProviders(usable, unavailableUntil, now());
-  };
+  const reader = () => describeReader(getSettings(), getToken());
 
   async function submit(job, token, body) {
     for (let attempt = 1; ; attempt += 1) {
@@ -127,7 +75,7 @@ export function createOcrWorker({
 
   async function handle(job) {
     const settings = getSettings();
-    const choice = chooseProvider(providers, job, settings, unavailableUntil, now());
+    const token = getToken();
     let claim;
     try {
       claim = await client.ocrClaim(job.id, workerId);
@@ -138,65 +86,58 @@ export function createOcrWorker({
       }
       throw error;
     }
-    const token = claim.claim_token;
+    const claimToken = claim.claim_token;
     onEvent({ type: 'claimed', job: claim.job ?? job });
     const started = now();
     let body;
-    if (choice.error) {
-      body = { status: 'failed', provider: 'none', error_code: choice.error.code, error: choice.error.message };
+    if (!reader()[0].available) {
+      body = { status: 'failed', provider: CLOUD_PROVIDER_ID, error_code: 'cloud_disabled',
+        error: 'Cloud reading is switched off in the app' };
     } else {
-      const { provider, languages } = choice;
-      let image = null;
+      let images = [];
       try {
-        image = await client.ocrImage(job.id, token);
+        onEvent({ type: 'downloading', job });
+        const listing = await client.ocrImages(job.id, claimToken);
+        images = await Promise.all((listing.images ?? []).map((image) => client.ocrImageBytes(job.id, claimToken, image.index)));
       } catch (error) {
         if (error.status === 409 || error.status === 410) {
-          onEvent({ type: 'skipped', job, reason: 'ended' });
+          onEvent({ type: 'skipped', job, reason: 'ended' });   // cancelled or expired meanwhile
           return;
         }
         throw error;
       }
-      onEvent({ type: 'reading', job, provider: provider.id, bytes: image.bytes });
+      const download = now() - started;
+      onEvent({ type: 'sending', job, count: images.length, bytes: images.reduce((n, i) => n + i.length, 0) });
+      const language = job.language_hint ?? (settings.preferredLanguage === 'auto' ? null : settings.preferredLanguage);
       try {
-        const raw = await withTimeout(Promise.resolve(provider.recognize(image.base64, languages)),
-          recognizeTimeoutMs, setTimer, clearTimer);
-        const lines = normaliseLines(raw?.lines);
-        body = { status: lines.length ? 'completed' : 'no_text', provider: provider.id, lines,
-          processing_ms: now() - started };
+        const { result, cloudMs } = await recognize({ endpoint: settings.cloudEndpoint, token, images, language,
+          jobId: job.id, fetchImpl: cloudFetch, timeoutMs: cloudTimeoutMs, now });
+        body = toGlassesResult(result, { download, cloud: cloudMs, model: result.modelMs ?? undefined });
       } catch (error) {
-        const code = failureCode(error);
-        if (code === 'provider_unavailable') unavailableUntil[provider.id] = now() + PROVIDER_COOLDOWN_MS;
-        body = { status: 'failed', provider: provider.id, error_code: code,
-          error: String(error?.message ?? 'Reading failed').slice(0, 200), processing_ms: now() - started };
+        const code = error instanceof CloudError ? error.code : 'provider_error';
+        body = { status: 'failed', provider: CLOUD_PROVIDER_ID, error_code: code,
+          error: String(error?.message ?? 'Reading failed').slice(0, 200), timings_ms: { download } };
       } finally {
-        image = null;           // the only reference to the picture: gone
+        images = [];            // the only references to the photographs: gone
       }
     }
-    const reply = await submit(job, token, body);
+    const reply = await submit(job, claimToken, body);
     if (reply) onEvent({ type: 'submitted', job: reply.job ?? job, body, duplicate: Boolean(reply.duplicate) });
   }
 
   async function loop() {
     let failures = 0;
     while (!stopped) {
-      // Offline providers decide whether to poll at all; a cloud-only phone polls (with no
-      // providers announced) just to learn whether the glasses allow cloud.
-      const caps = capabilities();
-      const cloudCandidate = permittedProviders(providers, getSettings()).some((p) => !p.offline && p.available);
-      if ((!caps.some((p) => p.available) && !cloudCandidate) || !getSettings().workerEnabled) {
-        onEvent({ type: 'idle', reason: caps.length ? 'disabled' : 'no_provider' });
-        await sleep(2000);
-        continue;
-      }
+      // The phone always polls while connected, also with cloud reading off: the glasses can then
+      // say "cloud reading is turned off" instead of "the phone is not connected".
       const pollStarted = now();
       try {
-        const reply = await client.ocrPoll({ worker_id: workerId, providers: caps, platform, app_version: appVersion },
+        const reply = await client.ocrPoll({ worker_id: workerId, providers: reader(), platform, app_version: appVersion },
           waitS);
         const jobs = reply?.jobs;
-        glassesAllowCloud = reply?.allow_cloud === true;
         if (stopped) break;
         failures = 0;
-        onEvent({ type: 'online' });
+        onEvent({ type: reader()[0].available ? 'online' : 'idle' });
         for (const job of jobs ?? []) {
           if (stopped) break;
           await handle(job);
@@ -219,7 +160,7 @@ export function createOcrWorker({
       return running;
     },
     stop() { stopped = true; },
-    capabilities,
+    reader,
   };
 }
 
@@ -261,35 +202,48 @@ const TEXT = {
     readAloud: 'Read aloud on the glasses',
     clear: 'Clear result',
     states: {
-      capturing: 'The glasses are taking a picture...',
-      pending: 'Waiting for the phone to read it...',
-      claimed: 'The phone is fetching the picture...',
-      processing: 'The phone is reading the text...',
+      capturing: 'The glasses are capturing three photographs...',
+      pending: 'Waiting for this phone to collect the photographs...',
+      claimed: 'Collecting the photographs from the glasses...',
+      processing: 'The AI reader is reading the text...',
       completed: 'Read.',
-      no_text: 'No readable text was found.',
+      no_text: 'No text was found in the photographs.',
       failed: 'Reading failed.',
       cancelled: 'Reading cancelled.',
-      expired: 'The reading did not finish in time.',
+      expired: 'The reading request timed out.',
+    },
+    stages: {
+      downloading: 'Collecting the photographs from the glasses...',
+      sending: 'Sending the photographs to the AI reader and waiting for the text...',
     },
     errors: {
-      camera_failed: 'The glasses could not take a picture.',
-      timeout: 'The reading did not finish in time. Try again.',
+      camera_failed: 'The glasses could not take the photographs.',
+      images_unusable: 'The photographs are unclear (almost black or blank). Please try again.',
+      timeout: 'The reading request timed out. Try again.',
       worker_timeout: 'The phone stopped responding during the reading. Keep the app open and try again.',
-      unsupported_language: 'This phone cannot read that language offline.',
-      provider_unavailable: 'No text reader is available on this phone.',
-      provider_error: 'The text reader on this phone failed. Try again.',
-      network: 'The phone could not reach the reading service.',
-      image_decode_failed: 'The picture could not be opened.',
-      malformed_response: 'The reading service sent an unreadable answer.',
+      backend_timeout: 'The reading service took too long. Try again.',
+      no_internet: 'Internet connection is unavailable, so cloud reading is unavailable.',
+      cloud_unavailable: 'Cloud reading is unavailable right now. Try again later.',
+      cloud_disabled: 'Cloud reading is switched off in Reading settings.',
+      cloud_auth: 'The reading service refused this phone. Check the token in Reading settings.',
+      cloud_rejected: 'The reading service refused the photographs.',
+      rate_limited: 'Too many readings. Wait a moment and try again.',
+      malformed_response: 'The AI reader gave no usable answer. Try again.',
+      unreadable: 'The photographs are unclear. Please try again.',
+      inconsistent_images: 'The photographs did not show the same text. Hold still and try again.',
+      provider_error: 'Reading failed on this phone. Try again.',
     },
+    uncertain: 'Some text could not be read clearly ([?] marks an unclear word).',
     provider: 'Reader',
     language: 'Language',
-    duration: 'Time',
-    workerOn: 'This phone reads text for the glasses while the app is open.',
-    workerNoProvider: 'This phone has no on-device text reader in this build. A development build of the app is needed (Expo Go cannot load it).',
-    workerOff: 'Reading on this phone is switched off.',
+    duration: 'Total time',
+    aiTime: 'AI',
+    workerReady: 'Cloud reading is on: this phone sends the glasses\' photographs to the reading service while the app is open.',
+    workerOff: 'Cloud reading is off. Turn it on in Reading settings to read text.',
+    workerNotSetUp: 'Cloud reading is not set up: enter the service address and token in Reading settings.',
     workerOffline: 'Cannot reach the glasses for reading jobs.',
     background: 'Reading stops when the app is in the background or the phone is locked.',
+    privacy: 'When you ask to read text, the glasses take three photographs. This phone sends them to the BASIRA reading service, which sends them to OpenAI to recognise the text. Nothing is sent at any other time. The photographs are deleted from the glasses and this phone when the reading ends; OpenAI may keep request data for up to 30 days for abuse monitoring, and deleting local copies does not delete it there.',
     languages: { en: 'English', ar: 'Arabic', auto: 'Automatic' },
   },
   ar: {
@@ -301,35 +255,48 @@ const TEXT = {
     readAloud: 'اقرأ بصوت عالٍ على النظارة',
     clear: 'مسح النتيجة',
     states: {
-      capturing: 'النظارة تلتقط صورة...',
-      pending: 'في انتظار قراءة الهاتف...',
-      claimed: 'الهاتف يستلم الصورة...',
-      processing: 'الهاتف يقرأ النص...',
+      capturing: 'النظارة تلتقط ثلاث صور...',
+      pending: 'في انتظار أن يستلم هذا الهاتف الصور...',
+      claimed: 'جارٍ استلام الصور من النظارة...',
+      processing: 'القارئ الذكي يقرأ النص...',
       completed: 'تمت القراءة.',
-      no_text: 'لم يتم العثور على نص واضح.',
+      no_text: 'لم يُعثر على نص في الصور.',
       failed: 'فشلت القراءة.',
       cancelled: 'تم إلغاء القراءة.',
-      expired: 'لم تنته القراءة في الوقت المحدد.',
+      expired: 'انتهت مهلة طلب القراءة.',
+    },
+    stages: {
+      downloading: 'جارٍ استلام الصور من النظارة...',
+      sending: 'جارٍ إرسال الصور إلى القارئ الذكي وانتظار النص...',
     },
     errors: {
-      camera_failed: 'لم تتمكن النظارة من التقاط صورة.',
-      timeout: 'لم تنته القراءة في الوقت المحدد. حاول مرة أخرى.',
+      camera_failed: 'لم تتمكن النظارة من التقاط الصور.',
+      images_unusable: 'الصور غير واضحة (شبه سوداء أو فارغة). حاول مرة أخرى.',
+      timeout: 'انتهت مهلة طلب القراءة. حاول مرة أخرى.',
       worker_timeout: 'توقف الهاتف عن الاستجابة أثناء القراءة. أبقِ التطبيق مفتوحاً وحاول مرة أخرى.',
-      unsupported_language: 'لا يستطيع هذا الهاتف قراءة هذه اللغة دون اتصال.',
-      provider_unavailable: 'لا يوجد قارئ نصوص متاح على هذا الهاتف.',
-      provider_error: 'فشل قارئ النصوص على هذا الهاتف. حاول مرة أخرى.',
-      network: 'تعذر على الهاتف الوصول إلى خدمة القراءة.',
-      image_decode_failed: 'تعذر فتح الصورة.',
-      malformed_response: 'أرسلت خدمة القراءة إجابة غير مفهومة.',
+      backend_timeout: 'استغرقت خدمة القراءة وقتاً طويلاً. حاول مرة أخرى.',
+      no_internet: 'الاتصال بالإنترنت غير متاح، لذلك القراءة السحابية غير متاحة.',
+      cloud_unavailable: 'القراءة السحابية غير متاحة الآن. حاول لاحقاً.',
+      cloud_disabled: 'القراءة السحابية متوقفة في إعدادات القراءة.',
+      cloud_auth: 'رفضت خدمة القراءة هذا الهاتف. تحقق من الرمز في إعدادات القراءة.',
+      cloud_rejected: 'رفضت خدمة القراءة الصور.',
+      rate_limited: 'طلبات قراءة كثيرة. انتظر قليلاً وحاول مرة أخرى.',
+      malformed_response: 'لم يقدّم القارئ الذكي إجابة صالحة. حاول مرة أخرى.',
+      unreadable: 'الصور غير واضحة. حاول مرة أخرى.',
+      inconsistent_images: 'الصور لم تُظهر النص نفسه. ثبّت رأسك وحاول مرة أخرى.',
+      provider_error: 'فشلت القراءة على هذا الهاتف. حاول مرة أخرى.',
     },
+    uncertain: 'تعذرت قراءة بعض النص بوضوح (العلامة [?] تعني كلمة غير واضحة).',
     provider: 'القارئ',
     language: 'اللغة',
-    duration: 'المدة',
-    workerOn: 'يقرأ هذا الهاتف النصوص للنظارة ما دام التطبيق مفتوحاً.',
-    workerNoProvider: 'لا يوجد قارئ نصوص على الجهاز في هذا الإصدار. يلزم إصدار تطويري من التطبيق (لا يستطيع Expo Go تحميله).',
-    workerOff: 'القراءة على هذا الهاتف متوقفة.',
+    duration: 'المدة الكلية',
+    aiTime: 'الذكاء الاصطناعي',
+    workerReady: 'القراءة السحابية مفعّلة: يرسل هذا الهاتف صور النظارة إلى خدمة القراءة ما دام التطبيق مفتوحاً.',
+    workerOff: 'القراءة السحابية متوقفة. فعّلها في إعدادات القراءة لقراءة النصوص.',
+    workerNotSetUp: 'القراءة السحابية غير مُعدّة: أدخل عنوان الخدمة والرمز في إعدادات القراءة.',
     workerOffline: 'تعذر الوصول إلى النظارة لاستلام مهام القراءة.',
     background: 'تتوقف القراءة عندما يكون التطبيق في الخلفية أو الهاتف مقفلاً.',
+    privacy: 'عندما تطلب قراءة نص، تلتقط النظارة ثلاث صور. يرسلها هذا الهاتف إلى خدمة قراءة بصيرة، التي ترسلها إلى OpenAI للتعرف على النص. لا يُرسل شيء في أي وقت آخر. تُحذف الصور من النظارة ومن هذا الهاتف عند انتهاء القراءة؛ وقد تحتفظ OpenAI ببيانات الطلب حتى 30 يوماً لمراقبة إساءة الاستخدام، وحذف النسخ المحلية لا يحذفها هناك.',
     languages: { en: 'الإنجليزية', ar: 'العربية', auto: 'تلقائي' },
   },
 };

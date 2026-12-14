@@ -1,0 +1,8 @@
+# BASIRA cloud OCR backend (versions tested on 2026-12-14). Not installed on the Raspberry Pi.
+fastapi==0.168.0
+starlette==1.10.0
+uvicorn==0.56.0
+python-multipart==0.0.34
+openai==3.68.0
+pillow==13.0.0
+pydantic==2.14.4

@@ -1,31 +1,27 @@
 // Text-reading preferences, kept on the phone. Plain JS (no React Native imports) so it is tested
 // under Node; App.js passes in Platform.OS and expo-secure-store, as for src/credentials.js.
 //
-// The cloud token is a secret and lives in its own secure-store entry; the other preferences are
-// not secret but use the same store so nothing new has to be installed. On web: memory only.
-// Cloud consent is never stored as "on" without an explicit user action: a value that cannot be
-// read falls back to the defaults (cloud off, offline only).
+// The reading-service token is a secret and lives in its own secure-store entry; the other
+// preferences are not secret but use the same store so nothing new has to be installed. On web:
+// memory only. Cloud reading is never stored as "on" without an explicit user action: a value that
+// cannot be read, or settings saved by an older version of the app, fall back to "off".
 
+import { normaliseEndpoint } from './cloudOcr.js';
 import { DEFAULT_OCR_SETTINGS } from './ocr.js';
 
 export const OCR_SETTINGS_KEY = 'basira.ocr.settings';
 export const OCR_CLOUD_TOKEN_KEY = 'basira.ocr.cloudToken';
 
-const MODES = ['offline', 'auto'];
 const LANGUAGES = ['auto', 'en', 'ar'];
 
 export function sanitiseOcrSettings(value) {
   const v = value && typeof value === 'object' ? value : {};
-  const endpoint = typeof v.cloudEndpoint === 'string' && /^https:\/\/[^\s]+$/i.test(v.cloudEndpoint.trim())
-    ? v.cloudEndpoint.trim().slice(0, 300) : '';
-  const mode = MODES.includes(v.mode) ? v.mode : DEFAULT_OCR_SETTINGS.mode;
+  const raw = typeof v.cloudEndpoint === 'string' ? v.cloudEndpoint.trim().slice(0, 300) : '';
   return {
-    workerEnabled: typeof v.workerEnabled === 'boolean' ? v.workerEnabled : DEFAULT_OCR_SETTINGS.workerEnabled,
-    mode,
-    // Consent only counts together with a cloud-capable mode and a configured service.
-    cloudConsent: v.cloudConsent === true && mode === 'auto' && Boolean(endpoint),
+    // Consent counts only with a usable service address.
+    cloudEnabled: v.cloudEnabled === true && Boolean(normaliseEndpoint(raw)),
     preferredLanguage: LANGUAGES.includes(v.preferredLanguage) ? v.preferredLanguage : DEFAULT_OCR_SETTINGS.preferredLanguage,
-    cloudEndpoint: endpoint,
+    cloudEndpoint: raw,
   };
 }
 
@@ -52,7 +48,7 @@ export function createOcrSettingsStore({ platform, secureStore }) {
       await backend.set(OCR_SETTINGS_KEY, JSON.stringify(sanitiseOcrSettings(settings)));
     },
     async saveCloudToken(token) {
-      if (token) await backend.set(OCR_CLOUD_TOKEN_KEY, String(token).slice(0, 512));
+      if (token) await backend.set(OCR_CLOUD_TOKEN_KEY, String(token).trim().slice(0, 512));
       else await backend.remove(OCR_CLOUD_TOKEN_KEY);
     },
   };

@@ -1,5 +1,9 @@
 # BASIRA — Mobile OCR Security and Privacy Review
 
+> **Superseded (2026-12-14):** the native on-device OCR described here (ML Kit / Apple Vision) was replaced by
+> cloud reading through the phone. See `CLOUD_OCR_ARCHITECTURE.md`, `CLOUD_OCR_DEPLOYMENT_GUIDE.md` and
+> `CLOUD_OCR_TEST_RESULTS.md`. Kept for the record; the job system it describes is still the base.
+
 Scope: the OCR job system on the glasses, the `/ocr/*` API routes, the mobile worker, the native
 module and the optional cloud path (branch `basira-mobile-ocr`). Reviewed by reading the code
 and by the automated tests named below. No penetration test against a real network was done.

@@ -164,6 +164,18 @@ right-to-left, and each line is sent directly to the matching voice. Use
 memory and the extra capture time is acceptable. Set `BASIRA_OCR_CAPTURE_URL`
 if `/capture` is not hosted beside the configured camera-control URL.
 
+### Cloud reading through the phone (`BASIRA_OCR_PROVIDER=mobile_cloud`, opt-in)
+
+With this setting the glasses take three fresh photographs in one still-mode session. Live video
+pauses during the capture; every pause is measured and shown in diagnostics, and its length on
+the Pi is still to be measured. The paired Basira app sends them to
+the BASIRA cloud OCR backend (`cloud/ocr_backend`), which asks OpenAI to read them in a single
+request, and the glasses speak the checked text with Piper. The phone only transfers photographs
+and text. The OpenAI key exists only on the backend. Cloud reading is off until the user switches
+it on in the app, and EasyOCR is never used as a fallback.
+
+Docs: `audit_reports/CLOUD_OCR_ARCHITECTURE.md` and `audit_reports/CLOUD_OCR_DEPLOYMENT_GUIDE.md`.
+
 ## Depth estimation (obstacles YOLO cannot name)
 
 MiDaS v2.1 Small runs in a background thread about once per second. It warns

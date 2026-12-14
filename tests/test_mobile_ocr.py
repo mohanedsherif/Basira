@@ -373,7 +373,9 @@ class StubCamera:
         if self.fail:
             raise RuntimeError("camera gone")
         frame = text_frame()
-        return ((frame * 0.05).astype(np.uint8) if self.dark else frame), {"source": "stub", "fresh": True}
+        if self.dark == "black":
+            return (frame * 0.02).astype(np.uint8), {"source": "stub", "fresh": True}
+        return ((frame * 0.15).astype(np.uint8) if self.dark else frame), {"source": "stub", "fresh": True}
 
     def capture_high_resolution(self):
         return text_frame()
@@ -422,8 +424,9 @@ class NeverOcr:
 @pytest.fixture
 def mobile(monkeypatch, tmp_path):
     monkeypatch.setattr(Config, "OCR_ENABLED", True)
-    monkeypatch.setattr(Config, "OCR_PROVIDER", "mobile")
+    monkeypatch.setattr(Config, "OCR_PROVIDER", "mobile")         # the old name of mobile_cloud
     monkeypatch.setattr(Config, "OCR_ALLOW_CLOUD", False)
+    monkeypatch.setattr(Config, "OCR_CAPTURE_INTERVAL_MS", 0)
     sos = S.SosService(S.SosStore(tmp_path / "db.sqlite3"), None)
     sos.start()
     controller = Controller(StubCamera(), StubDetector(), RecordingVoice(), sos, ocr_reader=NeverOcr())
@@ -483,7 +486,7 @@ def test_phone_reads_and_the_glasses_speak_once(mobile):
     register(base, http)
     assert http.get(f"{base}/ocr/capabilities").json()["worker_online"] is True
     body = http.post(f"{base}/ocr/request", json={}).json()
-    assert body["accepted"] is True and body["mode"] == "mobile"
+    assert body["accepted"] is True and body["mode"] == "mobile_cloud"
     job_id, token, image, reply = phone_reads(base, http, result("Room 204"))
     assert image.headers["Content-Type"] == "image/jpeg" and image.headers["Cache-Control"] == "no-store"
     assert image.content[:2] == b"\xff\xd8"
@@ -565,6 +568,17 @@ def test_no_text_on_a_dark_picture_gives_the_dark_hint(mobile):
     phone_reads(base, http, result(text="", status="no_text"))
     said = [s for s, _ in controller.voice.said]
     assert said[-2:] == [phrases.NO_TEXT[0], phrases.READ_TOO_DARK[0]]
+
+
+def test_all_black_photographs_are_never_sent_and_the_user_is_told(mobile):
+    base, http, controller = mobile
+    controller.camera.dark = "black"
+    register(base, http)
+    http.post(f"{base}/ocr/request", json={})
+    assert until(lambda: controller.ocr_jobs.active_job() is None)
+    assert http.post(f"{base}/ocr/worker/poll", json={"worker_id": "phone-1", "wait_s": 0}).json()["jobs"] == []
+    assert controller.voice.said[-1] == (phrases.READ_UNCLEAR[0], "medium")
+    assert http.get(f"{base}/ocr/jobs").json()["recent"][-1]["error_code"] == "images_unusable"
 
 
 def test_phone_failure_codes_become_plain_speech(mobile):
@@ -650,13 +664,15 @@ def test_config_validation_rejects_bad_ocr_settings(monkeypatch):
     assert "BASIRA_OCR_PROVIDER" in problems and "BASIRA_OCR_JOB_TIMEOUT" in problems
 
 
-def test_cloud_is_off_unless_the_glasses_allow_it(mobile, monkeypatch):
+def test_cloud_mode_is_the_glasses_side_consent(mobile, monkeypatch):
     base, http, _ = mobile
     register(base, http)
     http.post(f"{base}/ocr/request", json={})
+    # mobile_cloud: choosing the provider on the glasses is their consent (the legacy flag is
+    # ignored); the user's own consent is the cloud switch in the app (mobile/tests).
     job = http.post(f"{base}/ocr/worker/poll", json={"worker_id": "phone-1", "wait_s": 3}).json()["jobs"][0]
-    assert job["cloud_allowed"] is False
-    assert http.get(f"{base}/ocr/capabilities").json()["allow_cloud"] is False
+    assert job["cloud_allowed"] is True
+    assert http.get(f"{base}/ocr/capabilities").json()["allow_cloud"] is True
 
 
 # ── Real voice queue: hazard warnings outrank narration ──────────────────────
@@ -799,7 +815,7 @@ def test_voice_question_when_the_phone_never_answers(mobile_controller):
     assert mobile_controller.voice.said[-1][0] in (phrases.READ_TIMEOUT[0],)
 
 
-def test_voice_arabic_result_is_not_read_by_the_english_voice(mobile_controller):
+def test_voice_arabic_result_is_read_by_the_arabic_voice(mobile_controller):
     stop = threading.Event()
     simulated_phone(mobile_controller.ocr_jobs, {"status": "completed", "provider": "vision",
                                                  "lines": [{"text": "صيدلية"}]}, stop)
@@ -808,8 +824,9 @@ def test_voice_arabic_result_is_not_read_by_the_english_voice(mobile_controller)
         _, session = voice_session(mobile_controller, "read this text")
     finally:
         stop.set()
-    assert mobile_controller.voice.read == []
-    assert (phrases.TEXT_NOT_ENGLISH[0], "medium") in mobile_controller.voice.said
+    # Cloud reading: the Arabic line is spoken by the Arabic Piper voice, never the English one.
+    assert mobile_controller.voice.read == [("صيدلية", "ar")]
+    assert (phrases.TEXT_NOT_ENGLISH[0], "medium") not in mobile_controller.voice.said
 
 
 def test_cancelling_the_voice_question_cancels_the_phone_job(mobile_controller):

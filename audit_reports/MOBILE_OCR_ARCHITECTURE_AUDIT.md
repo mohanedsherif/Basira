@@ -1,5 +1,9 @@
 # BASIRA — Mobile OCR Architecture Audit
 
+> **Superseded (2026-12-14):** the native on-device OCR described here (ML Kit / Apple Vision) was replaced by
+> cloud reading through the phone. See `CLOUD_OCR_ARCHITECTURE.md`, `CLOUD_OCR_DEPLOYMENT_GUIDE.md` and
+> `CLOUD_OCR_TEST_RESULTS.md`. Kept for the record; the job system it describes is still the base.
+
 Date: 2026-12-14 · Audited revision: `4020304` (the deployed Full edition) · Branch with the
 changes: `basira-mobile-ocr` (worktree `C:\Users\Mohanad sherif\dev\basira-mobile-ocr`).
 Everything below was read from the code. Nothing was run on the Raspberry Pi or a phone.

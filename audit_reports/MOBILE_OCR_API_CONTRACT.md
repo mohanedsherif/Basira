@@ -1,4 +1,7 @@
-# BASIRA — Mobile OCR API Contract
+# BASIRA — Mobile OCR API Contract (cloud reading, three photographs)
+
+Updated 2026-12-14 for `BASIRA_OCR_PROVIDER=mobile_cloud`. The phone fetches all photographs of a
+job and sends them to the BASIRA cloud OCR backend (`cloud/ocr_backend/README.md`).
 
 Server: `src/basira/api/server.py` (Raspberry Pi, port 8765, plain HTTP on the private network).
 Every route below requires `Authorization: Bearer <BASIRA_API_TOKEN>` (the token the phone gets by
@@ -11,7 +14,7 @@ Errors: `{"error": "<plain text>", "code": "<stable code>"}` with the HTTP statu
 
 | Method & path | Body / headers | Success | Errors |
 |---|---|---|---|
-| `GET /ocr/capabilities` | — | `{mode, allow_cloud, worker_online, workers[], languages_online[], job_timeout_s, claim_seconds, max_image_bytes}` | 401 |
+| `GET /ocr/capabilities` | — | `{mode, allow_cloud, worker_online, worker_presence: ready\|disabled\|none, workers[], languages_online[], job_timeout_s, claim_seconds, max_image_bytes, capture_count}` | 401 |
 | `POST /ocr/request` | `{"english": bool = false, "language": "en"\|"ar"\|null}` | `{accepted, mode, job, result}`; `result` is the spoken refusal when not accepted | 400 bad field, 401 |
 | `POST /ocr/cancel` | — | `{cancelled: bool}` | 401 |
 | `GET /ocr/jobs` | — | `{active: [job], recent: [job]}` (text only, never images) | 401 |
@@ -20,8 +23,10 @@ Errors: `{"error": "<plain text>", "code": "<stable code>"}` with the HTTP statu
 | `POST /ocr/jobs/<id>/speak` | — | `{speaking: true}`: repeat a finished reading (explicit user request) | 409 `not_repeatable`, 401 |
 | `POST /ocr/worker/poll` | `{"worker_id", "providers": [{id, languages, offline, available}], "platform", "app_version", "wait_s": 0..20}` | `{jobs: [job], mode, allow_cloud}` after at most `wait_s` (long poll) | 400 bad worker_id, 401 |
 | `POST /ocr/jobs/<id>/claim` | `{"worker_id"}` | `{claim_token, claim_expires_in, job}` | 409 `not_claimable` (taken, not pending, no attempts), 404, 400, 401 |
-| `GET /ocr/jobs/<id>/image` | header `X-Basira-Claim: <claim_token>` | **raw `image/jpeg`**, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`; moves the job to `processing` | 409 `stale_claim` / `not_claimed`, 410 `finished`, 404, 401 |
-| `POST /ocr/jobs/<id>/result` | `{"claim_token", "status", "provider", "lines", "processing_ms", "error_code", "error"}` | `{accepted, duplicate, job}` | 400 malformed, 409 `stale_claim` / `conflicting_result`, 413 > 64 KiB, 401 |
+| `GET /ocr/jobs/<id>/images` | header `X-Basira-Claim: <claim_token>` | `{images: [{index, bytes, width, height, captured_at, sensor_timestamp, content_type}]}` | 409 `stale_claim` / `not_claimed`, 410 `finished`, 404, 401 |
+| `GET /ocr/jobs/<id>/images/<n>` | header `X-Basira-Claim: <claim_token>` | **raw `image/jpeg`** of photograph n (0-based), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`; the first download moves the job to `processing` | 404 bad index, 409 `stale_claim` / `not_claimed`, 410 `finished`, 401 |
+| `GET /ocr/jobs/<id>/image` | as above | photograph 0 (older apps) | as above |
+| `POST /ocr/jobs/<id>/result` | `{"claim_token", "status", "provider", "lines", "uncertain", "processing_ms", "timings_ms", "error_code", "error"}` | `{accepted, duplicate, job}` | 400 malformed, 409 `stale_claim` / `conflicting_result`, 413 > 64 KiB, 401 |
 
 `<id>` is 16 lowercase hex characters; anything else is 404 before any lookup (no path is ever
 built from it). There is no filesystem access: the JPEG is a byte string in memory.
@@ -106,12 +111,21 @@ valid code is accepted and spoken as a generic failure.
 * **Restart.** Jobs and pictures live in memory only; a restart forgets them (404 afterwards).
   A phone holding a claim gets 404/409 and drops the job.
 
-## Cloud service contract (owner-run, not part of this repository)
+## Result statuses (phone → glasses)
 
-```
-POST https://<service>/v1/ocr
-Authorization: Bearer <per-user token>
-{"image_base64": "...", "languages": ["ar", "en"]}
-200 {"lines": [{"text": "...", "language": "ar", "confidence": 0.93}]}
-401/403 → the phone marks the provider unavailable for 60 s
-```
+| `status` sent | Job ends as | Spoken |
+|---|---|---|
+| `completed` | `completed` (`no_text` if no usable line) | the lines, each in its script's Piper voice |
+| `partial` | `completed`, `uncertain: true` | "Some text could not be read clearly", then the lines; `[?]` is read as "unclear word" |
+| `no_text` | `no_text` | "No readable text found" (+ a quality hint shared by all photographs) |
+| `unreadable` | `failed`, code `unreadable` | "The photographs are unclear. Please try again" |
+| `inconsistent_images` | `failed`, code `inconsistent_images` | "The photographs did not show the same text…" |
+| `failed` + `error_code` | `failed` | `no_internet`, `cloud_unavailable`, `backend_timeout`, `rate_limited`, `cloud_disabled` have their own phrase; anything else "I could not read the text. Please try again" |
+
+`timings_ms` may carry `download`, `upload`, `cloud`, `model` (integers, 0..600000 ms); unknown keys
+are ignored. `uncertain` must be a boolean. A job also records `capture` (Pi burst), `queue`,
+`phone_total` and `total`.
+
+## Cloud service contract
+
+See `cloud/ocr_backend/README.md` (`POST /api/v1/ocr`, multipart, phone bearer token).

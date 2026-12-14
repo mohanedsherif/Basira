@@ -1,5 +1,9 @@
 # BASIRA — Mobile OCR Readiness Matrix
 
+> **Superseded (2026-12-14):** the native on-device OCR described here (ML Kit / Apple Vision) was replaced by
+> cloud reading through the phone. See `CLOUD_OCR_ARCHITECTURE.md`, `CLOUD_OCR_DEPLOYMENT_GUIDE.md` and
+> `CLOUD_OCR_TEST_RESULTS.md`. Kept for the record; the job system it describes is still the base.
+
 Status legend:
 **Tested**: implemented and covered by automated tests (deterministic stand-ins for OCR engines).
 **HW pending**: implemented; needs the Pi, the phone, or both to validate.

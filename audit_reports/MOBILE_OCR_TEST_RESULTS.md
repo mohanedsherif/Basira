@@ -1,5 +1,9 @@
 # BASIRA mobile OCR: test results
 
+> **Superseded (2026-12-14):** the native on-device OCR described here (ML Kit / Apple Vision) was replaced by
+> cloud reading through the phone. See `CLOUD_OCR_ARCHITECTURE.md`, `CLOUD_OCR_DEPLOYMENT_GUIDE.md` and
+> `CLOUD_OCR_TEST_RESULTS.md`. Kept for the record; the job system it describes is still the base.
+
 Branch `basira-mobile-ocr`. Commits tested: `54c8b16`, `aecd366`, `b40e8eb`. Machine: Windows 11
 development PC, repository Python venv, Node from the mobile project. **No test in this file ran on
 the Raspberry Pi or on a phone.**
