@@ -1,0 +1,14 @@
+[
+  {"file": "printed_en_sign_01.jpg", "text": "WELCOME TO BASIRA", "language": "en", "category": "printed_en", "tags": ["large", "sign"]},
+  {"file": "printed_ar_sign_01.jpg", "text": "مرحبا بكم في بصيرة", "language": "ar", "category": "printed_ar", "tags": ["large", "sign"]},
+  {"file": "mixed_room_01.jpg", "text": "Room 204 الغرفة", "language": null, "category": "mixed", "tags": ["room_number"]},
+  {"file": "hand_en_01.jpg", "text": "play good", "language": "en", "category": "handwritten_en", "tags": []},
+  {"file": "hand_ar_01.jpg", "text": "صباح الخير", "language": "ar", "category": "handwritten_ar", "tags": []},
+  {"file": "document_en_01.jpg", "text": "Take one tablet twice a day after meals", "language": "en", "category": "document", "tags": ["small", "multi_line"]},
+  {"file": "rotated_en_01.jpg", "text": "EXIT", "language": "en", "category": "rotated", "tags": ["rotated_15deg"]},
+  {"file": "lowlight_en_01.jpg", "text": "PHARMACY", "language": "en", "category": "low_light", "tags": []},
+  {"file": "uneven_light_01.jpg", "text": "PLATFORM 3", "language": "en", "category": "uneven_light", "tags": []},
+  {"file": "blurred_en_01.jpg", "text": "BUS STOP", "language": "en", "category": "blurred", "tags": []},
+  {"file": "wrinkled_ar_01.jpg", "text": "مخرج الطوارئ", "language": "ar", "category": "wrinkled", "tags": []},
+  {"file": "no_text_01.jpg", "text": "", "language": null, "category": "no_text", "tags": ["wall"]}
+]

@@ -829,3 +829,32 @@ def test_cancelling_the_voice_question_cancels_the_phone_job(mobile_controller):
         stop.set()
     assert mobile_controller.voice.read == [] and refused == [409]
     assert assistant.snapshot()["session"]["state"] == "cancelled"
+
+
+def test_language_hint_and_explicit_repeat(mobile):
+    base, http, controller = mobile
+    register(base, http)
+    assert http.post(f"{base}/ocr/request", json={"language": "fr"}).status_code == 400
+    http.post(f"{base}/ocr/request", json={"language": "ar"})
+    jobs = http.post(f"{base}/ocr/worker/poll", json={"worker_id": "phone-1", "wait_s": 3}).json()["jobs"]
+    assert jobs[0]["language_hint"] == "ar"
+    claim = http.post(f"{base}/ocr/jobs/{jobs[0]['id']}/claim", json={"worker_id": "phone-1"}).json()
+    http.post(f"{base}/ocr/jobs/{jobs[0]['id']}/result",
+              json={"claim_token": claim["claim_token"], "status": "completed", "provider": "vision",
+                    "lines": [{"text": "صيدلية"}]})
+    assert controller.voice.read == [("صيدلية", "ar")]
+    assert http.post(f"{base}/ocr/jobs/{jobs[0]['id']}/speak").json() == {"speaking": True}
+    assert controller.voice.read == [("صيدلية", "ar")] * 2
+    assert http.post(f"{base}/ocr/jobs/0123456789abcdef/speak").status_code == 409
+
+
+def test_slow_local_reading_is_not_expired_by_the_phone_deadline():
+    m, clock, finished = manager(timeout=25)
+    job = m.create("app", "pi_easyocr", timeout=180)
+    m.start_local(job["id"])
+    clock.now += 60                                   # EasyOCR on the Pi: tens of seconds
+    m.reap()
+    assert finished == [] and m.get(job["id"])["state"] == J.PROCESSING
+    assert m.complete_local(job["id"], ["EXIT"], 49000)
+    assert finished[0]["state"] == J.COMPLETED and finished[0]["timings_ms"]["processing"] == 49000
+

@@ -20,6 +20,7 @@ from ..services import sos as sos_states
 from .. import settings_store
 from ..settings_store import CONFIDENCE_MAX, CONFIDENCE_MIN, LANGUAGES  # noqa: F401 (re-exported)
 
+PI_OCR_DEADLINE = 180.0      # seconds; EasyOCR on the Pi, measured up to 49 s plus model load
 ARABIC_SCRIPT = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 
 
@@ -130,7 +131,7 @@ class Controller:
             return "off"
         return Config.OCR_PROVIDER
 
-    def request_read(self, english=False, origin="app"):
+    def request_read(self, english=False, origin="app", language=None):
         """Capture a high-resolution still and read any text in it aloud. english=True reads only
         English text (an English voice cannot pronounce Arabic) and says so if any was skipped."""
         mode = self.ocr_mode
@@ -138,10 +139,13 @@ class Controller:
             self._say(phrases.READING_OFF, "medium", english)
             return False
         if mode == "mobile":
-            return self._read_on_phone(english, origin)
+            return self._read_on_phone(english, origin, language)
 
         try:
-            job_id = self.ocr_jobs.create(origin, "pi_easyocr", context={"english": english, "speak": False})["id"]
+            # EasyOCR cannot be interrupted and took 8-49 s on the Pi 5: the record's deadline must
+            # not end a reading that is still running (the voice assistant waits READ_WAIT = 90 s).
+            job_id = self.ocr_jobs.create(origin, "pi_easyocr", context={"english": english, "speak": False},
+                                          timeout=PI_OCR_DEADLINE)["id"]
         except J.JobError:
             self._say(phrases.READING_BUSY, "low", english)
             return False
@@ -191,7 +195,7 @@ class Controller:
         # Adapters without a freshness check (ESP32 stream, test stubs).
         return self.camera.capture_high_resolution(), {"source": "high_resolution", "fresh": None}
 
-    def _read_on_phone(self, english, origin):
+    def _read_on_phone(self, english, origin, language=None):
         """Capture a fresh still and publish it as a job for the phone. The answer is spoken by
         _on_ocr_finished when the phone's result (or a failure, or the deadline) ends the job."""
         if not self.ocr_jobs.worker_online():
@@ -200,7 +204,7 @@ class Controller:
             self._record_result("read", phrases.READ_NO_PHONE[0], False)
             return False
         try:
-            job = self.ocr_jobs.create(origin, "mobile", language_hint="en" if english else None,
+            job = self.ocr_jobs.create(origin, "mobile", language_hint="en" if english else language,
                                        cloud_allowed=Config.OCR_ALLOW_CLOUD,
                                        context={"english": english, "speak": True})
         except J.JobError:
@@ -226,6 +230,23 @@ class Controller:
             return False
         # Button feedback, not a hazard: "high" would interrupt and drop queued obstacle alerts.
         self._say(phrases.READING, "medium", english)
+        return True
+
+    def repeat_read(self, job_id):
+        """Read a finished job's text aloud again: only ever on an explicit request from the user."""
+        job = self.ocr_jobs.finished(job_id)
+        if job is None:
+            return False
+        lines = job.get("lines") or []
+        if job.get("state") != J.COMPLETED or not lines:
+            return False
+        budget = Config.OCR_MAX_SPOKEN_CHARS
+        for line in lines:
+            if budget <= 0:
+                break
+            text = line["text"][:budget]
+            budget -= len(text)
+            self.voice.read_aloud(text, line["language"])
         return True
 
     def cancel_read(self):

@@ -1,0 +1,161 @@
+{
+  "provider": "pi_easyocr",
+  "meta": {
+    "model_init_ms": 4286.4,
+    "rss_before_mb": 40.6,
+    "rss_after_mb": 1373.5,
+    "cpu_percent_median": 802.1,
+    "note": "warm inference = per-image ms after the single cold load"
+  },
+  "environment": {
+    "host_label": "NOT A RASPBERRY PI (Windows AMD64)",
+    "is_raspberry_pi": false,
+    "raspberry_pi_model": null,
+    "platform": "Windows-11-10.0.26300-SP0",
+    "os_pretty_name": null,
+    "kernel": "11",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD",
+    "cpu_count_logical": 16,
+    "ram_total_gb": 31.62,
+    "python": "3.13.7",
+    "cpu_governor": null,
+    "cpu_max_freq_mhz": null,
+    "arm_clock_mhz": null,
+    "temperature_c": null,
+    "throttled": null,
+    "versions": {
+      "ultralytics": "8.4.84",
+      "torch": "2.12.1+cu130",
+      "torchvision": "0.27.1+cu130",
+      "cv2": "4.13.0",
+      "numpy": "2.5.0",
+      "onnx": "1.23.2",
+      "onnxruntime": "1.30.0",
+      "ncnn": null,
+      "ai_edge_litert": "2.3.0",
+      "tflite_runtime": null,
+      "tensorflow": null,
+      "psutil": "7.2.2"
+    }
+  },
+  "summary": {
+    "rendered_printed_ar": {
+      "images": 3,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact_match": 1.0,
+      "detection_rate": 1.0,
+      "no_text_false_positive_rate": "pending",
+      "latency_median_ms": 472.8,
+      "latency_p95_ms": 506.7,
+      "errors": 0
+    },
+    "rendered_printed_en": {
+      "images": 3,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact_match": 1.0,
+      "detection_rate": 1.0,
+      "no_text_false_positive_rate": "pending",
+      "latency_median_ms": 571.7,
+      "latency_p95_ms": 682.1,
+      "errors": 0
+    },
+    "ALL": {
+      "images": 6,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact_match": 1.0,
+      "detection_rate": 1.0,
+      "no_text_false_positive_rate": "pending",
+      "latency_median_ms": 537.3,
+      "latency_p95_ms": 663.7,
+      "errors": 0
+    }
+  },
+  "rows": [
+    {
+      "file": "en_exit.png",
+      "category": "rendered_printed_en",
+      "language": "en",
+      "truth": "EMERGENCY EXIT",
+      "got": "EMERGENCY EXIT",
+      "ms": 694.4,
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact": true,
+      "detected": true
+    },
+    {
+      "file": "en_pharmacy.png",
+      "category": "rendered_printed_en",
+      "language": "en",
+      "truth": "PHARMACY OPEN",
+      "got": "PHARMACY OPEN",
+      "ms": 564.1,
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact": true,
+      "detected": true
+    },
+    {
+      "file": "en_mixed.png",
+      "category": "rendered_printed_en",
+      "language": "en",
+      "truth": "Platform 2 to Cairo",
+      "got": "Platform 2 to Cairo",
+      "ms": 571.7,
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact": true,
+      "detected": true
+    },
+    {
+      "file": "ar_exit.png",
+      "category": "rendered_printed_ar",
+      "language": "ar",
+      "truth": "مخرج طوارئ",
+      "got": "مخرج طوارئ",
+      "ms": 450.8,
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact": true,
+      "detected": true
+    },
+    {
+      "file": "ar_pharmacy.png",
+      "category": "rendered_printed_ar",
+      "language": "ar",
+      "truth": "صيدلية مفتوح",
+      "got": "صيدلية مفتوح",
+      "ms": 510.5,
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact": true,
+      "detected": true
+    },
+    {
+      "file": "ar_street.png",
+      "category": "rendered_printed_ar",
+      "language": "ar",
+      "truth": "شارع النيل",
+      "got": "شارع النيل",
+      "ms": 472.8,
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "exact": true,
+      "detected": true
+    }
+  ],
+  "not_measured_here": [
+    "object-detection interruptions and hazard-alert latency during OCR: see /diagnostics ocr.still_capture_pauses_ms on the Pi",
+    "phone CPU/memory: use Android Studio profiler / Xcode Instruments"
+  ]
+}

@@ -41,6 +41,7 @@ picture and the result additionally need the job's claim token, issued to one wo
     GET  /ocr/jobs                   active and recent jobs (text only; never images)
     GET  /ocr/jobs/<id>              one job
     POST /ocr/jobs/<id>/cancel
+    POST /ocr/jobs/<id>/speak        read a finished job aloud again (explicit user request only)
     POST /ocr/worker/poll            {"worker_id", "providers", "wait_s"} long poll for pending jobs
     POST /ocr/jobs/<id>/claim        {"worker_id"} -> {"claim_token", "claim_expires_in", "job"}
     GET  /ocr/jobs/<id>/image        header X-Basira-Claim: <token> -> image/jpeg (binary, no-store)
@@ -265,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._reply(200, result)
         except ApiError as e:
             self._reply(e.status, {"error": str(e), **({"code": e.code} if e.code else {})})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The client left (a phone off the Wi-Fi during a long poll): nobody to answer.
+            self.close_connection = True
         except Exception as e:
             print(f"[API] {method} {path}: {type(e).__name__}: {e}")
             self._reply(500, {"error": "internal error"})
@@ -308,9 +312,12 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and rest == ["request"]:
                 body = self._read_json()
                 english = body.get("english", False)
+                language = body.get("language")
                 if not isinstance(english, bool):
                     raise ApiError(400, "english must be true or false")
-                accepted = self.controller.request_read(english=english, origin="app") is not False
+                if language not in (None, "en", "ar"):
+                    raise ApiError(400, "language must be en, ar or null")
+                accepted = self.controller.request_read(english=english, origin="app", language=language) is not False
                 return {"accepted": accepted, "mode": self.controller.ocr_mode, "job": jobs.active_job(),
                         "result": None if accepted else self.controller.last_result}
             if method == "POST" and rest == ["cancel"]:
@@ -335,6 +342,11 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "POST" and action == ["cancel"]:
                     jobs.get(job_id)                  # 404 for an unknown id
                     return {"cancelled": jobs.cancel(job_id, "cancelled"), "job": jobs.get(job_id)}
+                if method == "POST" and action == ["speak"]:
+                    # Explicit "read it again" from the app; automatic results are spoken once.
+                    if not self.controller.repeat_read(job_id):
+                        raise ApiError(409, "only a finished reading with text can be read again", "not_repeatable")
+                    return {"speaking": True}
                 if method == "POST" and action == ["claim"]:
                     return jobs.claim(job_id, self._read_json().get("worker_id"))
                 if method == "GET" and action == ["image"]:

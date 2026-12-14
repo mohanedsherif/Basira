@@ -315,8 +315,9 @@ class OcrJobManager:
         return self._running or self._reaper is None
 
     # ── Glasses side ──────────────────────────────────
-    def create(self, origin, provider, language_hint=None, cloud_allowed=False, context=None):
-        """New job in 'capturing'. Raises Busy (one at a time) or RateLimited."""
+    def create(self, origin, provider, language_hint=None, cloud_allowed=False, context=None, timeout=None):
+        """New job in 'capturing'. Raises Busy (one at a time) or RateLimited. timeout overrides
+        the deadline (EasyOCR on the Pi runs far longer than a phone job may)."""
         now = self._clock()
         with self._lock:
             current = self._current()
@@ -332,7 +333,8 @@ class OcrJobManager:
                 "id": job_id, "state": CAPTURING, "origin": str(origin)[:16], "provider": provider,
                 "language_hint": language_hint if language_hint in ("en", "ar") else None,
                 "cloud_allowed": bool(cloud_allowed), "context": dict(context or {}),
-                "created": now, "created_wall": self._wall(), "captured_wall": None, "deadline": now + self.timeout,
+                "created": now, "created_wall": self._wall(), "captured_wall": None,
+                "deadline": now + (self.timeout if timeout is None else float(timeout)),
                 "image": None, "capture": {}, "quality": None,
                 "attempts": 0, "claim_token": None, "claim_worker": None, "claim_expires": 0.0,
                 "result_token": None, "result_digest": None, "result_worker": None,
@@ -523,7 +525,7 @@ class OcrJobManager:
                     continue
                 if now >= job["deadline"]:
                     expire.append(job["id"])
-                elif job["state"] in (CLAIMED, PROCESSING) and now >= job["claim_expires"]:
+                elif job["claim_worker"] is not None and job["state"] in (CLAIMED, PROCESSING)                         and now >= job["claim_expires"]:     # a phone's claim (local jobs have none)
                     self.counters["claim_timeouts"] += 1
                     if job["attempts"] < self.max_attempts and job["image"] is not None:
                         # Give another phone (or the same one, back on Wi-Fi) a chance.
