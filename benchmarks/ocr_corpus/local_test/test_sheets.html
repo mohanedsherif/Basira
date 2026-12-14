@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BASIRA reading test sheets</title>
+<style>
+  @page { size: A4; margin: 18mm; }
+  body { font-family: Arial, "Segoe UI", Tahoma, sans-serif; margin: 0; color: #000; }
+  .page { page-break-after: always; min-height: 250mm; }
+  .page:last-child { page-break-after: auto; }
+  .tag { font: 10pt monospace; color: #555; border-bottom: 1px solid #999; padding-bottom: 4mm; margin-bottom: 18mm; }
+  .big { font-size: 64pt; font-weight: bold; margin: 0 0 10mm; }
+  .mid { font-size: 34pt; margin: 0 0 10mm; }
+  .small { font-size: 22pt; margin: 0; }
+  [dir=rtl] { text-align: right; }
+  .copy { font-size: 28pt; border: 2px dashed #888; padding: 8mm; margin: 6mm 0 14mm; }
+  .note { font-size: 11pt; color: #333; }
+  @media screen { .page { border-bottom: 3px solid #ccc; padding: 10mm; } }
+</style>
+</head>
+<body>
+
+<!-- The text on each sheet is the ground truth in manifest.json: change both together. -->
+
+<section class="page">
+  <div class="tag">BASIRA test sheet 1 of 3 · printed_en</div>
+  <p class="big">PHARMACY</p>
+  <p class="mid">Open 9 AM to 10 PM</p>
+  <p class="small">Take one tablet twice a day after meals</p>
+</section>
+
+<section class="page" dir="rtl" lang="ar">
+  <div class="tag" dir="ltr">BASIRA test sheet 2 of 3 · printed_ar</div>
+  <p class="big">صيدلية</p>
+  <p class="mid">مفتوح من ٩ صباحا إلى ١٠ مساء</p>
+  <p class="small">تناول قرصا واحدا مرتين يوميا بعد الأكل</p>
+</section>
+
+<section class="page">
+  <div class="tag">BASIRA test sheet 3 of 3 · handwriting (copy by hand; do not photograph this sheet)</div>
+  <p class="note">On two plain white A5/A4 sheets, write each text below by hand with a dark marker,
+  in ordinary handwriting, letters about 1.5–3 cm high. Write exactly these words and line breaks;
+  if you change anything, change manifest.json to match what you wrote.</p>
+  <p class="note"><b>hand_en</b> (sheet A):</p>
+  <div class="copy">Bus stop 12<br>Call Sara at 5 pm</div>
+  <p class="note"><b>hand_ar</b> (sheet B):</p>
+  <div class="copy" dir="rtl" lang="ar">صباح الخير<br>الغرفة ٢٠٤</div>
+  <p class="note"><b>no_text</b>: a plain wall or a blank sheet, nothing written.</p>
+</section>
+
+</body>
+</html>

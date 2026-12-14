@@ -99,3 +99,16 @@ def from_env():
         rate_per_minute=_int("OCR_RATE_PER_MINUTE", 6),
         rate_per_day=_int("OCR_RATE_PER_DAY", 300),
     )
+
+
+def ask_for_api_key():
+    """For runs on a person's own PC: when OPENAI_API_KEY is not set, ask for it with hidden input
+    and put it in THIS process's environment only (gone when the process ends; never written to
+    disk, never printed, never in the shell history). Returns True when a key is available."""
+    if os.getenv("OPENAI_API_KEY", "").strip():
+        return True
+    import getpass
+    key = getpass.getpass("OpenAI API key (hidden, kept in memory only; Enter to skip): ").strip()
+    if key:
+        os.environ["OPENAI_API_KEY"] = key
+    return bool(key)

@@ -36,7 +36,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts" / "evaluation"))
 
-from basira_cloud_ocr.settings import Settings, from_env      # noqa: E402
+from basira_cloud_ocr.settings import Settings, ask_for_api_key, from_env   # noqa: E402
 from basira_cloud_ocr.vision import VisionError, recognise     # noqa: E402
 from ocr_benchmark import cer, normalise, wer                  # noqa: E402  (the repository's scoring)
 
@@ -76,6 +76,28 @@ class DryRunClient:
                                usage=SimpleNamespace(input_tokens=0, output_tokens=0))
 
 
+def summarise(group):
+    scored = [r for r in group if "cer" in r]
+    times = [r["model_ms"] for r in group if isinstance(r.get("model_ms"), int)]
+    costs = [r["cost_usd"] for r in group if "cost_usd" in r]
+    return {
+        "readings": len(group), "errors": sum(r["status"] == "error" for r in group),
+        "mean_cer": round(statistics.mean(r["cer"] for r in scored), 4) if scored else None,
+        "mean_wer": round(statistics.mean(r["wer"] for r in scored), 4) if scored else None,
+        "exact": sum(bool(r.get("exact")) for r in scored),
+        "uncertain": sum(bool(r.get("uncertain")) for r in group),
+        "median_model_ms": int(statistics.median(times)) if times else None,
+        "max_model_ms": max(times) if times else None,
+        "mean_input_tokens": round(statistics.mean(r["input_tokens"] for r in group if "input_tokens" in r))
+        if costs else None,
+        "mean_output_tokens": round(statistics.mean(r["output_tokens"] for r in group if "output_tokens" in r))
+        if costs else None,
+        "mean_cost_usd": round(statistics.mean(costs), 6) if costs else None,
+        "total_cost_usd": round(sum(costs), 6) if costs else None,
+        "false_positives": sum(bool(r.get("false_positive")) for r in group),
+    }
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--corpus", type=Path, required=True)
@@ -102,8 +124,9 @@ def main(argv=None):
     elif not args.yes:
         raise SystemExit("Add --yes to make these calls (they are billed), or --dry-run to test the script.")
     else:
-        if not base.openai_api_key:
-            raise SystemExit("OPENAI_API_KEY is not set")
+        if not ask_for_api_key():
+            raise SystemExit("No OpenAI key given; nothing was sent.")
+        base = from_env()
         import openai
         client = openai.OpenAI(api_key=base.openai_api_key, timeout=base.timeout_s, max_retries=0)
 
@@ -143,19 +166,10 @@ def main(argv=None):
     summary = {}
     for variant in sorted({r["variant"] for r in rows}):
         group = [r for r in rows if r["variant"] == variant]
-        scored = [r for r in group if "cer" in r]
-        times = [r["model_ms"] for r in group if isinstance(r.get("model_ms"), int)]
-        costs = [r["cost_usd"] for r in group if "cost_usd" in r]
-        summary[variant] = {
-            "readings": len(group), "errors": sum(r["status"] == "error" for r in group),
-            "mean_cer": round(statistics.mean(r["cer"] for r in scored), 4) if scored else None,
-            "mean_wer": round(statistics.mean(r["wer"] for r in scored), 4) if scored else None,
-            "exact": sum(bool(r.get("exact")) for r in scored),
-            "median_model_ms": int(statistics.median(times)) if times else None,
-            "max_model_ms": max(times) if times else None,
-            "mean_cost_usd": round(statistics.mean(costs), 6) if costs else None,
-            "false_positives": sum(bool(r.get("false_positive")) for r in group),
-        }
+        summary[variant] = summarise(group)
+        summary[variant]["by_category"] = {
+            category: summarise([r for r in group if (r["category"] or "-") == category])
+            for category in sorted({r["category"] or "-" for r in group})}
     report = {"dry_run": bool(args.dry_run), "model": base.model, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
               "prices_usd_per_1m": {"input": args.price_in, "output": args.price_out},
               "summary": summary, "rows": rows}

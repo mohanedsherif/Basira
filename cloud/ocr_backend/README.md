@@ -100,14 +100,19 @@ once in the app (Reading settings), which keeps it in the phone's secure store.
 cd cloud\ocr_backend
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python -m pytest -q tests                  # 53 tests, OpenAI replaced by a stand-in
-$env:OPENAI_API_KEY = "<key>"; $env:BASIRA_OCR_CLIENT_TOKEN_SHA256 = "<digest>"
-.venv\Scripts\uvicorn main:app --host 127.0.0.1 --port 8080
+.venv\Scripts\python -m pytest -q tests                  # 63 tests; OpenAI is a stand-in or a local fake server
+set BASIRA_OCR_CLIENT_TOKEN_SHA256=<digest>
+.venv\Scripts\python run_local.py --host 127.0.0.1 --port 8080   # asks for the OpenAI key, hidden
 ```
 
+`run_local.py` asks for the key with hidden input when `OPENAI_API_KEY` is not set, and keeps it in
+that process only. It listens on one private address. Plain HTTP is allowed only on 127.0.0.1;
+a Wi-Fi address needs `--cert/--key`. Before serving, it checks the key and the model with one
+free call.
+
 The app accepts plain HTTP only for `localhost`, `127.0.0.1` and `10.0.2.2` (the Android emulator's
-address for the PC). A real phone needs HTTPS. For a short test from a real phone you can use any
-HTTPS tunnel to port 8080; stop it afterwards.
+address for the PC). A real phone needs HTTPS. For a test with a real phone on the home Wi-Fi
+(local CA, firewall, iPhone trust), follow `audit_reports/CLOUD_OCR_LOCAL_TEST_GUIDE.md`.
 
 ## Deploy (HTTPS). Not done: it needs your approval and may be billed
 

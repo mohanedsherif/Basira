@@ -54,3 +54,22 @@ They were failing before this work, for the same reason, and run on the Pi. No o
 - The backend rate limiter and duplicate guard are in memory: correct only with one instance.
 - Reading works only while the app is open on the phone; there is no background execution.
 - OpenAI keeps abuse-monitoring logs for up to 30 days even with `store=False`; deleting photos locally does not delete them there.
+
+## Local-test preparation (2026-12-14, later the same day)
+
+Still **no Pi, no iPhone and no real OpenAI request**: these are PC-side checks.
+
+| Check | Result |
+|---|---|
+| OpenAI docs (developers.openai.com, read 2026-12-14) | `gpt-6-luna`: image input, Responses API and Structured Outputs listed; `reasoning.effort: none` allowed; $0.10 / $0.50 per 1M tokens; up to 1,500 images per request; `detail` low/high/original/auto |
+| Request parameters against the installed SDK (openai 3.68.0) | `instructions`, `input`, `text.format`, `store`, `max_output_tokens`, `reasoning` all present. `store` defaults to **true** when omitted, so the explicit `store=False` matters |
+| Expo | Project moved from SDK 57 to **SDK 58** (expo 58.1.3, React Native 0.88.2, React 19.3.0): the App Store Expo Go runs only the latest SDK. `expo-doctor` 20/20; iOS bundle 621 modules and Android bundle 619 modules export; mobile tests 81/81 |
+| npm audit | 7 findings in build tools (cross-spawn, shell-quote, ws, terser, minimatch), none in the app bundle; left alone, because `--force` would break the SDK pin |
+| Provider faults through the real OpenAI SDK and HTTP (`tests/test_provider_faults.py`, local fake server) | Timeout → 504 after 2 s, no retry; refused connection → 503; 500 → 502; 429 → 503; 401 → 502; non-JSON body → 502; non-JSON or wrong-shape model output → 502 `malformed_model_output`; no provider message reaches the phone; a bad phone token never reaches the provider |
+| Backend tests | **63 / 63** (53 + 10 new) |
+| `run_local.py` | Refuses a public address, 0.0.0.0, and plain HTTP on a Wi-Fi address. With `--no-openai`: health 200; authorised reading 503 `not_configured`; wrong token 401 |
+| TLS, with a scratch CA (deleted afterwards) | CA trusted → 200. CA not trusted → refused (`SEC_E_UNTRUSTED_ROOT`; Python: URLError). Plain HTTP to the TLS port → no answer. Windows curl needs `--ssl-no-revoke` with a local CA |
+| `share_ca_once.py` | Refuses key files; 404 for any other path; serves the certificate once (DER, `application/x-x509-ca-cert`) and stops; its printed SHA-256 equals OpenSSL's |
+| Retention review | Pi: photos dropped when a job ends; last 10 results in memory only; logs carry counts and timings. **Fixed:** a speech-synthesis failure printed the first 40 characters of the text, which could put read text into the Pi log; one-off text is now logged as its length only (new test in `tests/test_voice_pipeline.py`). Backend: uploads in memory, no content logged. App: results in memory, secure store holds endpoint, token and switch only |
+| Benchmark | Per-category summary added (printed/handwritten × en/ar, no_text) with token means and total cost; `--dry-run` on stand-in images exercised the plumbing only |
+| Python regression after these changes | **1049 pass / 4 fail / 4 skip** (371 s); the 4 are the same NCNN tests blocked by Windows App Control |

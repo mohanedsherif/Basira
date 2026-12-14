@@ -3,6 +3,9 @@
 Branch `basira-mobile-ocr`. Every hardware step below is for a person to carry out; none of it
 has been run yet. Nothing is deployed automatically: no backend is deployed, no Pi is changed.
 
+**For the local demo (Windows PC as the backend, iPhone, Pi), follow `CLOUD_OCR_LOCAL_TEST_GUIDE.md`:
+it has the exact commands. This file covers a hosted deployment.**
+
 ```
  Default (no .env change)                  Opt-in: BASIRA_OCR_PROVIDER=mobile_cloud
  ------------------------                  ----------------------------------------
@@ -46,7 +49,7 @@ npm test
 npx expo start            # or: npm run start:offline (stale Expo login, see memory notes)
 ```
 
-In the app on the Android phone:
+In the app on the phone (Expo Go, SDK 58; iPhone or Android):
 
 1. Connect to the glasses as before.
 2. Open "Reading settings" and enter the service address (`https://…`) and the phone token.
