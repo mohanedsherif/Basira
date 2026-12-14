@@ -34,7 +34,8 @@ from .transcriber import VoskTranscriber
 ACTIVE_STATES = ("starting", "recording", "transcribing", "processing")
 CUE_SECONDS = 1.2           # let "Listening" play before the microphone opens
 SUMMARY_WAIT = 8.0          # the detector answers on its next fresh frame
-READ_WAIT = 90.0            # OCR of a full-resolution still on the Pi
+READ_WAIT = 90.0            # EasyOCR of a full-resolution still on the Pi (measured 8-49 s)
+READ_WAIT_MARGIN = 5.0      # phone OCR: the job's own deadline ends it first; this is a backstop
 POLL = 0.1
 
 
@@ -62,6 +63,7 @@ class VoiceAssistant:
         self._session = None
         self._cancel = threading.Event()
         self._thread = None
+        self._read_failure = None     # (code, message) when the last reading failed
 
     # ── API ───────────────────────────────────────────
     def problems(self):
@@ -111,10 +113,15 @@ class VoiceAssistant:
             if not self._session or self._session["state"] not in ACTIVE_STATES:
                 return None
             self._cancel.set()
+            reading = self._session["state"] == "processing" and self._session.get("action") == intents.READ
             if self._session["state"] == "processing":
                 # The action is already running and will still speak; only stop waiting for it.
                 self._update_locked(state="cancelled")
-            return dict(self._session)
+            session = dict(self._session)
+        if reading and self.controller.ocr_mode == "mobile":
+            # A phone reading can really be stopped: its result will be refused and not spoken.
+            self.controller.cancel_read()
+        return session
 
     def close(self):
         self._cancel.set()
@@ -161,6 +168,12 @@ class VoiceAssistant:
             print(f"[VoiceAssistant] Heard {len(transcript.text.split())} word(s) -> {intent.action or 'not understood'}")
             self._update(session_id, state="processing", action=intent.action, action_label=intent.label)
             response, notes = self._perform(intent, cancel)
+            if intent.action == intents.READ and self._read_failure:
+                # A reading that failed is a failed question, never "done" with an empty answer.
+                code, message = self._read_failure
+                self._update(session_id, state="failed", error=message, error_code=code, notes=notes,
+                             answered_at=time.time())
+                return
             self._update(session_id, state="done", response=response, notes=notes, answered_at=time.time())
         except Cancelled:
             self._update(session_id, state="cancelled", recording_until=None)
@@ -221,15 +234,34 @@ class VoiceAssistant:
         return None, notes
 
     def _read(self, cancel, notes):
-        if not Config.OCR_ENABLED:
+        self._read_failure = None
+        mode = getattr(self.controller, "ocr_mode", "pi_easyocr" if Config.OCR_ENABLED else "off")
+        if mode == "off":
             self.controller.request_read(english=True)   # says "Text reading is disabled"
             return phrases.READING_OFF[0] + ".", notes + [
                 "Text reading (OCR) is not installed in this edition of the glasses."]
         count = lambda: self.controller.result_count   # noqa: E731
         before = count()
-        if not self.controller.request_read(english=True):
+        if not self.controller.request_read(english=True, origin="voice"):
+            result = self.controller.last_result or {}
+            if count() > before and not result.get("ok"):
+                # Refused at once with a reason (no phone running the app): a failed question.
+                self._read_failure = ("read_unavailable", result.get("text") or "Text reading is unavailable.")
+                return None, notes
             return phrases.READING_BUSY[0] + ".", notes
-        return self._task_result(count, before, READ_WAIT, "read", cancel, notes)
+        wait = Config.OCR_JOB_TIMEOUT + READ_WAIT_MARGIN if mode == "mobile" else READ_WAIT
+        if mode == "mobile":
+            notes.append("The text is being read by the Basira app on your phone.")
+        if not self._wait_for(count, before, wait, cancel):
+            self._read_failure = ("read_timeout", "No reading result arrived in time.")
+            return None, notes
+        result = self.controller.last_result or {}
+        if result.get("action") != "read":
+            return None, notes
+        if not result.get("ok"):
+            self._read_failure = ("read_failed", result.get("text") or "Text reading failed.")
+            return None, notes
+        return result.get("text"), notes
 
     def _describe(self, cancel, notes):
         count = lambda: self.controller.result_count   # noqa: E731

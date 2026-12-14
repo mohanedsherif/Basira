@@ -11,6 +11,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from ..config import Config
+from ..perception import ocr_jobs as J
+from ..perception.ocr_capture import assess as assess_still, encode_jpeg
 from ..perception.ocr_reader import OcrReader
 from ..perception.scene_describer import SceneDescriber
 from ..speech import phrases
@@ -22,12 +24,20 @@ ARABIC_SCRIPT = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFD
 
 
 class Controller:
-    def __init__(self, camera, detector, voice, sos=None, ocr_reader=None, describer=None):
+    def __init__(self, camera, detector, voice, sos=None, ocr_reader=None, describer=None, ocr_jobs=None):
         self.camera   = camera
         self.detector = detector
         self.voice    = voice
         self.sos      = sos
         self._ocr_reader = ocr_reader or OcrReader()
+        # Every reading is a job (perception/ocr_jobs.py), whoever reads it: the app shows the same
+        # record, and a phone result is spoken exactly once, from _on_ocr_finished.
+        self.ocr_jobs = ocr_jobs or J.OcrJobManager(
+            timeout=Config.OCR_JOB_TIMEOUT, claim_seconds=Config.OCR_CLAIM_SECONDS,
+            max_attempts=Config.OCR_MAX_ATTEMPTS, worker_stale_seconds=Config.OCR_WORKER_STALE_SECONDS,
+            max_image_bytes=Config.OCR_MAX_IMAGE_BYTES, max_per_minute=Config.OCR_MAX_REQUESTS_PER_MINUTE)
+        self.ocr_jobs.on_finished = self._on_ocr_finished
+        self.ocr_jobs.start()
         self._describer  = describer or SceneDescriber()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="on-demand")
         self._busy = False
@@ -39,6 +49,7 @@ class Controller:
         self.last_result = None
 
     def close(self):
+        self.ocr_jobs.stop()
         self._pool.shutdown(wait=False)
 
     # ── Speech controls ───────────────────────────────
@@ -92,9 +103,9 @@ class Controller:
     def describer_enabled(self):
         return bool(self._describer.enabled)
 
-    def _record_result(self, action, text, ok):
+    def _record_result(self, action, text, ok, job_id=None):
         with self._result_lock:
-            self.last_result = {"action": action, "text": text, "ok": ok, "time": time.time()}
+            self.last_result = {"action": action, "text": text, "ok": ok, "time": time.time(), "job_id": job_id}
             self.result_count += 1
 
     def _run_exclusive(self, task):
@@ -112,43 +123,174 @@ class Controller:
         self._pool.submit(wrapped)
         return True
 
-    def request_read(self, english=False):
+    @property
+    def ocr_mode(self):
+        """'off', 'pi_easyocr' or 'mobile' (BASIRA_OCR_ENABLED and BASIRA_OCR_PROVIDER)."""
+        if not Config.OCR_ENABLED or Config.OCR_PROVIDER not in ("pi_easyocr", "mobile"):
+            return "off"
+        return Config.OCR_PROVIDER
+
+    def request_read(self, english=False, origin="app"):
         """Capture a high-resolution still and read any text in it aloud. english=True reads only
         English text (an English voice cannot pronounce Arabic) and says so if any was skipped."""
-        if not Config.OCR_ENABLED:
+        mode = self.ocr_mode
+        if mode == "off":
             self._say(phrases.READING_OFF, "medium", english)
+            return False
+        if mode == "mobile":
+            return self._read_on_phone(english, origin)
+
+        try:
+            job_id = self.ocr_jobs.create(origin, "pi_easyocr", context={"english": english, "speak": False})["id"]
+        except J.JobError:
+            self._say(phrases.READING_BUSY, "low", english)
             return False
 
         def task():
             try:
+                self.ocr_jobs.start_local(job_id)
+                started = time.monotonic()
                 image = self.camera.capture_high_resolution()
                 lines = self._ocr_reader.read(image)
+                self.ocr_jobs.complete_local(job_id, [line.text for line in lines],
+                                             int((time.monotonic() - started) * 1000))
                 if not lines:
                     self._say(phrases.NO_TEXT, "medium", english)
-                    self._record_result("read", phrases.NO_TEXT[0], True)
+                    self._record_result("read", phrases.NO_TEXT[0], True, job_id)
                     return
                 if english:
                     skipped = [l for l in lines if l.language == "ar" or ARABIC_SCRIPT.search(l.text)]
                     lines = [l for l in lines if l not in skipped]
                     if not lines:
                         self._say(phrases.TEXT_NOT_ENGLISH, "medium", True)
-                        self._record_result("read", phrases.TEXT_NOT_ENGLISH[0], True)
+                        self._record_result("read", phrases.TEXT_NOT_ENGLISH[0], True, job_id)
                         return
                 print(f"[OCR] Read {len(lines)} line(s)")
                 for line in lines:
                     self.voice.read_aloud(line.text, "en" if english else line.language)
-                self._record_result("read", "\n".join(line.text for line in lines), True)
+                self._record_result("read", "\n".join(line.text for line in lines), True, job_id)
             except Exception as exc:
                 print(f"[OCR] Failed: {exc}")
+                self.ocr_jobs.fail(job_id, "ocr_failed", "text reading failed on the glasses")
                 self._say(phrases.READ_FAILED, "medium", english)
-                self._record_result("read", phrases.READ_FAILED[0], False)
+                self._record_result("read", phrases.READ_FAILED[0], False, job_id)
 
         if not self._run_exclusive(task):
+            self.ocr_jobs.cancel(job_id, "busy")
             self._say(phrases.READING_BUSY, "low", english)
             return False
         # Button feedback, not a hazard: "high" would interrupt and drop queued obstacle alerts.
         self._say(phrases.READING, "medium", english)
         return True
+
+    # ── Reading on the phone ──────────────────────────
+    def _capture_still(self):
+        capture = getattr(self.camera, "capture_still", None)
+        if capture is not None:
+            return capture()
+        # Adapters without a freshness check (ESP32 stream, test stubs).
+        return self.camera.capture_high_resolution(), {"source": "high_resolution", "fresh": None}
+
+    def _read_on_phone(self, english, origin):
+        """Capture a fresh still and publish it as a job for the phone. The answer is spoken by
+        _on_ocr_finished when the phone's result (or a failure, or the deadline) ends the job."""
+        if not self.ocr_jobs.worker_online():
+            # Said at once: never "Reading" followed by a long silence when no phone is listening.
+            self._say(phrases.READ_NO_PHONE, "medium", english)
+            self._record_result("read", phrases.READ_NO_PHONE[0], False)
+            return False
+        try:
+            job = self.ocr_jobs.create(origin, "mobile", language_hint="en" if english else None,
+                                       cloud_allowed=Config.OCR_ALLOW_CLOUD,
+                                       context={"english": english, "speak": True})
+        except J.JobError:
+            self._say(phrases.READING_BUSY, "low", english)
+            return False
+        job_id = job["id"]
+
+        def task():
+            started = time.monotonic()
+            try:
+                frame, info = self._capture_still()
+                quality = assess_still(frame)
+                jpeg, width, height, jpeg_quality = encode_jpeg(frame, Config.OCR_JPEG_QUALITY,
+                                                                Config.OCR_MAX_IMAGE_BYTES)
+                info = dict(info, width=width, height=height, jpeg_quality=jpeg_quality, jpeg_bytes=len(jpeg))
+                self.ocr_jobs.attach_image(job_id, jpeg, info, quality, (time.monotonic() - started) * 1000)
+            except Exception as exc:
+                print(f"[OCR] Capture failed: {type(exc).__name__}: {exc}")
+                self.ocr_jobs.fail(job_id, "camera_failed", "the camera could not take a picture")
+
+        if not self._run_exclusive(task):
+            self.ocr_jobs.cancel(job_id, "busy")
+            return False
+        # Button feedback, not a hazard: "high" would interrupt and drop queued obstacle alerts.
+        self._say(phrases.READING, "medium", english)
+        return True
+
+    def cancel_read(self):
+        """Stop the reading in progress, if any. A phone result arriving later is refused."""
+        return self.ocr_jobs.cancel_active("cancelled")
+
+    FAILURE_PHRASES = {
+        "camera_failed": phrases.READ_CAMERA_FAILED, "image_too_large": phrases.READ_CAMERA_FAILED,
+        "worker_timeout": phrases.READ_TIMEOUT, "timeout": phrases.READ_TIMEOUT,
+        "unsupported_language": phrases.READ_LANGUAGE,
+    }
+    HINT_PHRASES = {"too_dark": phrases.READ_TOO_DARK, "blurred": phrases.READ_HOLD_STILL}
+
+    def _on_ocr_finished(self, job):
+        """Runs once per job (OcrJobManager guarantees it), on whichever thread ended the job.
+        Only non-blocking voice calls here. The recognised text is only ever spoken and shown."""
+        context = job.get("context") or {}
+        if not context.get("speak"):
+            return                               # pi_easyocr speaks from its own task
+        english = bool(context.get("english"))
+        job_id, state, code = job["id"], job["state"], job.get("error_code")
+        print(f"[OCR] Job {job_id} {state}" + (f" ({code})" if code else "") +
+              f", {len(job.get('lines') or [])} line(s), {job.get('timings_ms', {}).get('total')} ms")
+        if state == J.COMPLETED:
+            lines = job["lines"]
+            if english:
+                lines = [l for l in lines if l["language"] != "ar" and not ARABIC_SCRIPT.search(l["text"])]
+                if not lines:
+                    self._say(phrases.TEXT_NOT_ENGLISH, "medium", True)
+                    self._record_result("read", phrases.TEXT_NOT_ENGLISH[0], True, job_id)
+                    return
+            budget = Config.OCR_MAX_SPOKEN_CHARS
+            for line in lines:
+                if budget <= 0:
+                    break
+                text = line["text"][:budget]
+                budget -= len(text)
+                self.voice.read_aloud(text, "en" if english else line["language"])
+            self._record_result("read", "\n".join(l["text"] for l in lines), True, job_id)
+        elif state == J.NO_TEXT:
+            self._say(phrases.NO_TEXT, "medium", english)
+            hints = (job.get("quality") or {}).get("hints") or []
+            hint = next((self.HINT_PHRASES[h] for h in hints if h in self.HINT_PHRASES), None)
+            if hint:
+                self._say(hint, "medium", english)
+            self._record_result("read", phrases.NO_TEXT[0], True, job_id)
+        elif state == J.CANCELLED:
+            if code == "busy":
+                self._say(phrases.READING_BUSY, "low", english)
+            elif code != "shutdown":
+                self._say(phrases.READ_CANCELLED, "medium", english)
+            self._record_result("read", phrases.READ_CANCELLED[0], False, job_id)
+        else:                                    # failed or expired
+            pair = self.FAILURE_PHRASES.get(code, phrases.READ_PHONE_FAILED)
+            self._say(pair, "medium", english)
+            self._record_result("read", pair[0], False, job_id)
+
+    def ocr_status(self):
+        out = self.ocr_jobs.status()
+        out.update(mode=self.ocr_mode, allow_cloud=Config.OCR_ALLOW_CLOUD,
+                   job_timeout_s=Config.OCR_JOB_TIMEOUT, languages_online=self.ocr_jobs.online_languages())
+        pauses = list(getattr(self.camera, "still_interruptions_ms", ()) or ())
+        out["still_capture_pauses_ms"] = {"count": len(pauses), "last": pauses[-1] if pauses else None,
+                                          "max": max(pauses) if pauses else None}
+        return out
 
     def request_description(self, english=False):
         """Detailed scene description from the local vision-language model. Falls back to
@@ -212,6 +354,8 @@ class Controller:
             "confidence": Config.CONFIDENCE,
             "sos": {"enabled": self.sos is not None,
                     "dry_run": self.sos.dry_run if self.sos else None},
+            "ocr": {"mode": self.ocr_mode, "worker_online": self.ocr_jobs.worker_online(),
+                    "allow_cloud": Config.OCR_ALLOW_CLOUD},
         }
 
     def detections(self):
@@ -221,6 +365,7 @@ class Controller:
         """Live state for the demonstration view (GET /diagnostics)."""
         out = self.detector.diagnostics()
         out["server_time"] = time.time()
+        out["ocr"] = self.ocr_status()
         out["voice_output"] = self.voice.status()
         out["voice_assistant"] = None
         if voice_assistant is not None:

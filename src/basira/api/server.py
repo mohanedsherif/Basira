@@ -32,6 +32,19 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
     GET  /voice                  voice assistant: availability and the current/last question
     POST /voice/start            record a spoken question on the glasses (409 while one runs)
     POST /voice/cancel           stop the current question
+
+Text reading on the phone (audit_reports/MOBILE_OCR_API_CONTRACT.md). Same bearer token; the
+picture and the result additionally need the job's claim token, issued to one worker per claim:
+    GET  /ocr/capabilities           who reads (pi_easyocr | mobile | off), phones online, limits
+    POST /ocr/request                {"english"} start a reading (same as /commands/read)
+    POST /ocr/cancel                 cancel the reading in progress
+    GET  /ocr/jobs                   active and recent jobs (text only; never images)
+    GET  /ocr/jobs/<id>              one job
+    POST /ocr/jobs/<id>/cancel
+    POST /ocr/worker/poll            {"worker_id", "providers", "wait_s"} long poll for pending jobs
+    POST /ocr/jobs/<id>/claim        {"worker_id"} -> {"claim_token", "claim_expires_in", "job"}
+    GET  /ocr/jobs/<id>/image        header X-Basira-Claim: <token> -> image/jpeg (binary, no-store)
+    POST /ocr/jobs/<id>/result       {"claim_token", "status", "provider", "lines", ...}
 """
 
 import hmac
@@ -52,7 +65,8 @@ FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 PIN_FORMAT = re.compile(r"^\d{6}$")
 PAIRING_MAX_ATTEMPTS = 5
 CORS_METHODS = frozenset(("GET", "POST", "DELETE"))
-CORS_HEADERS = frozenset(("authorization", "content-type"))
+CORS_HEADERS = frozenset(("authorization", "content-type", "x-basira-claim"))
+OCR_JOB_ID = re.compile(r"^[a-f0-9]{16}$")
 
 
 def json_safe(value):
@@ -121,9 +135,10 @@ class Pairing:
 
 
 class ApiError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, code=None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 def _number(value, name):
@@ -132,6 +147,9 @@ def _number(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ApiError(400, f"{name} must be a number")
     return float(value)
+
+
+_SENT = object()      # a route that has already written its own (non-JSON) reply
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -169,6 +187,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(payload)
+
+    def _reply_jpeg(self, data):
+        """The OCR picture as raw bytes (no base64 on the Wi-Fi), never cached anywhere."""
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in self._cors_headers():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+        return _SENT
 
     def _preflight(self):
         """Answer a trusted browser's CORS preflight without weakening API auth."""
@@ -230,9 +261,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 return self._reply(401, {"error": "unauthorized"})
             result = self._route(method, path)
-            self._reply(200, result)
+            if result is not _SENT:
+                self._reply(200, result)
         except ApiError as e:
-            self._reply(e.status, {"error": str(e)})
+            self._reply(e.status, {"error": str(e), **({"code": e.code} if e.code else {})})
         except Exception as e:
             print(f"[API] {method} {path}: {type(e).__name__}: {e}")
             self._reply(500, {"error": "internal error"})
@@ -259,7 +291,62 @@ class Handler(BaseHTTPRequestHandler):
             return self._faces(method, parts[1:])
         if parts[0] == "voice":
             return self._voice(method, parts[1:])
+        if parts[0] == "ocr":
+            return self._ocr(method, parts[1:])
         raise ApiError(404, "not found")
+
+    def _ocr(self, method, rest):
+        from ..perception.ocr_jobs import JobError
+        jobs = self.controller.ocr_jobs
+        try:
+            if method == "GET" and rest == ["capabilities"]:
+                status = self.controller.ocr_status()
+                return {"mode": status["mode"], "allow_cloud": status["allow_cloud"],
+                        "worker_online": status["worker_online"], "workers": status["workers"],
+                        "languages_online": status["languages_online"], "job_timeout_s": status["job_timeout_s"],
+                        "claim_seconds": jobs.claim_seconds, "max_image_bytes": jobs.max_image_bytes}
+            if method == "POST" and rest == ["request"]:
+                body = self._read_json()
+                english = body.get("english", False)
+                if not isinstance(english, bool):
+                    raise ApiError(400, "english must be true or false")
+                accepted = self.controller.request_read(english=english, origin="app") is not False
+                return {"accepted": accepted, "mode": self.controller.ocr_mode, "job": jobs.active_job(),
+                        "result": None if accepted else self.controller.last_result}
+            if method == "POST" and rest == ["cancel"]:
+                return {"cancelled": bool(self.controller.cancel_read())}
+            if method == "GET" and rest == ["jobs"]:
+                return jobs.jobs()
+            if method == "POST" and rest == ["worker", "poll"]:
+                body = self._read_json()
+                jobs.heartbeat(body.get("worker_id"), body.get("providers"), body.get("platform"),
+                               body.get("app_version"))
+                wait = _number(body.get("wait_s"), "wait_s") or 0.0
+                pending = jobs.wait_for_pending(body["worker_id"], max(0.0, min(wait, 20.0)))
+                return {"jobs": pending, "mode": self.controller.ocr_mode,
+                        "allow_cloud": Config.OCR_ALLOW_CLOUD}
+            if len(rest) >= 2 and rest[0] == "jobs":
+                job_id = rest[1]
+                if not OCR_JOB_ID.fullmatch(job_id):
+                    raise ApiError(404, "no such job", "not_found")
+                action = rest[2:]
+                if method == "GET" and not action:
+                    return jobs.get(job_id)
+                if method == "POST" and action == ["cancel"]:
+                    jobs.get(job_id)                  # 404 for an unknown id
+                    return {"cancelled": jobs.cancel(job_id, "cancelled"), "job": jobs.get(job_id)}
+                if method == "POST" and action == ["claim"]:
+                    return jobs.claim(job_id, self._read_json().get("worker_id"))
+                if method == "GET" and action == ["image"]:
+                    return self._reply_jpeg(jobs.image(job_id, self.headers.get("X-Basira-Claim")))
+                if method == "POST" and action == ["result"]:
+                    body = self._read_json()
+                    token = body.pop("claim_token", None)
+                    job, duplicate = jobs.submit(job_id, token, body)
+                    return {"accepted": not duplicate, "duplicate": duplicate, "job": job}
+            raise ApiError(404, "not found")
+        except JobError as e:
+            raise ApiError(e.status, str(e), e.code) from e
 
     def _voice(self, method, rest):
         from ..voice_assistant.assistant import Busy, Unavailable
