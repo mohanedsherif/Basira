@@ -193,9 +193,45 @@ Evidence that previously published arrays are never overwritten or released duri
 
 ## 5. Commits and release
 
-A file cannot contain the id of the commit that contains it. The commit ids, the archive file
-name and its SHA-256 are therefore filled into this section of the working copy after the
-commits and the build, and are reported with them.
+This section was filled in after the commits (a file cannot contain the id of the commit that
+contains it). In the committed copy of this report it is a placeholder.
+
+| Item | Value |
+|---|---|
+| Preview commit | `93aa981` feat: add authenticated live camera preview with OCR priority |
+| RTL commit | `74fb463` fix: correct Arabic RTL layout in OCR panel |
+| Branch | `basira-mobile-ocr` (not merged, not pushed) |
+| Archive | `dist/basira-full-74fb463.tar.gz` (519 994 238 bytes, about 496 MB) |
+| SHA-256 | `2a26558005f65123b7ffe9bb53e1ba1eb65150ec8c7f6e30c7fb8ed388840d76` |
+| Manifest | `dist/basira-full-74fb463.manifest.json`: source commit `74fb463317da4d11ed44b533fc2c405b1b033f0d`, edition full, profile basira-full, built 2026-12-15T12:46:06Z |
+| Builder | `scripts/deploy/build_release.py --edition full --out dist/release-74fb463 --archive`, written to a new output folder; earlier archives and `dist/release` untouched |
+
+Package verification (done on the PC by reading the archive):
+- The `.sha256` file matches an independent `sha256sum`.
+- The embedded `RELEASE_MANIFEST.json` is identical to the outer manifest.
+- All 179 files listed (160 app files, 19 model files) match their SHA-256 values.
+- `models/MODEL_MANIFEST.json` lists:
+  - YOLO11n 416 and 320 NCNN (production and fallback detector), plus 224 for validation;
+  - Piper `en_US-lessac-medium` and `ar_JO-kareem-medium`;
+  - EasyOCR (CRAFT and Arabic);
+  - YuNet and SFace;
+  - MiDaS;
+  - the KITTI distance model.
+- Present, by feature:
+
+  | Feature | Files |
+  |---|---|
+  | Live preview | `api/preview.py`, `camera/frames.py` (ownership), `scripts/benchmarks/benchmark_preview.py`, the preview test files |
+  | Three-image mobile cloud OCR (`OCR_CAPTURE_COUNT` default 3) | `ocr_jobs.py`, `ocr_capture.py` |
+  | Offline YOLO and danger warnings | `detector.py`, `alert_policy.py` |
+  | Voice assistant | `voice_assistant/assistant.py` |
+  | SOS | `services/sos.py` |
+  | Installing and running the release | `install_release.sh`, `deployment/basira.service` |
+
+- The preview defaults to off in the packaged `config.py`.
+- No `.env` is in the archive, and the mobile app is not in it (the app runs from Expo).
+- The packaged default `BASIRA_OCR_PROVIDER` is still `pi_easyocr`. `mobile_cloud` is chosen in
+  `~/basira/.env`, as before.
 
 ## 6. Hardware validation (to be done by the user; none of it has been done)
 
@@ -279,5 +315,106 @@ H7. **Image persistence on the phone.**
 
 ## 7. Deployment commands
 
-The exact commands for the generated archive (Windows CMD and Raspberry Pi Bash) are added to this
-section after the build, for the same reason as section 5.
+Replace `<pi-user>` and `<pi-ip>` with the Pi's login and address. Nothing here runs
+automatically.
+
+**Windows CMD (development PC): check and copy**
+
+```bat
+cd /d "C:\Users\Mohanad sherif\dev\basira-mobile-ocr\dist"
+certutil -hashfile basira-full-74fb463.tar.gz SHA256
+type basira-full-74fb463.tar.gz.sha256
+scp basira-full-74fb463.tar.gz basira-full-74fb463.tar.gz.sha256 basira-full-74fb463.manifest.json <pi-user>@<pi-ip>:~/
+```
+
+The `certutil` hash must equal `2a26558005f65123b7ffe9bb53e1ba1eb65150ec8c7f6e30c7fb8ed388840d76`.
+
+**Raspberry Pi Bash: verify, extract, preflight**
+
+```bash
+cd ~
+sha256sum -c basira-full-74fb463.tar.gz.sha256           # must print: OK
+mkdir -p ~/releases
+tar -xzf basira-full-74fb463.tar.gz -C ~/releases
+bash ~/releases/basira-full-74fb463/app/scripts/deploy/install_release.sh --check
+```
+
+**Before measurements, on the old release (still installed and running)**
+
+```bash
+export BASIRA_API_TOKEN=$(sed -n 's/^BASIRA_API_TOKEN=//p' ~/basira/.env)
+cat ~/basira/app/RELEASE
+curl -s -H "Authorization: Bearer $BASIRA_API_TOKEN" http://127.0.0.1:8765/status > ~/basira/data/before_status.json
+vcgencmd measure_temp; vcgencmd get_throttled
+```
+
+The old release has no `/preview`, so the benchmark script cannot run against it. Its
+`preview_off` phases on the new release are the like-for-like baseline. The status snapshot above
+records the old release's detector FPS and latency for reference.
+
+**Install (backs up first; never deletes)**
+
+```bash
+sudo systemctl stop basira
+bash ~/releases/basira-full-74fb463/app/scripts/deploy/install_release.sh --install
+cat ~/basira/app/RELEASE                                 # source_revision=74fb463
+cd ~/basira/app
+bash scripts/deploy/verify_pi.sh
+```
+
+This release adds no Python package (the preview uses OpenCV and NumPy, which are already
+installed). Run `bash scripts/deploy/setup_pi.sh --edition full` only if `verify_pi.sh` reports a
+missing package.
+
+**Tests on the Pi (service stopped)**
+
+```bash
+cd ~/basira/app
+~/basira/venv/bin/python -m pytest -q tests/test_preview.py tests/test_preview_concurrency.py \
+    tests/test_benchmark_preview.py tests/test_camera_adapters.py tests/test_detector_logic.py \
+    tests/test_mobile_ocr.py tests/test_cloud_ocr.py
+~/basira/venv/bin/python -m pytest -q -m hardware tests/test_camera_adapters.py    # with the CSI camera
+~/basira/venv/bin/python -c "import picamera2, inspect, picamera2.request as r; print(inspect.getsource(r.CompletedRequest.make_array))"
+```
+
+**Start with the health gate (rolls back automatically if unhealthy)**
+
+```bash
+bash ~/basira/release-tool.sh --start
+journalctl -u basira -n 50 --no-pager
+```
+
+**Enable the preview for the demonstration and benchmark**
+
+```bash
+grep -q '^BASIRA_PREVIEW_ENABLED=' ~/basira/.env || echo 'BASIRA_PREVIEW_ENABLED=true' >> ~/basira/.env
+sudo systemctl restart basira
+export BASIRA_API_TOKEN=$(sed -n 's/^BASIRA_API_TOKEN=//p' ~/basira/.env)
+cd ~/basira/app
+~/basira/venv/bin/python scripts/benchmarks/benchmark_preview.py --base http://127.0.0.1:8765 \
+    --seconds 60 --warmup 10 --fps 5 10 --reverse --out ~/basira/data/preview_loopback.json
+~/basira/venv/bin/python scripts/benchmarks/benchmark_preview.py --base http://127.0.0.1:8765 \
+    --seconds 60 --warmup 10 --fps 5 10 --ocr-read --out ~/basira/data/preview_ocr.json
+curl -s -H "Authorization: Bearer $BASIRA_API_TOKEN" http://127.0.0.1:8765/diagnostics \
+  | python3 -c "import sys, json; print(json.load(sys.stdin)['preview'])"
+journalctl -u basira --since "-30 min" --no-pager | grep -cE "read-only|Traceback"     # must be 0
+vcgencmd get_throttled                                                                 # must be 0x0
+```
+
+**LAN measurement (Windows CMD, laptop on the same Wi-Fi as the glasses)**
+
+```bat
+cd /d "C:\Users\Mohanad sherif\dev\basira-mobile-ocr"
+set BASIRA_API_TOKEN=<the token from ~/basira/.env>
+..\graduationProject\.venv\Scripts\python.exe scripts\benchmarks\benchmark_preview.py --base http://<pi-ip>:8765 --seconds 60 --warmup 10 --fps 5 10 --reverse --out preview_lan.json
+```
+
+Then run H3–H7 in section 6 and compare against the acceptance table in H2.
+
+**Turn the preview off again after the demonstration, or roll back**
+
+```bash
+sed -i '/^BASIRA_PREVIEW_ENABLED=/d' ~/basira/.env && sudo systemctl restart basira
+bash ~/basira/release-tool.sh --list-backups
+bash ~/basira/release-tool.sh --rollback          # puts the previous app back (newest backup)
+```
