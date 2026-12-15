@@ -110,7 +110,10 @@ export default function OcrPanel({ client, online, uiLanguage, worker, settings,
   const timings = job?.timings_ms ?? {};
 
   return (
-    <View style={[styles.section, rtl && styles.sectionRtl]}>
+    // Right-to-left is set on each Text (textRtl) and each row (rowRtl), not on this container:
+    // `direction` is rejected by react-native-web, and on Android/iOS it would also flip the rows
+    // that rowRtl already reverses, putting them back in left-to-right order.
+    <View style={styles.section}>
       <Text accessibilityRole="header" style={[styles.title, rtl && styles.textRtl]}>{t.title}</Text>
       <Text style={[styles.muted, rtl && styles.textRtl]}>{workerLine}</Text>
       {configured && settings.cloudEnabled ? <Text style={[styles.muted, rtl && styles.textRtl]}>{t.background}</Text> : null}
@@ -226,7 +229,6 @@ export default function OcrPanel({ client, online, uiLanguage, worker, settings,
 
 const styles = StyleSheet.create({
   section: { backgroundColor: '#172630', borderRadius: 8, marginBottom: 16, padding: 16 },
-  sectionRtl: { direction: 'rtl' },
   title: { color: '#ffffff', fontSize: 18, fontWeight: '800', marginBottom: 6 },
   muted: { color: '#9eb2bf', fontSize: 13, lineHeight: 18, marginBottom: 4 },
   state: { color: '#e8f1f5', fontSize: 16, fontWeight: '700', marginTop: 10 },
