@@ -90,7 +90,12 @@ def test_only_the_claim_holder_gets_the_image_or_posts_a_result():
     m, _, finished = manager()
     job_id = ready_job(m)
     claim = m.claim(job_id, "phone-1")
-    for token in (None, "", "guess", claim["claim_token"][:-1] + "x"):
+    valid = claim["claim_token"]
+    # One character off, always: token_urlsafe may itself end in "x", and then valid[:-1] + "x"
+    # would be the valid token (about 1 run in 64).
+    near_miss = valid[:-1] + ("y" if valid.endswith("x") else "x")
+    assert near_miss != valid and len(near_miss) == len(valid)
+    for token in (None, "", "guess", near_miss):
         with pytest.raises(J.JobError) as e:
             m.image(job_id, token)
         assert e.value.code == "stale_claim"
