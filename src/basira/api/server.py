@@ -21,6 +21,11 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
     GET  /status                 camera, detector, voice and SOS state
     GET  /detections             current boxes and recent spoken alerts
     GET  /diagnostics            demonstration view: models, tracked objects, alert reasons, timings
+    GET  /preview[?after=<id>&session=<s>]  optional live preview: the last processed frame as a small JPEG
+                                 (base64) with the boxes of that same frame. Opt-in: 403
+                                 preview_disabled unless BASIRA_PREVIEW_ENABLED=true; off in
+                                 the app until switched on; no image while an OCR job is active
+                                 or when the frame is stale (api/preview.py)
     POST /commands/<name>        read | summary | describe | mute
     POST /settings               {"language": ..., "confidence": ..., "voice_rate": ...}
     POST /sos                    {"request_id", "message", "latitude", "longitude"}
@@ -58,6 +63,7 @@ import re
 import secrets
 import threading
 import time
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -282,7 +288,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/detections":
             return self.controller.detections()
         if method == "GET" and path == "/diagnostics":
-            return self.controller.diagnostics(self.server.voice_assistant)
+            out = self.controller.diagnostics(self.server.voice_assistant)
+            out["preview"] = self.server.preview.status()
+            return out
+        if method == "GET" and path == "/preview":
+            return self._preview()
         if method == "POST" and len(parts) == 2 and parts[0] == "commands":
             return self._command(parts[1])
         if method == "POST" and path == "/settings":
@@ -368,6 +378,34 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not found")
         except JobError as e:
             raise ApiError(e.status, str(e), e.code) from e
+
+    def _preview(self):
+        from .preview import PreviewDisabled
+        query = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+        after = None
+        if query.get("after"):
+            try:
+                after = int(query["after"][0])
+            except ValueError:
+                raise ApiError(400, "after must be a frame id")
+        session = (query.get("session") or [None])[0]
+        if session is not None and not re.fullmatch(r"[0-9a-f]{1,32}", session):
+            raise ApiError(400, "session must be the preview session id")
+        try:
+            body = self.server.preview.snapshot(after, session)
+        except PreviewDisabled as e:
+            raise ApiError(403, str(e), "preview_disabled") from e
+        # Camera pictures: never cached by the phone, a browser or anything in between.
+        self.send_response(200)
+        payload = json.dumps(json_safe(body), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in self._cors_headers():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(payload)
+        return _SENT
 
     def _voice(self, method, rest):
         from ..voice_assistant.assistant import Busy, Unavailable
@@ -482,7 +520,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class ApiServer:
-    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None, voice_assistant=None):
+    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None, voice_assistant=None,
+                 preview=None):
         self._server = ThreadingHTTPServer(
             (bind_address(host or Config.API_HOST), Config.API_PORT if port is None else port), Handler)
         self._server.daemon_threads = True
@@ -490,6 +529,8 @@ class ApiServer:
         self._server.token = Config.API_TOKEN if token is None else token
         self._server.pairing = Pairing()
         self._server.voice_assistant = voice_assistant
+        from .preview import PreviewService
+        self._server.preview = PreviewService(controller) if preview is None else preview
         # Empty is the secure default: CORS support is a local development opt-in only.
         self._server.cors_origins = frozenset(
             Config.API_DEV_CORS_ORIGINS if cors_origins is None else cors_origins)

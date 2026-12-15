@@ -481,6 +481,19 @@ class Config:
     # Native Expo Go does not need CORS and keeps working when this is empty.
     API_DEV_CORS_ORIGINS = _env_origins("BASIRA_API_DEV_CORS_ORIGINS")
 
+    # ── Live camera preview for the demonstration view (GET /preview) ──
+    # Opt-in on the glasses (BASIRA_PREVIEW_ENABLED=true, for demonstrations) AND off in the app
+    # until the user switches it on (never remembered). Off here refuses every /preview request
+    # (403 preview_disabled). It closes only this route: OCR still sends its reading photographs to
+    # the phone when the user asks for a reading. The preview reuses the frame the detector just
+    # processed (no second camera, no extra capture) and never runs during OCR.
+    PREVIEW_ENABLED = _env_bool("BASIRA_PREVIEW_ENABLED", False)
+    PREVIEW_MAX_FPS = _env_float("BASIRA_PREVIEW_MAX_FPS", 10.0)   # encodes per second, all phones together
+    PREVIEW_WIDTH   = _env_int("BASIRA_PREVIEW_WIDTH", 480)        # JPEG width; never upscaled
+    PREVIEW_JPEG_QUALITY = _env_int("BASIRA_PREVIEW_JPEG_QUALITY", 60)
+    # A processed frame older than this is not served as live (camera lost, detector stopped).
+    PREVIEW_STALE_S = _env_float("BASIRA_PREVIEW_STALE_S", 2.0)
+
     # ── SOS ───────────────────────────────────────────
     # Dry run records the alert but sends nothing. Real sends need all three of: dry run
     # off, a bot token and a chat id. Telegram's HTTP 200 proves the Bot API accepted the
@@ -618,6 +631,14 @@ class Config:
                     f"BASIRA_API_DEV_CORS_ORIGINS contains invalid origin {origin!r}; "
                     "use comma-separated http(s) origins without paths"
                 )
+        if not 1.0 <= cls.PREVIEW_MAX_FPS <= 10.0:
+            problems.append("BASIRA_PREVIEW_MAX_FPS must be 1..10")
+        if not 160 <= cls.PREVIEW_WIDTH <= 1280:
+            problems.append("BASIRA_PREVIEW_WIDTH must be 160..1280")
+        if not 30 <= cls.PREVIEW_JPEG_QUALITY <= 90:
+            problems.append("BASIRA_PREVIEW_JPEG_QUALITY must be 30..90")
+        if not 0.5 <= cls.PREVIEW_STALE_S <= 10.0:
+            problems.append("BASIRA_PREVIEW_STALE_S must be 0.5..10")
         if not cls.SOS_DRY_RUN and not (cls.TELEGRAM_BOT_TOKEN and cls.TELEGRAM_CHAT_ID):
             problems.append("BASIRA_SOS_DRY_RUN=false needs BASIRA_TELEGRAM_BOT_TOKEN and BASIRA_TELEGRAM_CHAT_ID")
         return problems

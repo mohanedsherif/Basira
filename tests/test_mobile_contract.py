@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from basira.api.server import ApiServer
 from basira.config import Config
 from basira.control.controller import Controller
+from basira.perception.detector import DetectorThread
 from basira.services import sos as S
 from test_api import StubCamera, StubDetector, StubOcr, StubVoice
 
@@ -21,6 +23,13 @@ class FullBoxDetector(StubDetector):
     def get_boxes(self):
         return [{"label": "car", "conf": 0.9, "priority": "danger", "coords": (1, 2, 3, 4), "dist": None,
                  "direction": "ahead", "color_en": None, "emotion_en": None, "name_en": None}]
+
+    def preview_source(self):
+        """A real frame and the boxes of that frame, as DetectorThread.preview_source gives them."""
+        import numpy as np
+        frame = np.full((480, 640, 3), 90, np.uint8)
+        objects = [DetectorThread.object_view(b) for b in self.get_boxes()]
+        return frame, 5, objects, {"frame_id": 5, "width": 640, "height": 480, "processed_at": time.time()}
 
 
 MOBILE = Path(__file__).resolve().parents[1] / "mobile"
@@ -37,7 +46,7 @@ pytestmark = pytest.mark.skipif(NODE is None or not MOBILE.is_dir(), reason="Nod
 
 
 def test_mobile_unit_tests(root):
-    done = subprocess.run([NODE, "--test", "tests/api.test.mjs", "tests/connection.test.mjs", "tests/credentials.test.mjs", "tests/voice.test.mjs", "tests/ocr.test.mjs"], cwd=root / "mobile",
+    done = subprocess.run([NODE, "--test", "tests/api.test.mjs", "tests/connection.test.mjs", "tests/credentials.test.mjs", "tests/voice.test.mjs", "tests/ocr.test.mjs", "tests/preview.test.mjs"], cwd=root / "mobile",
                           capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stdout + done.stderr
 
@@ -45,6 +54,7 @@ def test_mobile_unit_tests(root):
 def test_mobile_client_against_the_real_server(root, tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "LANGUAGE", "en")
     monkeypatch.setattr(Config, "FACE_DATABASE_DIR", tmp_path)
+    monkeypatch.setattr(Config, "PREVIEW_ENABLED", True)     # opt-in on the glasses
     sos = S.SosService(S.SosStore(tmp_path / "db.sqlite3"), None)
     sos.start()
     controller = Controller(StubCamera(), FullBoxDetector(), real_voice(tmp_path, monkeypatch), sos, ocr_reader=StubOcr())

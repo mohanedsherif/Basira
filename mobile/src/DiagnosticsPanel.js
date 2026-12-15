@@ -1,12 +1,16 @@
-// Demonstration view: what the glasses' AI is doing right now, from GET /diagnostics only.
-// No video reaches the phone; the boxes are drawn from the coordinates of the last processed
-// frame. Nothing is animated, estimated or simulated here, and old data is labelled as old.
+// Demonstration view: what the glasses' AI is doing right now, from GET /diagnostics.
+// By default no video reaches the phone; the boxes are drawn from the coordinates of the last
+// processed frame. The optional live preview (off until switched on, never remembered) shows the
+// camera picture of that frame with its boxes, from GET /preview (LivePreview.js).
+// Nothing is animated, estimated or simulated here, and old data is labelled as old.
 // Uses only core React Native components (no Expo APIs).
 
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
+import LivePreview from './LivePreview';
 import { startPolling } from './poller';
+import { DEFAULT_PREVIEW_FPS, PREVIEW_DEFAULT_ENABLED, PREVIEW_FPS_OPTIONS, previewAvailability } from './preview';
 import {
   DIAGNOSTICS_POLL_MS,
   alertRows,
@@ -34,6 +38,16 @@ export default function DiagnosticsPanel({ client }) {
   const [diag, setDiag] = useState(null);
   const [error, setError] = useState('');
   const [width, setWidth] = useState(0);
+  // Off by default and kept only while this view is open: privacy, Wi-Fi and battery.
+  const [previewOn, setPreviewOn] = useState(PREVIEW_DEFAULT_ENABLED);
+  const [previewFps, setPreviewFps] = useState(DEFAULT_PREVIEW_FPS);
+
+  // A new connection (other glasses, new pairing) starts with the preview off again.
+  useEffect(() => {
+    setPreviewOn(PREVIEW_DEFAULT_ENABLED);
+    setDiag(null);
+    setError('');
+  }, [client]);
 
   useEffect(() => {
     if (!client) return undefined;
@@ -55,6 +69,12 @@ export default function DiagnosticsPanel({ client }) {
   const badge = modeBadge(diag);
   const frame = frameState(diag);
   const layout = boxLayout(diag, width);
+  // available | disabled (glasses opt-out) | unsupported (older glasses) | disconnected.
+  const preview = previewAvailability({ client, diag, error });
+  const previewAllowed = preview.kind === 'available';
+  // Mounted only while switched on AND the glasses answer: a disconnection unmounts LivePreview,
+  // which stops its requests, so no old picture stays on screen as if it were live.
+  const previewShown = previewOn && previewAllowed;
 
   return (
     <View>
@@ -65,8 +85,52 @@ export default function DiagnosticsPanel({ client }) {
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Text style={[styles.muted, frame.stale && styles.error]}>{frame.text}</Text>
 
+      <View style={styles.previewRow}>
+        <Text style={styles.previewLabel}>Live camera preview</Text>
+        <Switch
+          accessibilityLabel="Live camera preview"
+          accessibilityHint="Sends camera pictures from the glasses to this phone while on"
+          testID="preview-switch"
+          disabled={!previewAllowed}
+          onValueChange={setPreviewOn}
+          value={previewShown}
+        />
+      </View>
+      {!previewAllowed ? (
+        <Text style={styles.muted} testID="preview-availability">{preview.message}</Text>
+      ) : null}
+      {previewShown ? (
+        <View style={styles.fpsRow}>
+          {PREVIEW_FPS_OPTIONS.map((fps) => (
+            <Pressable
+              key={fps}
+              accessibilityRole="button"
+              accessibilityState={{ selected: previewFps === fps }}
+              testID={`preview-fps-${fps}`}
+              onPress={() => setPreviewFps(fps)}
+              style={[styles.fpsChip, previewFps === fps && styles.fpsChipOn]}
+            >
+              <Text style={styles.fpsText}>{fps} FPS</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {/* Both views measure the same container width, so the boxes use the same scale. */}
+      <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+        {previewShown
+          ? <LivePreview client={client} fps={previewFps} width={width} />
+          : null}
+      </View>
+      {previewShown ? (
+        <Text style={styles.muted}>
+          Live preview ON: camera pictures are sent from the glasses to this phone over the Wi-Fi, shown, and not
+          saved. It pauses while text is read and when the app is in the background. Turn it off when not needed.
+        </Text>
+      ) : null}
+
+      {previewShown ? null : (
       <View
-        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         style={[styles.frame, { height: layout.height || 120 }, frame.stale && styles.frameStale]}
       >
         {layout.boxes.map((b) => (
@@ -91,7 +155,12 @@ export default function DiagnosticsPanel({ client }) {
           </Text>
         ))}
       </View>
-      <Text style={styles.muted}>Box positions only: no video is sent to the phone. Dashed = experimental model.</Text>
+      )}
+      {previewShown ? (
+        <Text style={styles.muted}>Dashed = experimental model.</Text>
+      ) : (
+        <Text style={styles.muted}>Box positions only: preview off, no video is sent to the phone. Dashed = experimental model.</Text>
+      )}
 
       <Text style={styles.heading}>Objects in the last frame</Text>
       {objectRows(diag).length === 0 ? (
@@ -140,6 +209,12 @@ const styles = StyleSheet.create({
   tagExperimental: { color: '#fbbf24' },
   reason: { color: '#cbd5e1', fontSize: 12 },
   muted: { color: '#94a3b8', fontSize: 12 },
+  previewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  previewLabel: { color: '#e2e8f0', fontWeight: '700', fontSize: 14 },
+  fpsRow: { flexDirection: 'row', gap: 8, marginTop: 6 },
+  fpsChip: { borderColor: '#334155', borderRadius: 14, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 4 },
+  fpsChipOn: { backgroundColor: '#1d4ed8', borderColor: '#1d4ed8' },
+  fpsText: { color: '#f8fafc', fontSize: 12, fontWeight: '600' },
   error: { color: '#fca5a5', fontSize: 12, fontWeight: '600' },
   kv: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3, gap: 8 },
   k: { color: '#94a3b8', fontSize: 12, flexShrink: 0, maxWidth: '45%' },

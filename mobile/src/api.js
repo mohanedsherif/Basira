@@ -38,9 +38,13 @@ export function newRequestId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken }, method, path, body) {
+async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken, signal }, method, path, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // The caller may cancel too (the live preview on unmount, backgrounding or disconnection).
+  const cancel = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  signal?.addEventListener?.('abort', cancel);
   // Expo Web's JSON POST causes a browser OPTIONS preflight. The Pi only permits it for
   // explicit development origins; Android Expo Go has no browser CORS enforcement.
   const headers = { 'Content-Type': 'application/json' };
@@ -55,9 +59,15 @@ async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken }, method
       signal: controller.signal,
     });
   } catch (error) {
+    if (signal?.aborted) {
+      const cancelled = new ApiError('Cancelled', 0);
+      cancelled.cancelled = true;
+      throw cancelled;
+    }
     throw new ApiError(error.name === 'AbortError' ? 'The glasses did not answer in time' : 'Cannot reach the glasses', 0);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener?.('abort', cancel);
   }
   let payload = {};
   try {
@@ -148,6 +158,16 @@ export function createClient({ baseUrl, token, fetchImpl = fetch, binaryFetchImp
     detections: () => read('/detections'),
     // Demonstration view: models, objects with track ids, alert reasons, measured performance.
     diagnostics: () => read('/diagnostics'),
+    // Live camera preview (off unless the user turns it on): one JPEG frame (base64) and the boxes
+    // of that same frame. after + session = the frame already shown; then an unchanged frame has
+    // no image. signal (AbortSignal) cancels the request.
+    preview: ({ after = null, session = null, signal } = {}) => {
+      const query = [];
+      if (after != null) query.push(`after=${encodeURIComponent(after)}`);
+      if (after != null && session) query.push(`session=${encodeURIComponent(session)}`);
+      return send({ baseUrl, token, fetchImpl, timeoutMs: readTimeoutMs, signal }, 'GET',
+        query.length ? `/preview?${query.join('&')}` : '/preview');
+    },
     command: (name) => request('POST', `/commands/${name}`),
     settings: (values) => request('POST', '/settings', values),
     faces: () => read('/faces'),
