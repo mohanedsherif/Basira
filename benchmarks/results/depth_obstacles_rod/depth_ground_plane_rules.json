@@ -1,0 +1,185 @@
+{
+  "dataset": "C:\\Users\\Mohanad sherif\\dev\\graduationProject\\datasets\\basira_hazard",
+  "seed": 20261216,
+  "per_split": 600,
+  "limits": "Proxy labels and still photos; see evaluate_depth_obstacles.py. No temporal, tracking, motion or YOLO-fusion evidence: those need labelled walking video.",
+  "baseline_test": {
+    "fire_rate": 0.67,
+    "recall": 0.695,
+    "precision_lower_bound": 0.301,
+    "false_activation_upper_bound": 0.66,
+    "tp": 121,
+    "fp": 281,
+    "fn": 53,
+    "positives": 174,
+    "negatives": 426
+  },
+  "families": {
+    "ground-plane": {
+      "grid_size": 20,
+      "operating_points": [
+        {
+          "target": 0.1,
+          "params": [
+            0.75,
+            0.85
+          ],
+          "val": {
+            "fire_rate": 0.113,
+            "recall": 0.179,
+            "precision_lower_bound": 0.412,
+            "false_activation_upper_bound": 0.09,
+            "tp": 28,
+            "fp": 40,
+            "fn": 128,
+            "positives": 156,
+            "negatives": 444
+          },
+          "test": {
+            "fire_rate": 0.128,
+            "recall": 0.172,
+            "precision_lower_bound": 0.39,
+            "false_activation_upper_bound": 0.11,
+            "tp": 30,
+            "fp": 47,
+            "fn": 144,
+            "positives": 174,
+            "negatives": 426
+          },
+          "ms_per_map_dev_pc": 1.584
+        },
+        {
+          "target": 0.2,
+          "params": [
+            0.5,
+            0.7
+          ],
+          "val": {
+            "fire_rate": 0.217,
+            "recall": 0.321,
+            "precision_lower_bound": 0.385,
+            "false_activation_upper_bound": 0.18,
+            "tp": 50,
+            "fp": 80,
+            "fn": 106,
+            "positives": 156,
+            "negatives": 444
+          },
+          "test": {
+            "fire_rate": 0.23,
+            "recall": 0.293,
+            "precision_lower_bound": 0.37,
+            "false_activation_upper_bound": 0.204,
+            "tp": 51,
+            "fp": 87,
+            "fn": 123,
+            "positives": 174,
+            "negatives": 426
+          },
+          "ms_per_map_dev_pc": 1.747
+        },
+        {
+          "target": 0.3,
+          "params": [
+            0.3,
+            0.7
+          ],
+          "val": {
+            "fire_rate": 0.308,
+            "recall": 0.436,
+            "precision_lower_bound": 0.368,
+            "false_activation_upper_bound": 0.264,
+            "tp": 68,
+            "fp": 117,
+            "fn": 88,
+            "positives": 156,
+            "negatives": 444
+          },
+          "test": {
+            "fire_rate": 0.307,
+            "recall": 0.414,
+            "precision_lower_bound": 0.391,
+            "false_activation_upper_bound": 0.263,
+            "tp": 72,
+            "fp": 112,
+            "fn": 102,
+            "positives": 174,
+            "negatives": 426
+          },
+          "ms_per_map_dev_pc": 1.63
+        }
+      ]
+    },
+    "vertical-surface": {
+      "grid_size": 36,
+      "operating_points": [
+        {
+          "target": 0.1,
+          "chosen": null
+        },
+        {
+          "target": 0.2,
+          "params": [
+            0.25,
+            0.85,
+            6
+          ],
+          "val": {
+            "fire_rate": 0.183,
+            "recall": 0.154,
+            "precision_lower_bound": 0.218,
+            "false_activation_upper_bound": 0.194,
+            "tp": 24,
+            "fp": 86,
+            "fn": 132,
+            "positives": 156,
+            "negatives": 444
+          },
+          "test": {
+            "fire_rate": 0.188,
+            "recall": 0.161,
+            "precision_lower_bound": 0.248,
+            "false_activation_upper_bound": 0.2,
+            "tp": 28,
+            "fp": 85,
+            "fn": 146,
+            "positives": 174,
+            "negatives": 426
+          },
+          "ms_per_map_dev_pc": 1.737
+        },
+        {
+          "target": 0.3,
+          "params": [
+            0.25,
+            0.7,
+            6
+          ],
+          "val": {
+            "fire_rate": 0.298,
+            "recall": 0.378,
+            "precision_lower_bound": 0.33,
+            "false_activation_upper_bound": 0.27,
+            "tp": 59,
+            "fp": 120,
+            "fn": 97,
+            "positives": 156,
+            "negatives": 444
+          },
+          "test": {
+            "fire_rate": 0.285,
+            "recall": 0.299,
+            "precision_lower_bound": 0.304,
+            "false_activation_upper_bound": 0.279,
+            "tp": 52,
+            "fp": 119,
+            "fn": 122,
+            "positives": 174,
+            "negatives": 426
+          },
+          "ms_per_map_dev_pc": 1.833
+        }
+      ]
+    }
+  }
+}
