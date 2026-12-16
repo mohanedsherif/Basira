@@ -605,9 +605,11 @@ def test_core_turns_off_what_it_does_not_install(root):
     assert cfg["OCR_ENABLED"] == "False" and cfg["FACE_RECOGNITION"] == "False"
 
 
-def test_full_turns_on_ocr_and_faces(root):
+def test_full_turns_on_ocr_but_keeps_faces_off_until_validated(root):
+    # Face recognition ships in the full edition but stays off by default until
+    # the track-based identity work is validated on the Pi (Phase 1, Task 1).
     cfg = edition_config(root, "basira-full")
-    assert cfg["OCR_ENABLED"] == "True" and cfg["FACE_RECOGNITION"] == "True"
+    assert cfg["OCR_ENABLED"] == "True" and cfg["FACE_RECOGNITION"] == "False"
 
 
 def test_every_feature_module_is_still_in_the_code(root):

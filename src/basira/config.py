@@ -324,7 +324,22 @@ class Config:
     FACE_MATCH_THRESHOLD = _env_float("BASIRA_FACE_MATCH_THRESHOLD", 0.363)
     FACE_ANNOUNCEMENT_COOLDOWN = _env_float("BASIRA_FACE_ANNOUNCEMENT_COOLDOWN", 30.0)
     FACE_MIN_SIZE = _env_int("BASIRA_FACE_MIN_SIZE", 20)
-    FACE_IDENTITY_TTL = _env_float("BASIRA_FACE_IDENTITY_TTL", 3.0)   # seconds a match stays attached
+    # A match must lead the next enrolled person by this much, else it is "ambiguous" (no name).
+    FACE_MATCH_MARGIN = _env_float("BASIRA_FACE_MATCH_MARGIN", 0.06)
+    # Shorter side of the detected face box, pixels. Smaller faces are not recognised at all.
+    # Untuned starting value: to be set from the consenting-participant test (FAR/FRR by size).
+    FACE_MIN_FACE_PX = _env_int("BASIRA_FACE_MIN_FACE_PX", 40)
+    # Identity is attached to a person TRACK (perception/face_identity.py), never a direction.
+    FACE_CONFIRM_REQUIRED = _env_int("BASIRA_FACE_CONFIRM_REQUIRED", 2)   # agreeing recognitions...
+    FACE_CONFIRM_WINDOW = _env_int("BASIRA_FACE_CONFIRM_WINDOW", 3)       # ...among the last N of a track
+    FACE_RESULT_MAX_AGE = _env_float("BASIRA_FACE_RESULT_MAX_AGE", 1.5)   # s; older results are dropped
+    FACE_RECHECK_SECONDS = _env_float("BASIRA_FACE_RECHECK_SECONDS", 2.0) # re-verify a named track
+    # A person track unseen for longer than this may have been re-matched to someone else by the
+    # IoU tracker, so its name is dropped. Must exceed the detector's frame interval on the Pi.
+    FACE_REASSIGN_GAP = _env_float("BASIRA_FACE_REASSIGN_GAP", 0.5)
+    FACE_CROSSING_IOU = 0.20       # two person boxes overlapping this much: identities dropped
+    FACE_CROP_MAX_SHARED = 0.10    # face crop may share at most this much with another person
+    FACE_EMOTION_TTL = 3.0         # s an emotion result stays attached to its track
 
     # ── Currency detection ────────────────────────────
     CURRENCY_DETECTION = _env_bool("BASIRA_CURRENCY_DETECTION", False)
@@ -573,6 +588,13 @@ class Config:
             problems.append("BASIRA_MAX_FRAME_AGE must be > 0")
         if cls.MAX_DETECTIONS < 1:
             problems.append("BASIRA_MAX_DETECTIONS must be >= 1")
+        if not 1 <= cls.FACE_CONFIRM_REQUIRED <= cls.FACE_CONFIRM_WINDOW <= 10:
+            problems.append("BASIRA_FACE_CONFIRM_REQUIRED must be 1..BASIRA_FACE_CONFIRM_WINDOW (<= 10)")
+        if not 0.0 <= cls.FACE_MATCH_MARGIN < 1.0:
+            problems.append("BASIRA_FACE_MATCH_MARGIN must be 0..1")
+        if not cls.INFERENCE_INTERVAL < cls.FACE_REASSIGN_GAP <= 1.0:
+            # 1.0 s = tracking.MAX_MISSED_SECONDS: after that the track is gone anyway.
+            problems.append("BASIRA_FACE_REASSIGN_GAP must be above BASIRA_INFERENCE_INTERVAL and <= 1.0 s")
         if not 0.5 <= cls.CLOTHING_MIN_SHARE <= 1.0:
             # Below half, "the" colour of a garment is a guess between several.
             problems.append(f"BASIRA_CLOTHING_MIN_SHARE={cls.CLOTHING_MIN_SHARE} must be between 0.5 and 1")

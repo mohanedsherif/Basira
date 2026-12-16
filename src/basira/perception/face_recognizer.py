@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from ..config import Config
+from .face_identity import AMBIGUOUS, MATCH, NO_FACE, UNKNOWN, FaceObservation
 
 
 @dataclass(frozen=True)
@@ -60,19 +61,23 @@ class FaceRecognizer:
             self._unavailable_reason = f"OpenCV YuNet/SFace unavailable: {exc}"
 
     def reload_database(self):
-        self._people = []
+        # Built aside and swapped in one assignment: recognition runs on the face worker thread
+        # while the API thread reloads, and must never see an empty or half-built list (BUG-023).
+        people = []
         if not self.database_dir.exists():
+            self._people = people
             return
-        for entry in self.database_dir.glob("*.npz"):
+        for entry in sorted(self.database_dir.glob("*.npz")):
             try:
                 with np.load(entry, allow_pickle=False) as data:
                     embedding = np.asarray(data["embedding"], dtype=np.float32).reshape(1, -1)
                     name_en = str(data["name_en"].item())
                     name_ar = str(data["name_ar"].item())
                 if embedding.shape[1] == 128 and name_en:
-                    self._people.append((name_en, name_ar, self._normalise(embedding)))
+                    people.append((name_en, name_ar, self._normalise(embedding)))
             except (OSError, KeyError, ValueError):
                 print(f"[Face] Ignoring invalid enrollment: {entry}")
+        self._people = people
 
     @staticmethod
     def _normalise(embedding):
@@ -120,26 +125,49 @@ class FaceRecognizer:
             return None
 
     def recognise(self, image):
-        """Return a strict SFace cosine match and the aligned crop, if a face is found."""
+        """Return a strict SFace cosine match and the aligned crop, if a face is found.
+        Kept for callers that only need the best match; see identify() for the full outcome."""
+        observation, aligned = self.identify(image)
+        if observation.status != MATCH:
+            return None, aligned
+        return FaceMatch(observation.name_en, observation.name_ar, observation.score), aligned
+
+    def identify(self, image):
+        """(FaceObservation, aligned 112 x 112 crop or None).
+
+        MATCH only when the best enrolled score passes FACE_MATCH_THRESHOLD *and* leads the
+        next enrolled person by FACE_MATCH_MARGIN: two look-alikes both above threshold are
+        AMBIGUOUS, never "the nearest one". A face smaller than FACE_MIN_FACE_PX is NO_FACE
+        (too little detail to recognise; no evidence either way)."""
         self._ensure_loaded()
         if not self._loaded:
-            return None, None
+            return FaceObservation(NO_FACE), None
         face = self.find_largest_face(image)
         if face is None:
-            return None, None
+            return FaceObservation(NO_FACE), None
+        face_px = int(min(face[2], face[3]))
+        if face_px < Config.FACE_MIN_FACE_PX:
+            return FaceObservation(NO_FACE, face_px=face_px), None
         aligned = self.aligned_face(image, face)
         if aligned is None:
-            return None, None
+            return FaceObservation(NO_FACE, face_px=face_px), None
         try:
             probe = self._normalise(self._recognizer.feature(aligned).astype(np.float32))
         except cv2.error:
-            return None, aligned
-        best = None
-        for name_en, name_ar, stored in self._people:
-            score = float(np.dot(probe.ravel(), stored.ravel()))
-            if score >= Config.FACE_MATCH_THRESHOLD and (best is None or score > best.score):
-                best = FaceMatch(name_en, name_ar, score)
-        return best, aligned
+            return FaceObservation(NO_FACE, face_px=face_px), aligned
+        people = self._people                     # one snapshot: a reload swaps the list whole
+        scores = sorted(((float(np.dot(probe.ravel(), stored.ravel())), name_en, name_ar)
+                         for name_en, name_ar, stored in people), reverse=True)
+        if not scores or scores[0][0] < Config.FACE_MATCH_THRESHOLD:
+            best = scores[0][0] if scores else None
+            return FaceObservation(UNKNOWN, score=best, face_px=face_px), aligned
+        best, name_en, name_ar = scores[0]
+        # The margin is to the next DIFFERENT person: a second enrollment file of the same
+        # person must not make every match of theirs ambiguous.
+        second = next((s for s, other, _ in scores[1:] if other != name_en), None)
+        if second is not None and best - second < Config.FACE_MATCH_MARGIN:
+            return FaceObservation(AMBIGUOUS, score=best, second_score=second, face_px=face_px), aligned
+        return FaceObservation(MATCH, name_en, name_ar, best, second, face_px), aligned
 
     def save_enrollment(self, name_en, name_ar, embeddings):
         vectors = [self._normalise(np.asarray(v, dtype=np.float32).reshape(1, -1)) for v in embeddings]

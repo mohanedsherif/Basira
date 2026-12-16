@@ -255,18 +255,13 @@ def test_depth_fusion_cannot_invent_metres(detector, monkeypatch):
     assert detector.get_boxes()[0]["dist"] is None
 
 
-def test_identity_is_dropped_when_stale(detector):
-    """Regression: a recognised name used to stick to that direction forever."""
-    now = time.time()
-    detector._latest_identity["person_ahead"] = ("Ahmed", "أحمد", now - 60)
+def test_identity_needs_a_confirmed_track_not_a_direction(detector, monkeypatch):
+    """Regression: a name cached for "person_ahead" was given to whoever stood ahead next.
+    Names now come only from a confirmed track (tests/test_face_identity.py)."""
+    monkeypatch.setattr(Config, "FACE_RECOGNITION", True)
+    monkeypatch.setattr(detector._faces, "wants_check", lambda *a: False)   # no recognition run
     process(detector, det("person", 280, 50, 360, 400))
     assert detector.voice.texts() == ["Someone is ahead of you"]
-
-
-def test_fresh_identity_is_used(detector):
-    detector._latest_identity["person_ahead"] = ("Ahmed", "أحمد", time.time())
-    process(detector, det("person", 280, 50, 360, 400))
-    assert detector.voice.texts() == ["Ahmed is ahead of you"]
 
 
 def test_unsupported_labels_are_reported(detector, capsys):

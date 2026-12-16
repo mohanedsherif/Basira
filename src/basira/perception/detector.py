@@ -29,6 +29,7 @@ from .color_detector import get_dominant_color
 from .clothing_color import ClothingColorTracker, describe_clothing, scene_brightness
 from .emotion_detector import detect_emotion_from_face
 from .face_recognizer import FaceRecognizer
+from .face_identity import NO_FACE, FaceIdentityAssociator, FaceObservation, plan_people
 from .currency_detector import detect_currency, estimate_denomination
 from .depth_estimator import estimate_depth, find_path_obstacle, box_depth
 from .distance import (estimate_distance, load_calibration, metres_status, model_distance,
@@ -111,13 +112,16 @@ class DetectorThread:
         self.summary_count         = 0
         self.last_summary          = None
 
-        # One face crop is shared between identity and optional emotion work.
+        # One face crop is shared between identity and optional emotion work. Results belong to
+        # a person TRACK (perception/face_identity.py), never to a direction.
         self._emotion_pool    = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face")
         self._emotion_busy    = False
-        self._latest_emotion  = {}   # object_key -> (en, ar, when)
-        self._latest_identity = {}   # object_key -> (English name, Arabic name, when)
+        self._faces           = FaceIdentityAssociator(
+            Config.FACE_CONFIRM_REQUIRED, Config.FACE_CONFIRM_WINDOW, Config.FACE_RESULT_MAX_AGE,
+            recheck_confirmed=Config.FACE_RECHECK_SECONDS, reassign_gap=Config.FACE_REASSIGN_GAP)
+        self._face_clear      = set()   # person tracks of this frame whose face crop is unshared
         self._face_recognizer = FaceRecognizer()
-        self._last_face_spoken = {}  # name -> timestamp
+        self._last_face_spoken = {}  # name -> monotonic time it was last spoken (any track)
 
         # Clothing colour of people (prototype, Config.CLOTHING_COLOR_ENABLED)
         self._clothing        = {}   # track id -> ClothingColorTracker
@@ -296,6 +300,7 @@ class DetectorThread:
                                 f"or once at >= {Config.ALERT_INSTANT_CONFIDENCE:.2f}",
             },
             "hazard_model": hazard,
+            "faces": {"enabled": Config.FACE_RECOGNITION, **self._faces.snapshot()},
             "frame": frame,
             "objects": objects,
             "alerts": list(self.recent_alerts)[-15:],
@@ -698,13 +703,17 @@ class DetectorThread:
         if Config.COLOR_DETECTION and label in Config.COLOR_DESCRIBE_OBJECTS                 and not (label == "person" and Config.CLOTHING_COLOR_ENABLED):
             color_en, color_ar = get_dominant_color(frame, cx1, cy1, cx2, cy2)
 
-        # ── One YuNet crop supplies identity and optional emotion ──
-        object_key = f"{label}_{dir_en}"
-        emotion_en, emotion_ar = self._fresh(self._latest_emotion, object_key, now)
-        name_en, name_ar = self._fresh(self._latest_identity, object_key, now)
-        if (Config.FACE_RECOGNITION or Config.EMOTION_DETECTION) \
-                and label == "person" and not self._emotion_busy:
-            self._submit_face(frame, cx1, cy1, cx2, cy2, object_key)
+        # ── One YuNet crop supplies identity and optional emotion, for THIS track only ──
+        object_key = f"{label}_{dir_en}"     # legacy timer key (BASIRA_EVENT_ALERTS=0) only
+        name_en = name_ar = emotion_en = emotion_ar = None
+        face_work = (Config.FACE_RECOGNITION or Config.EMOTION_DETECTION) and label == "person" \
+            and not experimental
+        if face_work:
+            name_en, name_ar = self._faces.identity(track.id)
+            emotion_en, emotion_ar = self._faces.emotion(track.id, mono_now, Config.FACE_EMOTION_TTL)
+            if not self._emotion_busy and track.id in self._face_clear \
+                    and self._faces.wants_check(track.id, mono_now):
+                self._submit_face(frame, cx1, cy1, cx2, cy2, track.id, mono_now)
 
         # ── Build announcement ─────────────────
         if state is not None:
@@ -716,6 +725,8 @@ class DetectorThread:
             self._announce_legacy(track, tracker, label, conf, priority, cooldown, direction, dist,
                                   (name_en, name_ar), (color_en, color_ar), (emotion_en, emotion_ar),
                                   spoken, in_danger, experimental, object_key, now)
+        if name_en and spoken and not in_danger:
+            self._announce_identity(track, priority, direction, dist, name_en, name_ar, mono_now)
 
         return {
             "label":      label,
@@ -743,20 +754,20 @@ class DetectorThread:
         emotion_en, emotion_ar = emotions
         # Core phrase — always in prewarm cache → instant playback
         if label == "person":
-            # Do not substitute a near match: unknown faces stay anonymous.
+            # Only a name confirmed for this very track; unknown faces stay anonymous.
             en_msg, ar_msg = phrases.person_phrase(direction, dist, name_en, name_ar)
         else:
             en_msg, ar_msg = phrases.object_phrase(label, direction, dist)
-        face_recent = bool(name_en) and (
-            now - self._last_face_spoken.get(name_en, 0) < Config.FACE_ANNOUNCEMENT_COOLDOWN)
-        if not face_recent:
-            self._say(en_msg, ar_msg, priority, label, direction[0], reason=reason, track_id=track.id,
-                      source="hazard" if experimental else "coco")
-            if name_en:
-                self._last_face_spoken[name_en] = now
+        # The position of a person is always said when the alert policy says it is news. The
+        # name cooldown no longer silences the whole person alert (BUG-012).
+        self._say(en_msg, ar_msg, priority, label, direction[0], reason=reason, track_id=track.id,
+                  source="hazard" if experimental else "coco")
+        if name_en:
+            self._faces.mark_announced(track.id, name_en)
+            self._last_face_spoken[name_en] = time.monotonic()
         if color_en:
             self.voice.say(f"It's {color_en}", f"لونه {color_ar}", "low")
-        if emotion_en and not face_recent:
+        if emotion_en:
             en_subject = f"{name_en}, looks" if name_en else "Looks"
             ar_subject = f"{name_ar} يبدو" if name_ar else "يبدو"
             self.voice.say(f"{en_subject} {emotion_en}", f"{ar_subject} {emotion_ar}", "low")
@@ -782,6 +793,21 @@ class DetectorThread:
             track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
         elif in_danger:
             track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
+
+    def _announce_identity(self, track, priority, direction, dist, name_en, name_ar, mono_now):
+        """A name confirmed for a person who was already announced anonymously: say who it is,
+        once per track. The same name is not repeated within FACE_ANNOUNCEMENT_COOLDOWN even if
+        the person was re-tracked (a new track id for the same person)."""
+        if track.announced_at is None or not self._faces.needs_announcement(track.id):
+            return
+        self._faces.mark_announced(track.id, name_en)
+        if mono_now - self._last_face_spoken.get(name_en, float("-inf")) < Config.FACE_ANNOUNCEMENT_COOLDOWN:
+            return
+        self._last_face_spoken[name_en] = mono_now
+        en_msg, ar_msg = phrases.person_phrase(direction, dist, name_en, name_ar)
+        self._say(en_msg, ar_msg, priority, "person", direction[0], track_id=track.id,
+                  reason=f"face recognised in {Config.FACE_CONFIRM_REQUIRED} of the last "
+                         f"{Config.FACE_CONFIRM_WINDOW} checks of this tracked person")
 
     _EVENT_REASONS = {
         "relabel_urgent": "re-recognised as a more urgent class ({label}, was {was})",
@@ -1102,6 +1128,8 @@ class DetectorThread:
         tracks = self._tracker.update(
             [(d.label, d.confidence, d.bbox_xyxy) for d in detections], orig_w, orig_h, mono_now)
         self._policy.begin_frame(mono_now, {t.id for t in self._tracker.tracks})
+        if Config.FACE_RECOGNITION or Config.EMOTION_DETECTION:
+            self._plan_faces(detections, tracks, mono_now)
         for det, track in zip(detections, tracks):
             boxes.append(self._handle_object(det, track, self._tracker, frame, orig_w, orig_h,
                                              now, mono_now, alerts_allowed, depth_map))
@@ -1166,40 +1194,47 @@ class DetectorThread:
             self._speak_scene_summary([b for b in boxes if b["confirmed"]])
             self._scene_requested = False
 
-    @staticmethod
-    def _fresh(store, key, now):
-        """(en, ar) from a face result that is recent enough to still describe this person.
-        Results are keyed by direction, so an old one would name whoever stands there next."""
-        entry = store.get(key)
-        if entry is None or now - entry[2] > Config.FACE_IDENTITY_TTL:
-            return None, None
-        return entry[0], entry[1]
+    def _plan_faces(self, detections, tracks, mono_now):
+        """Before any face result is read this frame: keep identities in step with the tracker.
+        Tracks that are gone are forgotten (their late results become stale), people overlapping
+        another person lose their name (the tracker may swap ids while boxes overlap), and only
+        people whose face crop contains nobody else may be sent to recognition."""
+        self._faces.prune({t.id for t in self._tracker.tracks})
+        people = [(t.id, d.bbox_xyxy) for d, t in zip(detections, tracks) if t.label == "person"]
+        for track_id, _ in people:
+            self._faces.observe(track_id, mono_now)
+        crossing, self._face_clear = plan_people(people, Config.FACE_CROSSING_IOU, Config.FACE_CROP_MAX_SHARED)
+        for track_id in crossing:
+            self._faces.invalidate(track_id, "overlap")
 
-    def _submit_face(self, frame, left, top, right, bottom, key):
+    def _submit_face(self, frame, left, top, right, bottom, track_id, mono_now):
+        job = self._faces.begin_job(track_id, mono_now)
+        if job is None:
+            return
         self._emotion_busy = True
         snapshot = frame.copy()
 
         def _face_task():
             roi = self._face_recognizer.upper_person_region(snapshot, left, top, right, bottom)
             if roi is None:
-                return None, None, None, None
-            match, aligned = self._face_recognizer.recognise(roi)
+                return None, (None, None)
+            observation, aligned = self._face_recognizer.identify(roi)
             emotion = (detect_emotion_from_face(aligned)
                        if Config.EMOTION_DETECTION and aligned is not None
                        else (None, None))
-            if match is None:
-                return None, None, *emotion
-            return match.name_en, match.name_ar, *emotion
+            return (observation if Config.FACE_RECOGNITION else None), emotion
 
         def _on_face_done(fut):
             try:
-                identity_en, identity_ar, detected_en, detected_ar = fut.result()
-                done_at = time.time()
-                self._latest_identity[key] = (identity_en, identity_ar, done_at)
-                self._latest_emotion[key] = (detected_en, detected_ar, done_at)
+                observation, emotion = fut.result()
+                outcome = self._faces.finish_job(job, observation or FaceObservation(NO_FACE),
+                                                 time.monotonic(), emotion)
+                if outcome != "accepted":
+                    print(f"[Face] Dropped a {outcome.replace('_', ' ')} result for track {job.track_id}")
             except Exception as e:
                 print(f"[Face] Error: {e}")
-            self._emotion_busy = False
+            finally:
+                self._emotion_busy = False
 
         self._emotion_pool.submit(_face_task).add_done_callback(_on_face_done)
 
