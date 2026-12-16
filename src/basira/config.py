@@ -12,7 +12,7 @@ from .env import PROFILES, load_environment, profile_path
 PROFILE = load_environment(Path(__file__).resolve().parents[2])
 
 
-OCR_PROVIDERS = ("pi_easyocr", "mobile", "off")
+OCR_PROVIDERS = ("pi_easyocr", "mobile_cloud", "mobile", "off")   # "mobile": old name of mobile_cloud
 
 
 def _env_bool(name, default):
@@ -128,21 +128,31 @@ class Config:
     OCR_TIMEOUT             = _env_float("BASIRA_OCR_TIMEOUT", 12.0)
     # Who reads the text (docs: audit_reports/MOBILE_OCR_*):
     #   pi_easyocr  EasyOCR on the Pi (the deployed behaviour; EXPERIMENTAL: slow, weak handwriting)
-    #   mobile      the paired phone's on-device OCR (or cloud, only with consent on both sides)
+    #   mobile_cloud  three fresh stills go to the paired phone, which sends them to the BASIRA
+    #                 cloud OCR backend (OpenAI vision); the text comes back and Piper speaks it.
+    #                 Needs the app open, cloud reading switched on in the app, and internet.
+    #                 "mobile" is accepted as the old name of the same thing.
     #   off         reading disabled (same as BASIRA_OCR_ENABLED=false)
     # The default keeps the deployed behaviour until the phone path is validated on hardware.
+    # EasyOCR never runs in mobile_cloud mode, not even as a fallback.
     OCR_PROVIDER            = os.getenv("BASIRA_OCR_PROVIDER", "pi_easyocr").strip().lower()
     # A whole phone OCR job, from the request to the result. Past it the user hears "did not
     # finish in time" rather than waiting indefinitely.
-    OCR_JOB_TIMEOUT         = _env_float("BASIRA_OCR_JOB_TIMEOUT", 25.0)
-    OCR_CLAIM_SECONDS       = _env_float("BASIRA_OCR_CLAIM_SECONDS", 15.0)   # a phone's claim lapses
+    # Cloud budget: phone download ~2 s + upload and OpenAI (backend limit 25 s) + submit.
+    OCR_JOB_TIMEOUT         = _env_float("BASIRA_OCR_JOB_TIMEOUT", 45.0)
+    OCR_CLAIM_SECONDS       = _env_float("BASIRA_OCR_CLAIM_SECONDS", 40.0)   # a phone's claim lapses
     OCR_MAX_ATTEMPTS        = _env_int("BASIRA_OCR_MAX_ATTEMPTS", 2)          # claims per job
     OCR_WORKER_STALE_SECONDS = _env_float("BASIRA_OCR_WORKER_STALE_SECONDS", 20.0)
     OCR_MAX_REQUESTS_PER_MINUTE = _env_int("BASIRA_OCR_MAX_REQUESTS_PER_MINUTE", 6)
-    OCR_JPEG_QUALITY        = _env_int("BASIRA_OCR_JPEG_QUALITY", 88)
+    OCR_JPEG_QUALITY        = _env_int("BASIRA_OCR_JPEG_QUALITY", 90)
+    # Photographs per reading (mobile_cloud). They are taken in ONE still-mode session (one mode
+    # switch out and one back), this many milliseconds apart, so the model can compare them.
+    # Resolution: BASIRA_CAMERA_STILL_WIDTH x BASIRA_CAMERA_STILL_HEIGHT (2304x1296).
+    OCR_CAPTURE_COUNT       = _env_int("BASIRA_OCR_CAPTURE_COUNT", 3)
+    OCR_CAPTURE_INTERVAL_MS = _env_int("BASIRA_OCR_CAPTURE_INTERVAL_MS", 500)
     OCR_MAX_IMAGE_BYTES     = _env_int("BASIRA_OCR_MAX_IMAGE_BYTES", 3 * 1024 * 1024)
-    # The phone may send the picture to a cloud OCR service only if this is true AND the user
-    # switched cloud reading on in the app. Off by default: nothing leaves the local network.
+    # Legacy (native phone OCR with an optional cloud fallback). Not used by mobile_cloud, where
+    # choosing the provider on the glasses AND switching cloud reading on in the app is the consent.
     OCR_ALLOW_CLOUD         = _env_bool("BASIRA_OCR_ALLOW_CLOUD", False)
     # Autofocus before an OCR still (Camera Module 3). Bounded wait, then capture anyway.
     OCR_AUTOFOCUS           = _env_bool("BASIRA_OCR_AUTOFOCUS", True)
@@ -471,6 +481,19 @@ class Config:
     # Native Expo Go does not need CORS and keeps working when this is empty.
     API_DEV_CORS_ORIGINS = _env_origins("BASIRA_API_DEV_CORS_ORIGINS")
 
+    # ── Live camera preview for the demonstration view (GET /preview) ──
+    # Opt-in on the glasses (BASIRA_PREVIEW_ENABLED=true, for demonstrations) AND off in the app
+    # until the user switches it on (never remembered). Off here refuses every /preview request
+    # (403 preview_disabled). It closes only this route: OCR still sends its reading photographs to
+    # the phone when the user asks for a reading. The preview reuses the frame the detector just
+    # processed (no second camera, no extra capture) and never runs during OCR.
+    PREVIEW_ENABLED = _env_bool("BASIRA_PREVIEW_ENABLED", False)
+    PREVIEW_MAX_FPS = _env_float("BASIRA_PREVIEW_MAX_FPS", 10.0)   # encodes per second, all phones together
+    PREVIEW_WIDTH   = _env_int("BASIRA_PREVIEW_WIDTH", 480)        # JPEG width; never upscaled
+    PREVIEW_JPEG_QUALITY = _env_int("BASIRA_PREVIEW_JPEG_QUALITY", 60)
+    # A processed frame older than this is not served as live (camera lost, detector stopped).
+    PREVIEW_STALE_S = _env_float("BASIRA_PREVIEW_STALE_S", 2.0)
+
     # ── SOS ───────────────────────────────────────────
     # Dry run records the alert but sends nothing. Real sends need all three of: dry run
     # off, a bot token and a chat id. Telegram's HTTP 200 proves the Bot API accepted the
@@ -583,6 +606,13 @@ class Config:
             problems.append("BASIRA_OCR_JPEG_QUALITY must be 30..100")
         if not 100_000 <= cls.OCR_MAX_IMAGE_BYTES <= 16 * 1024 * 1024:
             problems.append("BASIRA_OCR_MAX_IMAGE_BYTES must be 100000..16777216")
+        if not 1 <= cls.OCR_CAPTURE_COUNT <= 5:
+            problems.append("BASIRA_OCR_CAPTURE_COUNT must be 1..5")
+        if not 0 <= cls.OCR_CAPTURE_INTERVAL_MS <= 1000:
+            problems.append("BASIRA_OCR_CAPTURE_INTERVAL_MS must be 0..1000")
+        elif (cls.OCR_CAPTURE_COUNT - 1) * cls.OCR_CAPTURE_INTERVAL_MS > 2000:
+            # The live video pauses for the whole burst: keep it well under BASIRA_CAMERA_STALL_SECONDS.
+            problems.append("BASIRA_OCR_CAPTURE_COUNT x BASIRA_OCR_CAPTURE_INTERVAL_MS spans more than 2 s")
         if cls.OCR_MAX_REQUESTS_PER_MINUTE < 1:
             problems.append("BASIRA_OCR_MAX_REQUESTS_PER_MINUTE must be >= 1")
         if cls.CAMERA_SENSOR_SIZE and not re.fullmatch(r"[1-9]\d*x[1-9]\d*", cls.CAMERA_SENSOR_SIZE):
@@ -601,6 +631,14 @@ class Config:
                     f"BASIRA_API_DEV_CORS_ORIGINS contains invalid origin {origin!r}; "
                     "use comma-separated http(s) origins without paths"
                 )
+        if not 1.0 <= cls.PREVIEW_MAX_FPS <= 10.0:
+            problems.append("BASIRA_PREVIEW_MAX_FPS must be 1..10")
+        if not 160 <= cls.PREVIEW_WIDTH <= 1280:
+            problems.append("BASIRA_PREVIEW_WIDTH must be 160..1280")
+        if not 30 <= cls.PREVIEW_JPEG_QUALITY <= 90:
+            problems.append("BASIRA_PREVIEW_JPEG_QUALITY must be 30..90")
+        if not 0.5 <= cls.PREVIEW_STALE_S <= 10.0:
+            problems.append("BASIRA_PREVIEW_STALE_S must be 0.5..10")
         if not cls.SOS_DRY_RUN and not (cls.TELEGRAM_BOT_TOKEN and cls.TELEGRAM_CHAT_ID):
             problems.append("BASIRA_SOS_DRY_RUN=false needs BASIRA_TELEGRAM_BOT_TOKEN and BASIRA_TELEGRAM_CHAT_ID")
         return problems

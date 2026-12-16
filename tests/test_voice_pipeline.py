@@ -231,6 +231,16 @@ def test_failed_synthesis_is_reported_and_the_thread_survives(engine):
     assert engine.status()["last_error"]
 
 
+def test_failed_one_off_text_is_never_logged(engine, capsys):
+    """Read text (OCR) is private: a synthesis failure names its length, not its words."""
+    engine._engines = [WritingEngine(can_speak=())]
+    engine.start()
+    engine.say("Account number 1234 5678", None, "high")
+    assert wait_for(lambda: engine.failed_count == 1)
+    assert "1234" not in engine.status()["last_error"]
+    assert "1234" not in capsys.readouterr().out
+
+
 def test_next_engine_is_used_when_the_first_cannot_speak(engine):
     first, second = WritingEngine(can_speak=()), WritingEngine()
     engine._engines = [first, second]

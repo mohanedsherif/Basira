@@ -58,7 +58,28 @@ const paired = await pairWithCode({ address: baseUrl, code: pin });
 assert.equal(paired.token, token);
 await assert.rejects(pairWithCode({ address: baseUrl, code: pin }), (e) => e.status === 409);
 
+// Live preview (opt-in on the glasses, off in the app by default; the contract only checks what
+// the glasses serve once it is enabled).
+const preview = await client.preview();
+assert.equal(preview.paused, null);
+assert.match(preview.session, /^[0-9a-f]{8}$/);
+assert.equal(preview.frame_id, 5);
+assert.deepEqual([preview.width, preview.height], [640, 480]);
+assert.ok(preview.image_width <= 640 && preview.image_height <= 480);
+const jpeg = Buffer.from(preview.image, 'base64');
+assert.ok(jpeg[0] === 0xff && jpeg[1] === 0xd8, 'preview image is a JPEG');
+assert.equal(jpeg.length, preview.bytes);
+assert.equal(preview.objects[0].label, 'car');
+assert.deepEqual(preview.objects[0].bbox, [1, 2, 3, 4]);
+const unchanged = await client.preview({ after: preview.frame_id, session: preview.session });
+assert.equal(unchanged.unchanged, true);
+assert.equal(unchanged.image, null);
+const otherRun = await client.preview({ after: preview.frame_id, session: '0badc0de' });
+assert.equal(otherRun.unchanged, false, 'a frame id of another run of the glasses is not "already shown"');
+assert.ok(otherRun.image);
+
 const wrongToken = createClient({ baseUrl, token: 'wrong' });
 await assert.rejects(wrongToken.status(), (e) => e.status === 401);
+await assert.rejects(wrongToken.preview(), (e) => e.status === 401);
 
 console.log('CONTRACT OK');

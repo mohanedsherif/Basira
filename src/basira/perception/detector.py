@@ -40,6 +40,12 @@ class DetectorThread:
         self.streamer     = streamer
         self.voice        = voice
         self.latest_boxes = []
+        # The frame the latest boxes were computed on, for the optional live preview (GET
+        # /preview): (frame, frame_id, boxes, frame_info). A reference, never a copy: published
+        # frames own their memory and are read-only (camera/frames.py, ownership contract), and
+        # the boxes list is never modified after it is published. Costs one retained frame and
+        # no work on the detection path.
+        self._preview_source = None
         self.lock         = threading.Lock()
         self._running     = False
         self._thread      = None
@@ -179,6 +185,27 @@ class DetectorThread:
         with self.lock:
             return list(self.latest_boxes)
 
+    def preview_source(self):
+        """(frame, frame_id, objects, frame_info) of the last processed frame, or None. The boxes
+        belong to exactly this frame. The frame is shared, read-only: callers must not modify it."""
+        with self.lock:
+            source = self._preview_source
+        if source is None:
+            return None
+        frame, frame_id, boxes, info = source
+        return frame, frame_id, [self.object_view(b) for b in boxes], dict(info or {})
+
+    @staticmethod
+    def object_view(b):
+        """One box as the app sees it (diagnostics and preview use the same shape)."""
+        return {
+            "label": b["label"], "confidence": round(float(b["conf"]), 3),
+            "bbox": list(b["coords"]), "track_id": b.get("track_id"),
+            "confirmed": bool(b.get("confirmed")), "direction": b.get("direction"),
+            "priority": b.get("priority"), "source": b.get("source", "coco"),
+            "status": b.get("status", "supported"),
+        }
+
     def request_scene_summary(self, english_only=False):
         """english_only: the voice assistant asked, and it always answers in English, whatever
         Config.LANGUAGE (which keeps controlling the automatic alerts and the summary button)."""
@@ -249,15 +276,7 @@ class DetectorThread:
         frame = dict(self.last_frame_info) if self.last_frame_info else None
         if frame:
             frame["age_s"] = round(time.time() - frame["processed_at"], 2)
-        objects = []
-        for b in self.get_boxes():
-            objects.append({
-                "label": b["label"], "confidence": round(float(b["conf"]), 3),
-                "bbox": list(b["coords"]), "track_id": b.get("track_id"),
-                "confirmed": bool(b.get("confirmed")), "direction": b.get("direction"),
-                "priority": b.get("priority"), "source": b.get("source", "coco"),
-                "status": b.get("status", "supported"),
-            })
+        objects = [self.object_view(b) for b in self.get_boxes()]
         if self._hazard is not None:
             hazard = self._hazard.describe()
         else:
@@ -1140,6 +1159,7 @@ class DetectorThread:
 
         with self.lock:
             self.latest_boxes = boxes
+            self._preview_source = (frame, frame_id, boxes, self.last_frame_info)
 
         if self._scene_requested and alerts_allowed:
             # Only objects confirmed across frames: one stray frame is not "what I can see".

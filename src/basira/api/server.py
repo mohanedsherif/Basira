@@ -21,6 +21,11 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
     GET  /status                 camera, detector, voice and SOS state
     GET  /detections             current boxes and recent spoken alerts
     GET  /diagnostics            demonstration view: models, tracked objects, alert reasons, timings
+    GET  /preview[?after=<id>&session=<s>]  optional live preview: the last processed frame as a small JPEG
+                                 (base64) with the boxes of that same frame. Opt-in: 403
+                                 preview_disabled unless BASIRA_PREVIEW_ENABLED=true; off in
+                                 the app until switched on; no image while an OCR job is active
+                                 or when the frame is stale (api/preview.py)
     POST /commands/<name>        read | summary | describe | mute
     POST /settings               {"language": ..., "confidence": ..., "voice_rate": ...}
     POST /sos                    {"request_id", "message", "latitude", "longitude"}
@@ -35,15 +40,18 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
 
 Text reading on the phone (audit_reports/MOBILE_OCR_API_CONTRACT.md). Same bearer token; the
 picture and the result additionally need the job's claim token, issued to one worker per claim:
-    GET  /ocr/capabilities           who reads (pi_easyocr | mobile | off), phones online, limits
+    GET  /ocr/capabilities           who reads (pi_easyocr | mobile_cloud | off), phones online, limits
     POST /ocr/request                {"english"} start a reading (same as /commands/read)
     POST /ocr/cancel                 cancel the reading in progress
     GET  /ocr/jobs                   active and recent jobs (text only; never images)
     GET  /ocr/jobs/<id>              one job
     POST /ocr/jobs/<id>/cancel
+    POST /ocr/jobs/<id>/speak        read a finished job aloud again (explicit user request only)
     POST /ocr/worker/poll            {"worker_id", "providers", "wait_s"} long poll for pending jobs
     POST /ocr/jobs/<id>/claim        {"worker_id"} -> {"claim_token", "claim_expires_in", "job"}
-    GET  /ocr/jobs/<id>/image        header X-Basira-Claim: <token> -> image/jpeg (binary, no-store)
+    GET  /ocr/jobs/<id>/images       header X-Basira-Claim: <token> -> {"images": [{index, bytes, ...}]}
+    GET  /ocr/jobs/<id>/images/<n>   header X-Basira-Claim: <token> -> image/jpeg (binary, no-store)
+    GET  /ocr/jobs/<id>/image        the same for photograph 0 (older apps)
     POST /ocr/jobs/<id>/result       {"claim_token", "status", "provider", "lines", ...}
 """
 
@@ -55,6 +63,7 @@ import re
 import secrets
 import threading
 import time
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -65,7 +74,7 @@ FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 PIN_FORMAT = re.compile(r"^\d{6}$")
 PAIRING_MAX_ATTEMPTS = 5
 CORS_METHODS = frozenset(("GET", "POST", "DELETE"))
-CORS_HEADERS = frozenset(("authorization", "content-type", "x-basira-claim"))
+CORS_HEADERS = frozenset(("authorization", "content-type"))   # the web build runs no OCR worker
 OCR_JOB_ID = re.compile(r"^[a-f0-9]{16}$")
 
 
@@ -265,6 +274,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._reply(200, result)
         except ApiError as e:
             self._reply(e.status, {"error": str(e), **({"code": e.code} if e.code else {})})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The client left (a phone off the Wi-Fi during a long poll): nobody to answer.
+            self.close_connection = True
         except Exception as e:
             print(f"[API] {method} {path}: {type(e).__name__}: {e}")
             self._reply(500, {"error": "internal error"})
@@ -276,7 +288,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/detections":
             return self.controller.detections()
         if method == "GET" and path == "/diagnostics":
-            return self.controller.diagnostics(self.server.voice_assistant)
+            out = self.controller.diagnostics(self.server.voice_assistant)
+            out["preview"] = self.server.preview.status()
+            return out
+        if method == "GET" and path == "/preview":
+            return self._preview()
         if method == "POST" and len(parts) == 2 and parts[0] == "commands":
             return self._command(parts[1])
         if method == "POST" and path == "/settings":
@@ -304,13 +320,17 @@ class Handler(BaseHTTPRequestHandler):
                 return {"mode": status["mode"], "allow_cloud": status["allow_cloud"],
                         "worker_online": status["worker_online"], "workers": status["workers"],
                         "languages_online": status["languages_online"], "job_timeout_s": status["job_timeout_s"],
-                        "claim_seconds": jobs.claim_seconds, "max_image_bytes": jobs.max_image_bytes}
+                        "claim_seconds": jobs.claim_seconds, "max_image_bytes": jobs.max_image_bytes,
+                        "worker_presence": status["worker_presence"], "capture_count": status["capture_count"]}
             if method == "POST" and rest == ["request"]:
                 body = self._read_json()
                 english = body.get("english", False)
+                language = body.get("language")
                 if not isinstance(english, bool):
                     raise ApiError(400, "english must be true or false")
-                accepted = self.controller.request_read(english=english, origin="app") is not False
+                if language not in (None, "en", "ar"):
+                    raise ApiError(400, "language must be en, ar or null")
+                accepted = self.controller.request_read(english=english, origin="app", language=language) is not False
                 return {"accepted": accepted, "mode": self.controller.ocr_mode, "job": jobs.active_job(),
                         "result": None if accepted else self.controller.last_result}
             if method == "POST" and rest == ["cancel"]:
@@ -324,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                 wait = _number(body.get("wait_s"), "wait_s") or 0.0
                 pending = jobs.wait_for_pending(body["worker_id"], max(0.0, min(wait, 20.0)))
                 return {"jobs": pending, "mode": self.controller.ocr_mode,
-                        "allow_cloud": Config.OCR_ALLOW_CLOUD}
+                        "allow_cloud": self.controller.ocr_mode == "mobile_cloud"}
             if len(rest) >= 2 and rest[0] == "jobs":
                 job_id = rest[1]
                 if not OCR_JOB_ID.fullmatch(job_id):
@@ -335,10 +355,21 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "POST" and action == ["cancel"]:
                     jobs.get(job_id)                  # 404 for an unknown id
                     return {"cancelled": jobs.cancel(job_id, "cancelled"), "job": jobs.get(job_id)}
+                if method == "POST" and action == ["speak"]:
+                    # Explicit "read it again" from the app; automatic results are spoken once.
+                    if not self.controller.repeat_read(job_id):
+                        raise ApiError(409, "only a finished reading with text can be read again", "not_repeatable")
+                    return {"speaking": True}
                 if method == "POST" and action == ["claim"]:
                     return jobs.claim(job_id, self._read_json().get("worker_id"))
                 if method == "GET" and action == ["image"]:
                     return self._reply_jpeg(jobs.image(job_id, self.headers.get("X-Basira-Claim")))
+                if method == "GET" and action == ["images"]:
+                    return {"images": jobs.images(job_id, self.headers.get("X-Basira-Claim"))}
+                if method == "GET" and len(action) == 2 and action[0] == "images":
+                    if not re.fullmatch(r"[0-9]", action[1]):
+                        raise ApiError(404, "no such image", "not_found")
+                    return self._reply_jpeg(jobs.image(job_id, self.headers.get("X-Basira-Claim"), int(action[1])))
                 if method == "POST" and action == ["result"]:
                     body = self._read_json()
                     token = body.pop("claim_token", None)
@@ -347,6 +378,34 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not found")
         except JobError as e:
             raise ApiError(e.status, str(e), e.code) from e
+
+    def _preview(self):
+        from .preview import PreviewDisabled
+        query = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+        after = None
+        if query.get("after"):
+            try:
+                after = int(query["after"][0])
+            except ValueError:
+                raise ApiError(400, "after must be a frame id")
+        session = (query.get("session") or [None])[0]
+        if session is not None and not re.fullmatch(r"[0-9a-f]{1,32}", session):
+            raise ApiError(400, "session must be the preview session id")
+        try:
+            body = self.server.preview.snapshot(after, session)
+        except PreviewDisabled as e:
+            raise ApiError(403, str(e), "preview_disabled") from e
+        # Camera pictures: never cached by the phone, a browser or anything in between.
+        self.send_response(200)
+        payload = json.dumps(json_safe(body), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in self._cors_headers():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(payload)
+        return _SENT
 
     def _voice(self, method, rest):
         from ..voice_assistant.assistant import Busy, Unavailable
@@ -461,7 +520,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class ApiServer:
-    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None, voice_assistant=None):
+    def __init__(self, controller, host=None, port=None, token=None, cors_origins=None, voice_assistant=None,
+                 preview=None):
         self._server = ThreadingHTTPServer(
             (bind_address(host or Config.API_HOST), Config.API_PORT if port is None else port), Handler)
         self._server.daemon_threads = True
@@ -469,6 +529,8 @@ class ApiServer:
         self._server.token = Config.API_TOKEN if token is None else token
         self._server.pairing = Pairing()
         self._server.voice_assistant = voice_assistant
+        from .preview import PreviewService
+        self._server.preview = PreviewService(controller) if preview is None else preview
         # Empty is the secure default: CORS support is a local development opt-in only.
         self._server.cors_origins = frozenset(
             Config.API_DEV_CORS_ORIGINS if cors_origins is None else cors_origins)

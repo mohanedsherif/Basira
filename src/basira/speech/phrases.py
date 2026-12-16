@@ -34,12 +34,13 @@ READING_BUSY       = ("Text reading is already in progress", "قراءة الن�
 NO_TEXT            = ("No readable text found", "لم يتم العثور على نص واضح")
 READ_FAILED        = ("I could not read the text", "لم أتمكن من قراءة النص")
 DESCRIBING         = ("Describing the scene, please wait", "جاري وصف المشهد، انتظر قليلاً")
-# Reading on the phone (BASIRA_OCR_PROVIDER=mobile). Each says what actually happened; none
-# claims text was read before the phone has returned it.
-READ_NO_PHONE      = ("Text reading needs the Basira app open on your phone",
-                      "قراءة النص تحتاج إلى فتح تطبيق بصيرة على هاتفك")
-READ_TIMEOUT       = ("The phone did not finish reading in time. Please try again",
-                      "لم ينته الهاتف من القراءة في الوقت المحدد. حاول مرة أخرى")
+# Reading through the phone (BASIRA_OCR_PROVIDER=mobile_cloud). Each says what actually happened;
+# none claims text was read before the phone has returned it.
+READ_NO_PHONE      = ("The phone is not connected. Open the Basira app on your phone",
+                      "الهاتف غير متصل. افتح تطبيق بصيرة على هاتفك")
+READ_CLOUD_OFF     = ("Cloud reading is turned off in the Basira app",
+                      "القراءة السحابية متوقفة في تطبيق بصيرة")
+READ_TIMEOUT       = ("The reading request timed out", "انتهت مهلة طلب القراءة")
 READ_CAMERA_FAILED = ("The camera could not take a picture for reading",
                       "لم تتمكن الكاميرا من التقاط صورة للقراءة")
 READ_CANCELLED     = ("Reading cancelled", "تم إلغاء القراءة")
@@ -48,8 +49,20 @@ READ_TOO_DARK      = ("The image is too dark", "الصورة مظلمة جداً
 READ_HOLD_STILL    = ("The image was blurred. Hold the glasses still and try again",
                       "كانت الصورة غير واضحة. ثبّت النظارة وحاول مرة أخرى")
 READ_PHONE_FAILED  = ("I could not read the text. Please try again", "لم أتمكن من قراءة النص. حاول مرة أخرى")
-READ_PHRASES = (READ_NO_PHONE, READ_TIMEOUT, READ_CAMERA_FAILED, READ_CANCELLED, READ_LANGUAGE,
-                READ_TOO_DARK, READ_HOLD_STILL, READ_PHONE_FAILED)
+READ_NO_INTERNET   = ("Internet connection is unavailable. Cloud reading is unavailable",
+                      "الاتصال بالإنترنت غير متاح. القراءة السحابية غير متاحة")
+READ_CLOUD_DOWN    = ("Cloud reading is unavailable right now. Please try again later",
+                      "القراءة السحابية غير متاحة الآن. حاول لاحقاً")
+READ_UNCLEAR       = ("The photographs are unclear. Please try again", "الصور غير واضحة. حاول مرة أخرى")
+READ_INCONSISTENT  = ("The photographs did not show the same text. Hold still and try again",
+                      "الصور لم تُظهر النص نفسه. ثبّت رأسك وحاول مرة أخرى")
+READ_UNCERTAIN     = ("Some text could not be read clearly", "تعذرت قراءة بعض النص بوضوح")
+READ_RATE_LIMITED  = ("Too many reading requests. Please wait a moment", "طلبات قراءة كثيرة. انتظر قليلاً")
+# Spoken in place of a word the reader marked as unreadable ("[?]").
+UNCLEAR_WORD       = ("unclear word", "كلمة غير واضحة")
+READ_PHRASES = (READ_NO_PHONE, READ_CLOUD_OFF, READ_TIMEOUT, READ_CAMERA_FAILED, READ_CANCELLED, READ_LANGUAGE,
+                READ_TOO_DARK, READ_HOLD_STILL, READ_PHONE_FAILED, READ_NO_INTERNET, READ_CLOUD_DOWN,
+                READ_UNCLEAR, READ_INCONSISTENT, READ_UNCERTAIN, READ_RATE_LIMITED)
 SOS_SENT           = ("Emergency alert sent to the server", "تم إرسال نداء الطوارئ إلى الخادم")
 SOS_QUEUED         = ("Emergency alert saved, still trying to send", "تم حفظ نداء الطوارئ، جاري المحاولة")
 SOS_FAILED         = ("Warning, emergency alert could not be sent", "تحذير، تعذر إرسال نداء الطوارئ")

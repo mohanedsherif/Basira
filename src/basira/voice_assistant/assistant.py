@@ -118,7 +118,7 @@ class VoiceAssistant:
                 # The action is already running and will still speak; only stop waiting for it.
                 self._update_locked(state="cancelled")
             session = dict(self._session)
-        if reading and self.controller.ocr_mode == "mobile":
+        if reading and self.controller.ocr_mode == "mobile_cloud":
             # A phone reading can really be stopped: its result will be refused and not spoken.
             self.controller.cancel_read()
         return session
@@ -249,9 +249,9 @@ class VoiceAssistant:
                 self._read_failure = ("read_unavailable", result.get("text") or "Text reading is unavailable.")
                 return None, notes
             return phrases.READING_BUSY[0] + ".", notes
-        wait = Config.OCR_JOB_TIMEOUT + READ_WAIT_MARGIN if mode == "mobile" else READ_WAIT
-        if mode == "mobile":
-            notes.append("The text is being read by the Basira app on your phone.")
+        wait = Config.OCR_JOB_TIMEOUT + READ_WAIT_MARGIN if mode == "mobile_cloud" else READ_WAIT
+        if mode == "mobile_cloud":
+            notes.append("Three photographs were sent through the Basira app on your phone for cloud reading.")
         if not self._wait_for(count, before, wait, cancel):
             self._read_failure = ("read_timeout", "No reading result arrived in time.")
             return None, notes

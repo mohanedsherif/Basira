@@ -122,6 +122,12 @@ else
     skip "Speaker (--no-audio)"
 fi
 
+check "Text-reading settings are valid" "$PY" -c "
+from basira.config import Config
+bad = [p for p in Config.validate() if 'OCR' in p]
+assert not bad, bad
+print('provider', Config.OCR_PROVIDER if Config.OCR_ENABLED else 'off')"
+
 if [ "$EDITION" = full ]; then
     check "OCR runtime and models present" "$PY" -c "
 import easyocr

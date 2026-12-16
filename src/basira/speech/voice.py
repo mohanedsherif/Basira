@@ -353,7 +353,7 @@ class VoiceEngine:
                     lang = "ar" if "ar-" in voice else "en"
                     gTTS(text, lang=lang).save(tmp)
                 except Exception as e2:
-                    print(f"[Voice] Cloud TTS failed ({e} / {e2}): {text[:40]}")
+                    print(f"[Voice] Cloud TTS failed ({e} / {e2})")
                     return
             if os.path.exists(tmp) and os.path.getsize(tmp) > 500:
                 os.replace(tmp, path)
@@ -478,7 +478,10 @@ class VoiceEngine:
                     path, keep = self._audio_file(item.alt_text, Config.VOICE_EN)
                 if path is None:
                     self.failed_count += 1
-                    self.last_error = f"no speech engine could say: {item.text[:40]}"
+                    # Fixed phrases are named; one-off text (a reading) never goes to the log.
+                    said = item.text[:40] if self._should_cache(item.text, item.voice) \
+                        else f"<{len(item.text)} characters>"
+                    self.last_error = f"no speech engine could say: {said}"
                     print(f"[Voice] {self.last_error}")
                     continue
                 item.audio, item.keep = path, keep

@@ -4,10 +4,33 @@ camera/frames.py — The latest-frame slot every camera adapter publishes into.
 Size-one by design: stale frames are dropped, never queued, so a slow detector always
 sees the newest frame. Consumers (detector, display, enrolment) only use this interface,
 which is what keeps camera-specific code out of the rest of Basira.
+
+Ownership contract (what lets the detector and the live preview share a frame without copying):
+a published frame is never written again by anyone. _publish enforces it rather than trusting
+each adapter:
+- the array must own its memory (directly or through a chain of numpy views onto an array that
+  does). A frame that is a view onto memory someone else manages (a mapped camera buffer, a
+  bytes object) is copied once, here, and counted in ownership_copies. The adapters in this
+  repository all hand over fresh arrays: Picamera2 CompletedRequest.make_array returns np.copy
+  of the mapped buffer (picamera2 0.3.x), cv2 read/imread/imdecode allocate a new array per call,
+  the synthetic source allocates one per frame;
+- the array is then made read-only, so a consumer that tries to draw on it raises at once instead
+  of silently changing what the detector or the preview reads. get_frame() and get_latest()
+  (copy=True) still return writable copies.
 """
 
 import threading
 import time
+
+import numpy as np
+
+
+def owns_memory(array):
+    """True when `array`'s pixels live in memory numpy allocated (directly or via views)."""
+    root = array
+    while isinstance(root.base, np.ndarray):
+        root = root.base
+    return root.base is None and root.flags.owndata
 
 
 class CameraUnavailable(RuntimeError):
@@ -25,6 +48,7 @@ class FrameBuffer:
         # Genuine capture problems, as opposed to frames the detector skips on purpose:
         self.capture_failures  = 0     # reads that produced no usable frame (timeout, bad data)
         self.camera_reconnects = 0     # times the device or stream had to be reopened
+        self.ownership_copies  = 0     # frames copied because they did not own their memory
 
     def _record_capture_failure(self):
         with self.lock:
@@ -39,6 +63,11 @@ class FrameBuffer:
             return {"capture_failures": self.capture_failures, "camera_reconnects": self.camera_reconnects}
 
     def _publish(self, frame):
+        if not owns_memory(frame):
+            frame = np.array(frame, copy=True)
+            with self.lock:
+                self.ownership_copies += 1
+        frame.flags.writeable = False      # see the ownership contract at the top
         with self.lock:
             self.latest_frame = frame
             self._frame_id += 1

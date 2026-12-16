@@ -4,11 +4,12 @@ perception/ocr_jobs.py — Text-reading jobs handed from the glasses to the pair
     request -> capturing -> pending -> claimed -> processing -> completed | no_text | failed
                                                                (or cancelled / expired at any point)
 
-One job at a time. The glasses capture a fresh still and publish the job; a phone worker claims
-it (getting a random claim token), downloads the JPEG with that token, reads it on the phone and
-posts the result with the same token. Every rule here exists for a failure seen or expected:
+One job at a time. The glasses capture fresh stills (three by default, BASIRA_OCR_CAPTURE_COUNT)
+and publish the job; a phone worker claims it (getting a random claim token), downloads the JPEGs
+with that token, has them read (the BASIRA cloud OCR backend) and posts the result with the same
+token. Every rule here exists for a failure seen or expected:
 
-* The image lives in memory only, never on the SD card, and is dropped the moment the job ends
+* The images live in memory only, never on the SD card, and are dropped the moment the job ends
   (or the process restarts). Nothing is retained by default.
 * A claim lapses after claim_seconds (the phone was locked, left the Wi-Fi...). The job goes back
   to pending for another attempt, up to max_attempts, then fails with "worker_timeout".
@@ -42,6 +43,11 @@ TERMINAL = (COMPLETED, NO_TEXT, FAILED, CANCELLED, EXPIRED)
 
 JOB_ID = re.compile(r"^[a-f0-9]{16}$")
 CODE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+MAX_IMAGES = 5
+# What a reader may report. partial, unreadable and inconsistent_images come from the cloud model:
+# partial ends as completed with uncertain=True; the other two end as failed with that code.
+RESULT_STATUSES = (COMPLETED, "partial", NO_TEXT, "unreadable", "inconsistent_images", FAILED)
+PHONE_TIMINGS = ("download", "upload", "cloud", "model")
 WORKER_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 MAX_LINES = 200
 MAX_LINE_CHARS = 1000
@@ -93,13 +99,14 @@ def clean_text(value):
 
 
 def parse_result(body):
-    """Validate a phone's result body. Returns (state, lines, provider, processing_ms, code, message).
-    Raises JobError(400) for anything malformed; never trusts a field it did not check."""
+    """Validate a phone's result body. Returns a dict: state, lines, provider, processing_ms, code,
+    message, uncertain, recognition, timings. Raises JobError(400) for anything malformed; never
+    trusts a field it did not check."""
     if not isinstance(body, dict):
         raise JobError(400, "bad_request", "result must be a JSON object")
     status = body.get("status")
-    if status not in (COMPLETED, NO_TEXT, FAILED):
-        raise JobError(400, "bad_request", "status must be completed, no_text or failed")
+    if status not in RESULT_STATUSES:
+        raise JobError(400, "bad_request", f"status must be one of {', '.join(RESULT_STATUSES)}")
     provider = body.get("provider")
     if not isinstance(provider, str) or not CODE.fullmatch(provider):
         raise JobError(400, "bad_request", "provider must be a short lowercase identifier")
@@ -107,6 +114,21 @@ def parse_result(body):
     if processing_ms is not None and (isinstance(processing_ms, bool) or not isinstance(processing_ms, (int, float))
                                       or not 0 <= processing_ms <= 600_000):
         raise JobError(400, "bad_request", "processing_ms must be a number of milliseconds")
+    uncertain = body.get("uncertain", False)
+    if not isinstance(uncertain, bool):
+        raise JobError(400, "bad_request", "uncertain must be true or false")
+    timings = {}
+    raw_timings = body.get("timings_ms") or {}
+    if not isinstance(raw_timings, dict):
+        raise JobError(400, "bad_request", "timings_ms must be an object")
+    for key, value in raw_timings.items():
+        if key not in PHONE_TIMINGS:
+            continue                                     # unknown measures are ignored, not stored
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 600_000:
+            raise JobError(400, "bad_request", "timings_ms values must be milliseconds")
+        timings[key] = int(value)
     raw_lines = body.get("lines", [])
     if not isinstance(raw_lines, list) or len(raw_lines) > MAX_LINES:
         raise JobError(400, "bad_request", f"lines must be a list of at most {MAX_LINES}")
@@ -123,26 +145,36 @@ def parse_result(body):
             continue
         total += len(text)
         if total > MAX_TEXT_CHARS:
+            uncertain = True                             # cut short: the user is told
             break
         # The phone's language label is a hint; the script of the text decides what voice reads it.
         lines.append({"text": text, "language": script_language(text),
                       "confidence": None if confidence is None else round(float(confidence), 3)})
+    recognition = status
     code = message = None
     if status == FAILED:
         code = body.get("error_code")
         if not isinstance(code, str) or not CODE.fullmatch(code):
             raise JobError(400, "bad_request", "a failed result needs an error_code")
         message = clean_text(body.get("error") or "")[:200] or None
-        lines = []
-    elif status == COMPLETED and not lines:
-        status = NO_TEXT           # "completed" with nothing readable is the truth stated plainly
+        lines, recognition = [], None
+    elif status in ("unreadable", "inconsistent_images"):
+        # Not a fault of the system, but nothing to speak: the reason is the code.
+        status, code, lines, uncertain = FAILED, status, [], True
+    elif status in (COMPLETED, "partial"):
+        if status == "partial":
+            uncertain = True
+        status = COMPLETED if lines else NO_TEXT       # "completed" with nothing readable is stated plainly
     elif status == NO_TEXT:
         lines = []
-    return status, lines, provider, None if processing_ms is None else int(processing_ms), code, message
+    return {"state": status, "lines": lines, "provider": provider,
+            "processing_ms": None if processing_ms is None else int(processing_ms), "code": code,
+            "message": message, "uncertain": bool(uncertain and lines), "recognition": recognition,
+            "timings": timings}
 
 
 class OcrJobManager:
-    def __init__(self, timeout=25.0, claim_seconds=15.0, max_attempts=2, worker_stale_seconds=20.0,
+    def __init__(self, timeout=45.0, claim_seconds=40.0, max_attempts=2, worker_stale_seconds=20.0,
                  max_image_bytes=3 * 1024 * 1024, max_per_minute=6, on_finished=None, clock=time.monotonic,
                  wall_clock=time.time):
         self.timeout = float(timeout)
@@ -201,10 +233,12 @@ class OcrJobManager:
             "expires_in": round(max(0.0, job["deadline"] - now), 1) if job["state"] in ACTIVE else 0.0,
             "attempts": job["attempts"], "max_attempts": self.max_attempts,
             "language_hint": job["language_hint"], "cloud_allowed": job["cloud_allowed"],
-            "image": ({"bytes": len(job["image"]), "width": job["capture"].get("width"),
-                       "height": job["capture"].get("height"), "content_type": "image/jpeg"}
-                      if job["image"] is not None else None),
+            # "image" is the first photograph (older apps); "images" lists them all.
+            "image": self._image_meta(job["images"][0]) if job["images"] else None,
+            "images": [self._image_meta(i) for i in job["images"]],
+            "image_count": job["image_count"],
             "lines": list(job["lines"]), "text": "\n".join(l["text"] for l in job["lines"]),
+            "uncertain": job["uncertain"], "recognition": job["recognition"],
             "error_code": job["error_code"], "error": job["error"],
             "timings_ms": dict(job["timings"]),
             "quality": job["quality"],
@@ -213,6 +247,12 @@ class OcrJobManager:
         if not for_worker:
             out["capture"] = {k: v for k, v in job["capture"].items() if k not in ("width", "height")}
         return out
+
+    @staticmethod
+    def _image_meta(entry):
+        return {"index": entry["index"], "bytes": len(entry["jpeg"]), "width": entry["width"],
+                "height": entry["height"], "captured_at": entry["captured_at"],
+                "sensor_timestamp": entry["sensor_timestamp"], "content_type": "image/jpeg"}
 
     def get(self, job_id):
         """An active job's view, or a finished job's record (text kept, image already deleted)."""
@@ -292,6 +332,16 @@ class OcrJobManager:
             return any(now - w["last_seen"] <= self.worker_stale_seconds and
                        any(p["available"] for p in w["providers"]) for w in self._workers.values())
 
+    def worker_presence(self):
+        """'ready' (a phone can read now), 'disabled' (a phone is polling but its reader is
+        switched off, e.g. cloud reading not enabled in the app) or 'none' (no phone polling)."""
+        now = self._clock()
+        with self._lock:
+            online = [w for w in self._workers.values() if now - w["last_seen"] <= self.worker_stale_seconds]
+        if any(p["available"] for w in online for p in w["providers"]):
+            return "ready"
+        return "disabled" if online else "none"
+
     def online_languages(self):
         now = self._clock()
         with self._lock:
@@ -315,8 +365,9 @@ class OcrJobManager:
         return self._running or self._reaper is None
 
     # ── Glasses side ──────────────────────────────────
-    def create(self, origin, provider, language_hint=None, cloud_allowed=False, context=None):
-        """New job in 'capturing'. Raises Busy (one at a time) or RateLimited."""
+    def create(self, origin, provider, language_hint=None, cloud_allowed=False, context=None, timeout=None):
+        """New job in 'capturing'. Raises Busy (one at a time) or RateLimited. timeout overrides
+        the deadline (EasyOCR on the Pi runs far longer than a phone job may)."""
         now = self._clock()
         with self._lock:
             current = self._current()
@@ -332,8 +383,10 @@ class OcrJobManager:
                 "id": job_id, "state": CAPTURING, "origin": str(origin)[:16], "provider": provider,
                 "language_hint": language_hint if language_hint in ("en", "ar") else None,
                 "cloud_allowed": bool(cloud_allowed), "context": dict(context or {}),
-                "created": now, "created_wall": self._wall(), "captured_wall": None, "deadline": now + self.timeout,
-                "image": None, "capture": {}, "quality": None,
+                "created": now, "created_wall": self._wall(), "captured_wall": None,
+                "deadline": now + (self.timeout if timeout is None else float(timeout)),
+                "images": [], "image_count": 0, "capture": {}, "quality": None,
+                "uncertain": False, "recognition": None,
                 "attempts": 0, "claim_token": None, "claim_worker": None, "claim_expires": 0.0,
                 "result_token": None, "result_digest": None, "result_worker": None,
                 "lines": [], "error_code": None, "error": None,
@@ -348,16 +401,31 @@ class OcrJobManager:
             return dict(job["context"]) if job else {}
 
     def attach_image(self, job_id, jpeg, capture=None, quality=None, capture_ms=None):
-        """The still is ready: the job becomes claimable. A job cancelled meanwhile stays ended."""
-        if not isinstance(jpeg, (bytes, bytearray)) or not jpeg.startswith(b"\xff\xd8"):
-            return self.fail(job_id, "camera_failed", "the capture is not a JPEG image")
-        if len(jpeg) > self.max_image_bytes:
-            return self.fail(job_id, "image_too_large", "the capture exceeds the image size limit")
+        """One still (the single-photograph form of attach_images)."""
+        capture = dict(capture or {})
+        return self.attach_images(job_id, [{"jpeg": jpeg, "width": capture.get("width"),
+                                            "height": capture.get("height")}], capture, quality, capture_ms)
+
+    def attach_images(self, job_id, images, capture=None, quality=None, capture_ms=None):
+        """The stills are ready: the job becomes claimable. images: [{"jpeg", "width", "height",
+        "captured_at", "sensor_timestamp"}] in capture order. A job cancelled meanwhile stays ended."""
+        if not isinstance(images, (list, tuple)) or not 1 <= len(images) <= MAX_IMAGES:
+            return self.fail(job_id, "camera_failed", "the capture produced no usable photograph")
+        entries = []
+        for index, image in enumerate(images):
+            jpeg = image.get("jpeg") if isinstance(image, dict) else None
+            if not isinstance(jpeg, (bytes, bytearray)) or not jpeg.startswith(b"\xff\xd8"):
+                return self.fail(job_id, "camera_failed", "the capture is not a JPEG image")
+            if len(jpeg) > self.max_image_bytes:
+                return self.fail(job_id, "image_too_large", "the capture exceeds the image size limit")
+            entries.append({"index": index, "jpeg": bytes(jpeg), "width": image.get("width"),
+                            "height": image.get("height"), "captured_at": image.get("captured_at"),
+                            "sensor_timestamp": image.get("sensor_timestamp")})
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None or job["state"] != CAPTURING:
-                return False          # cancelled or expired while the camera worked: drop the picture
-            job.update(image=bytes(jpeg), capture=dict(capture or {}), quality=quality,
+                return False          # cancelled or expired while the camera worked: drop the pictures
+            job.update(images=entries, image_count=len(entries), capture=dict(capture or {}), quality=quality,
                        captured_wall=self._wall(), state=PENDING)
             if capture_ms is not None:
                 job["timings"]["capture"] = int(capture_ms)
@@ -372,7 +440,7 @@ class OcrJobManager:
             if job is None or job["state"] not in (CAPTURING, PENDING):
                 return False
             job["state"] = PROCESSING
-            job["image"] = None              # the Pi reads its own frame; nothing to serve
+            job["images"] = []               # the Pi reads its own frame; nothing to serve
             return True
 
     def complete_local(self, job_id, lines, processing_ms=None):
@@ -420,19 +488,31 @@ class OcrJobManager:
         if not current or not isinstance(token, str) or not hmac.compare_digest(current.encode(), token.encode()):
             raise JobError(409, "stale_claim", "this claim is not current (expired, replaced or never issued)")
 
-    def image(self, job_id, token):
-        """The JPEG bytes, only for the current claim holder. Moves the job to processing."""
+    def _claimed_images(self, job, token):
+        if job["state"] not in (CLAIMED, PROCESSING):
+            raise JobError(409, "not_claimed", f"the job is {job['state']}")
+        self._check_claim(job, token)
+        if not job["images"]:
+            raise JobError(410, "finished", "the images were deleted")
+        return job["images"]
+
+    def images(self, job_id, token):
+        """The photographs' descriptions (no bytes), only for the current claim holder."""
         with self._lock:
             job = self._find(job_id)
-            if job["state"] not in (CLAIMED, PROCESSING):
-                raise JobError(409, "not_claimed", f"the job is {job['state']}")
-            self._check_claim(job, token)
-            if job["image"] is None:
-                raise JobError(410, "finished", "the image was deleted")
+            return [self._image_meta(i) for i in self._claimed_images(job, token)]
+
+    def image(self, job_id, token, index=0):
+        """One photograph's JPEG bytes, only for the current claim holder. Moves the job to processing."""
+        with self._lock:
+            job = self._find(job_id)
+            images = self._claimed_images(job, token)
+            if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(images):
+                raise JobError(404, "not_found", "no such image")
             if job["state"] == CLAIMED:
                 job["state"] = PROCESSING
                 job["download_started"] = self._clock()
-            return job["image"]
+            return images[index]["jpeg"]
 
     def submit(self, job_id, token, body):
         """Accept a result once. Returns (view, duplicate)."""
@@ -465,13 +545,16 @@ class OcrJobManager:
             except JobError:
                 self.counters["rejected_results"] += 1
                 raise
-        state, lines, provider, processing_ms, code, message = parse_result(body)
+        parsed = parse_result(body)
         now = self._clock()
         with self._lock:
             started = job.get("claimed_at", now)
-        timings = {"processing": processing_ms, "phone_total": int((now - started) * 1000)}
-        ended = self._finish(job_id, state, lines=lines, code=code, message=message, provider=provider,
-                             timings=timings, allowed=(CLAIMED, PROCESSING), token=token, digest=digest)
+        timings = dict(parsed["timings"], processing=parsed["processing_ms"],
+                       phone_total=int((now - started) * 1000))
+        ended = self._finish(job_id, parsed["state"], lines=parsed["lines"], code=parsed["code"],
+                             message=parsed["message"], provider=parsed["provider"], timings=timings,
+                             allowed=(CLAIMED, PROCESSING), token=token, digest=digest,
+                             uncertain=parsed["uncertain"], recognition=parsed["recognition"])
         if not ended:
             raise JobError(409, "stale_claim", "the job ended before the result arrived")
         return self._public(self.finished(job_id) or {}), False
@@ -482,13 +565,14 @@ class OcrJobManager:
 
     # ── Ending ────────────────────────────────────────
     def _finish(self, job_id, state, lines=(), code=None, message=None, provider=None, timings=None,
-                allowed=ACTIVE, token=None, digest=None):
+                allowed=ACTIVE, token=None, digest=None, uncertain=False, recognition=None):
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None or job["state"] not in allowed:
                 return False
             job.update(state=state, lines=list(lines), error_code=code, error=message,
-                       image=None, claim_token=None)          # the picture is gone from here on
+                       images=[], claim_token=None,           # the pictures are gone from here on
+                       uncertain=bool(uncertain), recognition=recognition)
             if provider:
                 job["provider_used"] = provider
             for key, value in (timings or {}).items():
@@ -523,9 +607,9 @@ class OcrJobManager:
                     continue
                 if now >= job["deadline"]:
                     expire.append(job["id"])
-                elif job["state"] in (CLAIMED, PROCESSING) and now >= job["claim_expires"]:
+                elif job["claim_worker"] is not None and job["state"] in (CLAIMED, PROCESSING)                         and now >= job["claim_expires"]:     # a phone's claim (local jobs have none)
                     self.counters["claim_timeouts"] += 1
-                    if job["attempts"] < self.max_attempts and job["image"] is not None:
+                    if job["attempts"] < self.max_attempts and job["images"]:
                         # Give another phone (or the same one, back on Wi-Fi) a chance.
                         job.update(state=PENDING, claim_token=None, claim_worker=None, claim_expires=0.0)
                         job["published"] = now

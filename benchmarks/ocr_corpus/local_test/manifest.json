@@ -1,0 +1,17 @@
+[
+  {"files": ["printed_en_b1_1.jpg", "printed_en_b1_2.jpg", "printed_en_b1_3.jpg"],
+   "text": "PHARMACY\nOpen 9 AM to 10 PM\nTake one tablet twice a day after meals",
+   "language": "en", "category": "printed_en"},
+  {"files": ["printed_ar_b1_1.jpg", "printed_ar_b1_2.jpg", "printed_ar_b1_3.jpg"],
+   "text": "صيدلية\nمفتوح من ٩ صباحا إلى ١٠ مساء\nتناول قرصا واحدا مرتين يوميا بعد الأكل",
+   "language": "ar", "category": "printed_ar"},
+  {"files": ["hand_en_b1_1.jpg", "hand_en_b1_2.jpg", "hand_en_b1_3.jpg"],
+   "text": "Bus stop 12\nCall Sara at 5 pm",
+   "language": "en", "category": "handwritten_en"},
+  {"files": ["hand_ar_b1_1.jpg", "hand_ar_b1_2.jpg", "hand_ar_b1_3.jpg"],
+   "text": "صباح الخير\nالغرفة ٢٠٤",
+   "language": "ar", "category": "handwritten_ar"},
+  {"files": ["no_text_b1_1.jpg", "no_text_b1_2.jpg", "no_text_b1_3.jpg"],
+   "text": "",
+   "language": null, "category": "no_text"}
+]

@@ -3,9 +3,15 @@ import { StatusBar } from 'expo-status-bar';
 import { AppState, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
+// Expo's own fetch (no extra native module, works in Expo Go): raw bytes in both directions, used
+// for the OCR photographs (glasses -> phone -> reading service).
+import { fetch as expoFetch } from 'expo/fetch';
 
 import { createCredentialStore } from './src/credentials';
 import DiagnosticsPanel from './src/DiagnosticsPanel';
+import OcrPanel from './src/OcrPanel';
+import { DEFAULT_OCR_SETTINGS, createOcrWorker } from './src/ocr';
+import { createOcrSettingsStore, sanitiseOcrSettings } from './src/ocrSettings';
 
 import {
   TERMINAL_SOS_STATES,
@@ -39,6 +45,8 @@ const LANGUAGE_NAMES = { en: 'English', ar: 'Arabic', both: 'Both' };
 const LEVEL_STYLE = { danger: 'danger', high: 'warning', medium: 'warning', low: 'safe' };
 // SecureStore on Android/iOS; memory only on web (see src/credentials.js).
 const credentials = createCredentialStore({ platform: Platform.OS, secureStore: SecureStore });
+const ocrSettingsStore = createOcrSettingsStore({ platform: Platform.OS, secureStore: SecureStore });
+const WORKER_ID = `${Platform.OS}-${Math.random().toString(36).slice(2, 10)}`;
 const WEB_SESSION_NOTE = 'In the browser the connection is kept only until this page is reloaded. '
   + 'After a reload, pair again with a new code.';
 
@@ -227,11 +235,21 @@ function Screen() {
   const [showDiagnostics, setShowDiagnostics] = useState(false);   // demo view, polls only while open
   const pendingRequest = useRef(null);
   const connectingRef = useRef(false);
+  // Cloud text reading: preferences, the reading-service token, and the worker's state.
+  const [ocrSettings, setOcrSettings] = useState(DEFAULT_OCR_SETTINGS);
+  const [cloudToken, setCloudToken] = useState('');
+  const [ocrWorker, setOcrWorker] = useState({ state: 'idle' });
+  const [appActive, setAppActive] = useState(AppState.currentState !== 'background');
+  const ocrSettingsRef = useRef(DEFAULT_OCR_SETTINGS);
+  const cloudTokenRef = useRef('');
+  const cleanOcrSettings = useMemo(() => sanitiseOcrSettings(ocrSettings), [ocrSettings]);
+  ocrSettingsRef.current = cleanOcrSettings;
+  cloudTokenRef.current = cloudToken;
 
   useEffect(() => { markTiming('first render'); }, []);
 
   const client = useMemo(
-    () => (connection ? createClient(connection) : null),
+    () => (connection ? createClient({ ...connection, binaryFetchImpl: Platform.OS === 'web' ? fetch : expoFetch }) : null),
     [connection],
   );
 
@@ -332,6 +350,52 @@ function Screen() {
       subscription.remove();
     };
   }, [client]);
+
+  useEffect(() => {
+    ocrSettingsStore.load().then(({ settings, cloudToken: token }) => {
+      setOcrSettings(settings);
+      setCloudToken(token);
+    });
+    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+
+  const changeOcrSettings = useCallback((next) => {
+    setOcrSettings(next);
+    ocrSettingsStore.save(next).catch(() => setStorageNotice('Could not save the reading settings on this device.'));
+  }, []);
+
+  const changeCloudToken = useCallback((token) => {
+    setCloudToken(token);
+    ocrSettingsStore.saveCloudToken(token).catch(() => setStorageNotice('Could not save the cloud token on this device.'));
+  }, []);
+
+  // The reading worker runs only while the app is in the foreground and connected. It is stopped
+  // in the background: a suspended JavaScript worker would only make the glasses wait. It polls
+  // even with cloud reading off, so the glasses can say why they cannot read.
+  useEffect(() => {
+    if (!client || !appActive) {
+      setOcrWorker({ state: 'idle' });
+      return undefined;
+    }
+    const worker = createOcrWorker({
+      client,
+      getSettings: () => ocrSettingsRef.current,
+      getToken: () => cloudTokenRef.current,
+      workerId: WORKER_ID,
+      platform: Platform.OS,
+      appVersion: '1.1.0',
+      cloudFetch: Platform.OS === 'web' ? fetch : expoFetch,
+      onEvent: (event) => {
+        if (['online', 'offline', 'idle'].includes(event.type)) setOcrWorker({ state: event.type });
+        else if (['claimed', 'downloading', 'sending'].includes(event.type)) {
+          setOcrWorker({ state: 'online', stage: event.type === 'claimed' ? 'downloading' : event.type, jobId: event.job?.id });
+        } else if (['submitted', 'skipped'].includes(event.type)) setOcrWorker({ state: 'online' });
+      },
+    });
+    worker.start();
+    return () => worker.stop();
+  }, [client, appActive]);
 
   // Follow an alert until its outcome is known.
   const sosId = sosEvent?.id;
@@ -472,6 +536,17 @@ function Screen() {
         </View>
 
         <VoicePanel client={client} online={online} />
+
+        <OcrPanel
+          client={client}
+          cloudToken={cloudToken}
+          onChangeCloudToken={changeCloudToken}
+          onChangeSettings={changeOcrSettings}
+          online={online}
+          settings={cleanOcrSettings}
+          uiLanguage={status?.language === 'ar' ? 'ar' : 'en'}
+          worker={ocrWorker}
+        />
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Demonstration view</Text>
