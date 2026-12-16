@@ -625,3 +625,16 @@ def test_sapi_reports_a_missing_language(tmp_path):
     if os.name != "nt":
         pytest.skip("Windows only")
     assert tts.SapiEngine().synthesize("x", "zz", tmp_path / "o.wav") is False
+
+
+def test_the_start_of_each_reading_is_recorded_and_alerts_do_not_overwrite_it(engine):
+    # Per-reading speech latency for the OCR validation (status()["last_reading_start"]).
+    engine.start()
+    assert engine.status()["last_reading_start"] is None
+    engine.read_aloud("Exit, floor two")
+    assert wait_for(lambda: engine.status()["last_reading_start"] is not None)
+    first = dict(engine.status()["last_reading_start"])
+    assert first["latency_ms"] >= 0 and first["at"] >= first["queued_at"]
+    engine.say("Chair ahead", priority="high")
+    assert wait_for(lambda: engine.spoken_count == 2)
+    assert engine.status()["last_reading_start"] == first

@@ -81,6 +81,9 @@ class VoiceEngine:
         self.last_error        = None
         self.spoken_log        = deque(maxlen=200)   # most recent sentences actually handled
         self.start_latency_ms  = deque(maxlen=200)   # say() until the audio starts
+        # The most recent text read aloud (OCR): when its audio started and how long after it was
+        # queued. Per reading, for the OCR validation (scripts/evaluation/cloud_ocr_session.py).
+        self.last_reading_start = None
         os.makedirs(Config.AUDIO_CACHE_DIR, exist_ok=True)
 
     def start(self):
@@ -156,6 +159,7 @@ class VoiceEngine:
             "failed": self.failed_count,
             "last_error": self.last_error,
             "start_latency_ms": latency_summary(self.start_latency_ms),
+            "last_reading_start": self.last_reading_start,
         }
 
     def say(self, en_text, ar_text=None, priority="medium"):
@@ -439,7 +443,11 @@ class VoiceEngine:
     def _play_item(self, item):
         with self._lock:
             self._in_queue.discard(item.text)
-        self.start_latency_ms.append((time.time() - item.queued_at) * 1000)
+        now = time.time()
+        self.start_latency_ms.append((now - item.queued_at) * 1000)
+        if item.priority == PRIORITY_ORDER["reading"]:
+            self.last_reading_start = {"at": round(now, 3), "queued_at": round(item.queued_at, 3),
+                                       "latency_ms": round((now - item.queued_at) * 1000)}
         result = self._play(item.audio, item.priority)
         if result in ("done", "interrupted"):
             self.spoken_count += 1
