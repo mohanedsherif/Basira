@@ -16,12 +16,14 @@ from ..perception.ocr_capture import assess_burst, encode_jpeg
 from ..perception.ocr_reader import OcrReader
 from ..perception.scene_describer import SceneDescriber
 from ..speech import phrases
+from ..speech.language_segments import cut_at_word, segment_by_script
 from ..services import sos as sos_states
 from .. import settings_store
 from ..settings_store import CONFIDENCE_MAX, CONFIDENCE_MIN, LANGUAGES  # noqa: F401 (re-exported)
 
 PI_OCR_DEADLINE = 180.0      # seconds; EasyOCR on the Pi, measured up to 49 s plus model load
 MOBILE_MODES = ("mobile_cloud", "mobile")      # "mobile" is the old name of mobile_cloud
+
 ARABIC_SCRIPT = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 
 
@@ -164,6 +166,7 @@ class Controller:
                     self._say(phrases.NO_TEXT, "medium", english)
                     self._record_result("read", phrases.NO_TEXT[0], True, job_id)
                     return
+                skipped = []
                 if english:
                     skipped = [l for l in lines if l.language == "ar" or ARABIC_SCRIPT.search(l.text)]
                     lines = [l for l in lines if l not in skipped]
@@ -171,9 +174,9 @@ class Controller:
                         self._say(phrases.TEXT_NOT_ENGLISH, "medium", True)
                         self._record_result("read", phrases.TEXT_NOT_ENGLISH[0], True, job_id)
                         return
-                print(f"[OCR] Read {len(lines)} line(s)")
-                for line in lines:
-                    self.voice.read_aloud(line.text, "en" if english else line.language)
+                print(f"[OCR] Read {len(lines)} line(s)" + (f", skipped {len(skipped)} non-English" if skipped else ""))
+                self._read_lines([line.text for line in lines], "en" if english else None, english,
+                                 skipped_other=bool(skipped))
                 self._record_result("read", "\n".join(line.text for line in lines), True, job_id)
             except Exception as exc:
                 print(f"[OCR] Failed: {exc}")
@@ -270,13 +273,7 @@ class Controller:
         lines = job.get("lines") or []
         if job.get("state") != J.COMPLETED or not lines:
             return False
-        budget = Config.OCR_MAX_SPOKEN_CHARS
-        for line in lines:
-            if budget <= 0:
-                break
-            text = line["text"][:budget]
-            budget -= len(text)
-            self.voice.read_aloud(self._speakable(text, line["language"]), line["language"])
+        self._read_lines([line["text"] for line in lines])
         return True
 
     def cancel_read(self):
@@ -305,6 +302,38 @@ class Controller:
         return text.replace(cls.UNREADABLE_MARK, f", {word},")
     HINT_PHRASES = {"too_dark": phrases.READ_TOO_DARK, "blurred": phrases.READ_HOLD_STILL}
 
+    def _read_lines(self, texts, force_language=None, english=False, skipped_other=False):
+        """Speak recognised lines in reading order. Each line is split by script and every span
+        goes to the Piper voice of its language; `force_language` skips the split (English-only
+        mode of the legacy readers). At most OCR_MAX_SPOKEN_CHARS are spoken, cut at a word
+        boundary, and a cut is announced after the text instead of stopping mid-word in silence.
+        `skipped_other`: the English-only filter removed some lines; that is announced too, so
+        no recognised text is ever left out without the listener being told."""
+        fallback = "en" if english or Config.LANGUAGE != "ar" else "ar"
+        budget = Config.OCR_MAX_SPOKEN_CHARS
+        cut = False
+        for index, text in enumerate(texts):
+            if budget <= 0:
+                cut = True
+                break
+            text, cut = cut_at_word(text, budget, allow_partial_word=index == 0)
+            budget -= len(text)
+            if not text:
+                break
+            spans = [(text, force_language)] if force_language else segment_by_script(text, fallback)
+            for span, language in spans:
+                self.voice.read_aloud(self._speakable(span, language), language)
+            if cut:
+                break
+        if cut:
+            # Queued as reading, so it is heard after the text, not before it.
+            notice = phrases.READ_TRUNCATED[0] if fallback == "en" else phrases.READ_TRUNCATED[1]
+            self.voice.read_aloud(notice, fallback)
+        if skipped_other:
+            notice = phrases.READ_SKIPPED_OTHER[0] if fallback == "en" else phrases.READ_SKIPPED_OTHER[1]
+            self.voice.read_aloud(notice, fallback)
+        return cut
+
     def _on_ocr_finished(self, job):
         """Runs once per job (OcrJobManager guarantees it), on whichever thread ended the job.
         Only non-blocking voice calls here. The recognised text is only ever spoken and shown."""
@@ -321,20 +350,19 @@ class Controller:
             # The cloud reader reads Arabic and English: each line is spoken by the Piper voice of
             # its own script, whatever language the request came in (english only picks the
             # language of the status phrases). The legacy phone reader keeps its English filter.
+            skipped = 0
             if english and not cloud:
-                lines = [l for l in lines if l["language"] != "ar" and not ARABIC_SCRIPT.search(l["text"])]
+                kept = [l for l in lines if l["language"] != "ar" and not ARABIC_SCRIPT.search(l["text"])]
+                skipped, lines = len(lines) - len(kept), kept
                 if not lines:
                     self._say(phrases.TEXT_NOT_ENGLISH, "medium", True)
                     self._record_result("read", phrases.TEXT_NOT_ENGLISH[0], True, job_id)
                     return
-            budget = Config.OCR_MAX_SPOKEN_CHARS
-            for line in lines:
-                if budget <= 0:
-                    break
-                text = line["text"][:budget]
-                budget -= len(text)
-                language = line["language"] if cloud or not english else "en"
-                self.voice.read_aloud(self._speakable(text, language), language)
+            # Every line is cut into Arabic and English spans, each read by its own Piper voice
+            # (speech/language_segments.py). The legacy phone reader in English mode keeps
+            # its English-only filter above and is read in English.
+            self._read_lines([l["text"] for l in lines], None if cloud or not english else "en", english,
+                             skipped_other=skipped > 0)
             if job.get("uncertain"):
                 self._say(phrases.READ_UNCERTAIN, "medium", english)
             self._record_result("read", "\n".join(l["text"] for l in lines), True, job_id)

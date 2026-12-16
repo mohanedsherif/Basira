@@ -602,8 +602,52 @@ def test_spoken_text_is_capped(mobile, monkeypatch):
     http.post(f"{base}/ocr/request", json={})
     lines = [{"text": f"Line number {i} of a long page"} for i in range(10)]
     phone_reads(base, http, {"status": "completed", "provider": "p", "lines": lines})
-    assert sum(len(t) for t, _ in controller.voice.read) <= 30
+    from basira.speech import phrases
+    notice = phrases.READ_TRUNCATED[0]
+    text = [t for t, _ in controller.voice.read if t != notice]
+    assert sum(len(t) for t in text) <= 30
+    assert text == ["Line number 0 of a long page"], "cut at a line/word boundary, no fragment"
+    assert controller.voice.read[-1] == (notice, "en"), "the cut is said, after the text"
     assert controller.last_result["text"].count("\n") == 9          # the app still shows everything
+
+
+def test_cloud_reading_in_english_mode_still_reads_both_languages(mobile):
+    """The cloud path never filters by language: each span goes to its own voice."""
+    base, http, controller = mobile
+    register(base, http)
+    http.post(f"{base}/ocr/request", json={"english": True})
+    phone_reads(base, http, {"status": "completed", "provider": "p",
+                             "lines": [{"text": "Exit"}, {"text": "مخرج الطوارئ"}]})
+    assert controller.voice.read == [("Exit", "en"), ("مخرج الطوارئ", "ar")]
+
+
+def test_local_english_mode_announces_the_lines_it_left_out(monkeypatch):
+    """No recognised text is dropped without the listener being told (Phase 2 review)."""
+    monkeypatch.setattr(Config, "OCR_ENABLED", True)
+    monkeypatch.setattr(Config, "OCR_PROVIDER", "pi_easyocr")
+
+    class Line:
+        def __init__(self, text, language):
+            self.text, self.language = text, language
+
+    class LocalOcr:
+        def read(self, image):
+            return [Line("EXIT", "en"), Line("مخرج", "ar")]
+
+    controller = Controller(StubCamera(), StubDetector(), RecordingVoice(), None, ocr_reader=LocalOcr())
+    try:
+        assert controller.request_read(english=True) is True
+        assert until(lambda: len(controller.voice.read) == 2)
+        assert controller.voice.read == [("EXIT", "en"), (phrases.READ_SKIPPED_OTHER[0], "en")]
+    finally:
+        controller.close()
+
+
+def test_read_lines_announces_skipped_text_after_the_text(mobile):
+    _, _, controller = mobile
+    controller._read_lines(["Exit"], "en", english=True, skipped_other=True)
+    from basira.speech import phrases
+    assert controller.voice.read == [("Exit", "en"), (phrases.READ_SKIPPED_OTHER[0], "en")]
 
 
 def test_recognised_text_never_triggers_sos_or_settings(mobile):

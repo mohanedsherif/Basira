@@ -638,6 +638,9 @@ class Config:
             problems.append("BASIRA_OCR_MAX_IMAGE_BYTES must be 100000..16777216")
         if not 1 <= cls.OCR_CAPTURE_COUNT <= 5:
             problems.append("BASIRA_OCR_CAPTURE_COUNT must be 1..5")
+        elif cls.OCR_PROVIDER in ("mobile_cloud", "mobile") and cls.OCR_CAPTURE_COUNT > 3:
+            # The cloud backend accepts at most 3 images (OCR_MAX_IMAGES): more fails every reading.
+            problems.append("BASIRA_OCR_CAPTURE_COUNT must be 1..3 with BASIRA_OCR_PROVIDER=mobile_cloud")
         if not 0 <= cls.OCR_CAPTURE_INTERVAL_MS <= 1000:
             problems.append("BASIRA_OCR_CAPTURE_INTERVAL_MS must be 0..1000")
         elif (cls.OCR_CAPTURE_COUNT - 1) * cls.OCR_CAPTURE_INTERVAL_MS > 2000:

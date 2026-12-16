@@ -299,7 +299,8 @@ def test_arabic_english_and_mixed_lines_get_the_right_voice(cloud):
     base, http, controller = cloud
     http.post(f"{base}/ocr/request", json={"english": True})          # as the voice assistant asks
     read_all(base, http, cloud_result((("صيدلية النور", "ar"), ("Pharmacy", "en"), ("مخرج Exit", "ar"))))
-    assert controller.voice.read == [("صيدلية النور", "ar"), ("Pharmacy", "en"), ("مخرج Exit", "en")]
+    # Regression GAP-OCR-01: the mixed line used to go whole to the English voice.
+    assert controller.voice.read == [("صيدلية النور", "ar"), ("Pharmacy", "en"), ("مخرج", "ar"), ("Exit", "en")]
 
 
 def test_hostile_text_is_cleaned_and_never_obeyed(cloud):

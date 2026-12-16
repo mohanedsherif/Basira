@@ -208,7 +208,9 @@ class VoiceEngine:
     def _enqueue(self, item):
         """Queue an item unless the same text is already on its way. Returns True if queued."""
         with self._lock:
-            if item.text in self._in_queue:
+            # Alerts are de-duplicated; read text is not: a sign may repeat a line ("EXIT ... EXIT"),
+            # and every line the reader found is spoken (audit GAP-OCR-08).
+            if item.text in self._in_queue and not item.persist:
                 return False
             self._in_queue.add(item.text)
             self._queue.put((item.priority, next(self._seq), item))

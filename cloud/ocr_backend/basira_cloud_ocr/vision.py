@@ -60,6 +60,7 @@ Return only the required structured recognition response.
 
 Response conventions:
 - Put each visible line of text, in reading order, as one item of "lines".
+- Text may be printed or handwritten, in Arabic, English or both. Read handwriting the same way: transcribe only the letters and digits you can actually see, never a guess of what the writer probably meant.
 - Write {UNREADABLE_MARK} in place of each word that cannot be read reliably, and set "uncertain" to true.
 - status "completed": all visible text was read. "partial": some text was read but part of it could not be read reliably. "no_text": no text is visible. "unreadable": text is visible but none of it can be read reliably. "inconsistent_images": the photographs show different targets.
 - For no_text, unreadable and inconsistent_images, "lines" is empty.

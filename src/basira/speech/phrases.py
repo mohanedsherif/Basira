@@ -60,9 +60,16 @@ READ_UNCERTAIN     = ("Some text could not be read clearly", "تعذرت قرا�
 READ_RATE_LIMITED  = ("Too many reading requests. Please wait a moment", "طلبات قراءة كثيرة. انتظر قليلاً")
 # Spoken in place of a word the reader marked as unreadable ("[?]").
 UNCLEAR_WORD       = ("unclear word", "كلمة غير واضحة")
+# Said after the text when it was longer than BASIRA_OCR_MAX_SPOKEN_CHARS.
+READ_TRUNCATED     = ("The text continues. The full text is shown in the Basira app",
+                      "النص أطول من ذلك. النص الكامل معروض في تطبيق بصيرة")
+# Said after the text when "read English" left out lines in another language.
+READ_SKIPPED_OTHER = ("Some text that is not in English was not read. It is shown in the Basira app",
+                      "لم تتم قراءة نص ليس بالإنجليزية. النص معروض في تطبيق بصيرة")
 READ_PHRASES = (READ_NO_PHONE, READ_CLOUD_OFF, READ_TIMEOUT, READ_CAMERA_FAILED, READ_CANCELLED, READ_LANGUAGE,
                 READ_TOO_DARK, READ_HOLD_STILL, READ_PHONE_FAILED, READ_NO_INTERNET, READ_CLOUD_DOWN,
-                READ_UNCLEAR, READ_INCONSISTENT, READ_UNCERTAIN, READ_RATE_LIMITED)
+                READ_UNCLEAR, READ_INCONSISTENT, READ_UNCERTAIN, READ_RATE_LIMITED, READ_TRUNCATED,
+                READ_SKIPPED_OTHER)
 SOS_SENT           = ("Emergency alert sent to the server", "تم إرسال نداء الطوارئ إلى الخادم")
 SOS_QUEUED         = ("Emergency alert saved, still trying to send", "تم حفظ نداء الطوارئ، جاري المحاولة")
 SOS_FAILED         = ("Warning, emergency alert could not be sent", "تحذير، تعذر إرسال نداء الطوارئ")
