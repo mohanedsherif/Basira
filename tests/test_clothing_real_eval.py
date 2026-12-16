@@ -57,3 +57,22 @@ def test_end_to_end_on_a_plain_image(tmp_path):
     out = E.main(["--images", str(tmp_path), "--labels", str(tmp_path / "labels.csv"), "--min-class-claims", "1"])
     assert out["methods"]["lab"]["people"] == 1
     assert out["methods"]["hsv"]["ms_per_person_median"] is not None
+
+
+# ── labelling workflow (prepare_clothing_labels.py) ──────────────────────
+
+def test_prefill_adds_person_boxes_only_and_keeps_existing_labels(tmp_path):
+    import prepare_clothing_labels as P
+    images = tmp_path / "images"
+    images.mkdir()
+    for name in ("S1__clip__1.0.jpg", "S1__clip__2.0.jpg"):
+        cv2.imwrite(str(images / name), np.zeros((48, 64, 3), np.uint8))
+    out = tmp_path / "labels.csv"
+    out.write_text("image,session,x1,y1,x2,y2,upper,lower,others\nS1__clip__1.0.jpg,S1,1,2,3,4,blue,black,\n",
+                   encoding="utf-8")
+    fake = lambda path: [("person", (10.4, 5, 40, 47)), ("chair", (0, 0, 8, 8))]  # noqa: E731
+    rows = P.main(["--images", str(images), "--out", str(out)], detect=fake)
+    assert len(rows) == 1 and rows[0]["session"] == "S1" and rows[0]["others"] == "0 0 8 8"
+    assert rows[0]["upper"] == "" and rows[0]["x1"] == 10
+    labels = E.read_labels(out)                         # still a valid labels file
+    assert labels[0]["upper"] == "blue" and len(labels) == 2
