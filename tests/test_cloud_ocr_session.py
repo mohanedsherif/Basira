@@ -11,6 +11,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "evaluation"))
 import cloud_ocr_session as S  # noqa: E402
 
+if not S.MANIFEST.exists():   # the Pi release ships without the printed corpus; the session runs on the PC
+    pytest.skip("OCR corpus not present", allow_module_level=True)
 REFERENCE = json.loads(S.MANIFEST.read_text(encoding="utf-8"))
 EN = next(e["text"] for e in REFERENCE if e["category"] == "printed_en")
 
