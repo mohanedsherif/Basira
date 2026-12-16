@@ -1,0 +1,484 @@
+{
+  "seed": 2,
+  "kind": "SYNTHETIC images, see the script docstring",
+  "methods": {
+    "hsv": {
+      "plain_regions": 3520,
+      "claim_rate": 0.689,
+      "precision": 0.578,
+      "correct_of_all": 0.399,
+      "wrong_of_all": 0.291,
+      "per_colour": {
+        "red": {
+          "samples": 327,
+          "recall": 0.703,
+          "precision": 0.788,
+          "abstained": 0.211
+        },
+        "orange": {
+          "samples": 314,
+          "recall": 0.309,
+          "precision": 0.664,
+          "abstained": 0.436
+        },
+        "yellow": {
+          "samples": 307,
+          "recall": 0.274,
+          "precision": 1.0,
+          "abstained": 0.43
+        },
+        "green": {
+          "samples": 308,
+          "recall": 0.591,
+          "precision": 0.827,
+          "abstained": 0.221
+        },
+        "blue": {
+          "samples": 331,
+          "recall": 0.68,
+          "precision": 0.491,
+          "abstained": 0.233
+        },
+        "purple": {
+          "samples": 333,
+          "recall": 0.336,
+          "precision": 0.629,
+          "abstained": 0.294
+        },
+        "pink": {
+          "samples": 307,
+          "recall": 0.179,
+          "precision": 0.753,
+          "abstained": 0.283
+        },
+        "brown": {
+          "samples": 324,
+          "recall": 0.228,
+          "precision": 0.305,
+          "abstained": 0.457
+        },
+        "black": {
+          "samples": 322,
+          "recall": 0.835,
+          "precision": 0.465,
+          "abstained": 0.165
+        },
+        "white": {
+          "samples": 329,
+          "recall": 0.061,
+          "precision": 1.0,
+          "abstained": 0.365
+        },
+        "gray": {
+          "samples": 318,
+          "recall": 0.173,
+          "precision": 0.41,
+          "abstained": 0.327
+        }
+      },
+      "by_condition": {
+        "background=beige_wall": {
+          "precision": 0.532,
+          "claim_rate": 0.78
+        },
+        "background=blue_door": {
+          "precision": 0.575,
+          "claim_rate": 0.705
+        },
+        "background=gray_wall": {
+          "precision": 0.561,
+          "claim_rate": 0.76
+        },
+        "background=green_hedge": {
+          "precision": 0.697,
+          "claim_rate": 0.436
+        },
+        "background=red_wall": {
+          "precision": 0.578,
+          "claim_rate": 0.767
+        },
+        "exposure=dim": {
+          "precision": 0.356,
+          "claim_rate": 0.54
+        },
+        "exposure=normal": {
+          "precision": 0.721,
+          "claim_rate": 0.839
+        },
+        "illuminant=cool_led": {
+          "precision": 0.552,
+          "claim_rate": 0.741
+        },
+        "illuminant=neutral": {
+          "precision": 0.691,
+          "claim_rate": 0.718
+        },
+        "illuminant=shade": {
+          "precision": 0.509,
+          "claim_rate": 0.694
+        },
+        "illuminant=warm_indoor": {
+          "precision": 0.555,
+          "claim_rate": 0.605
+        },
+        "pose=frontal": {
+          "precision": 0.579,
+          "claim_rate": 0.704
+        },
+        "pose=sideways": {
+          "precision": 0.577,
+          "claim_rate": 0.675
+        },
+        "shadow=none": {
+          "precision": 0.646,
+          "claim_rate": 0.696
+        },
+        "shadow=side_shadow": {
+          "precision": 0.509,
+          "claim_rate": 0.683
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "brown",
+          "said": "black",
+          "count": 100
+        },
+        {
+          "true": "white",
+          "said": "blue",
+          "count": 92
+        },
+        {
+          "true": "orange",
+          "said": "brown",
+          "count": 80
+        },
+        {
+          "true": "gray",
+          "said": "blue",
+          "count": 72
+        },
+        {
+          "true": "white",
+          "said": "gray",
+          "count": 69
+        },
+        {
+          "true": "purple",
+          "said": "blue",
+          "count": 69
+        },
+        {
+          "true": "pink",
+          "said": "purple",
+          "count": 66
+        },
+        {
+          "true": "pink",
+          "said": "red",
+          "count": 62
+        },
+        {
+          "true": "gray",
+          "said": "black",
+          "count": 62
+        },
+        {
+          "true": "green",
+          "said": "black",
+          "count": 49
+        },
+        {
+          "true": "yellow",
+          "said": "brown",
+          "count": 43
+        },
+        {
+          "true": "purple",
+          "said": "black",
+          "count": 36
+        }
+      ],
+      "patterned_false_claim_rate": 0.312,
+      "two_people": {
+        "regions": 108,
+        "own_colour": 55,
+        "wrong_person_colour": 4,
+        "other_wrong": 33
+      },
+      "ms_per_person": {
+        "median": 0.621,
+        "p95": 0.956
+      }
+    },
+    "lab": {
+      "plain_regions": 3520,
+      "claim_rate": 0.672,
+      "precision": 0.623,
+      "correct_of_all": 0.418,
+      "wrong_of_all": 0.253,
+      "per_colour": {
+        "red": {
+          "samples": 327,
+          "recall": 0.55,
+          "precision": 0.887,
+          "abstained": 0.3
+        },
+        "orange": {
+          "samples": 314,
+          "recall": 0.283,
+          "precision": 0.873,
+          "abstained": 0.452
+        },
+        "yellow": {
+          "samples": 307,
+          "recall": 0.466,
+          "precision": 0.947,
+          "abstained": 0.322
+        },
+        "green": {
+          "samples": 308,
+          "recall": 0.734,
+          "precision": 0.804,
+          "abstained": 0.244
+        },
+        "blue": {
+          "samples": 331,
+          "recall": 0.52,
+          "precision": 0.483,
+          "abstained": 0.275
+        },
+        "purple": {
+          "samples": 333,
+          "recall": 0.288,
+          "precision": 0.814,
+          "abstained": 0.291
+        },
+        "pink": {
+          "samples": 307,
+          "recall": 0.339,
+          "precision": 0.794,
+          "abstained": 0.345
+        },
+        "brown": {
+          "samples": 324,
+          "recall": 0.272,
+          "precision": 0.311,
+          "abstained": 0.556
+        },
+        "black": {
+          "samples": 322,
+          "recall": 0.795,
+          "precision": 0.507,
+          "abstained": 0.183
+        },
+        "white": {
+          "samples": 329,
+          "recall": 0.128,
+          "precision": 0.977,
+          "abstained": 0.313
+        },
+        "gray": {
+          "samples": 318,
+          "recall": 0.242,
+          "precision": 0.401,
+          "abstained": 0.33
+        }
+      },
+      "by_condition": {
+        "background=beige_wall": {
+          "precision": 0.587,
+          "claim_rate": 0.794
+        },
+        "background=blue_door": {
+          "precision": 0.635,
+          "claim_rate": 0.658
+        },
+        "background=gray_wall": {
+          "precision": 0.666,
+          "claim_rate": 0.732
+        },
+        "background=green_hedge": {
+          "precision": 0.707,
+          "claim_rate": 0.432
+        },
+        "background=red_wall": {
+          "precision": 0.559,
+          "claim_rate": 0.744
+        },
+        "exposure=dim": {
+          "precision": 0.386,
+          "claim_rate": 0.495
+        },
+        "exposure=normal": {
+          "precision": 0.761,
+          "claim_rate": 0.848
+        },
+        "illuminant=cool_led": {
+          "precision": 0.629,
+          "claim_rate": 0.714
+        },
+        "illuminant=neutral": {
+          "precision": 0.712,
+          "claim_rate": 0.683
+        },
+        "illuminant=shade": {
+          "precision": 0.594,
+          "claim_rate": 0.685
+        },
+        "illuminant=warm_indoor": {
+          "precision": 0.548,
+          "claim_rate": 0.606
+        },
+        "pose=frontal": {
+          "precision": 0.626,
+          "claim_rate": 0.676
+        },
+        "pose=sideways": {
+          "precision": 0.62,
+          "claim_rate": 0.668
+        },
+        "shadow=none": {
+          "precision": 0.663,
+          "claim_rate": 0.714
+        },
+        "shadow=side_shadow": {
+          "precision": 0.578,
+          "claim_rate": 0.63
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "white",
+          "said": "gray",
+          "count": 107
+        },
+        {
+          "true": "orange",
+          "said": "brown",
+          "count": 77
+        },
+        {
+          "true": "purple",
+          "said": "blue",
+          "count": 68
+        },
+        {
+          "true": "gray",
+          "said": "black",
+          "count": 59
+        },
+        {
+          "true": "gray",
+          "said": "blue",
+          "count": 51
+        },
+        {
+          "true": "brown",
+          "said": "black",
+          "count": 49
+        },
+        {
+          "true": "blue",
+          "said": "black",
+          "count": 48
+        },
+        {
+          "true": "white",
+          "said": "blue",
+          "count": 45
+        },
+        {
+          "true": "purple",
+          "said": "black",
+          "count": 44
+        },
+        {
+          "true": "red",
+          "said": "black",
+          "count": 36
+        },
+        {
+          "true": "yellow",
+          "said": "brown",
+          "count": 34
+        },
+        {
+          "true": "pink",
+          "said": "brown",
+          "count": 29
+        }
+      ],
+      "patterned_false_claim_rate": 0.275,
+      "two_people": {
+        "regions": 108,
+        "own_colour": 58,
+        "wrong_person_colour": 2,
+        "other_wrong": 26
+      },
+      "ms_per_person": {
+        "median": 2.639,
+        "p95": 4.17
+      }
+    }
+  },
+  "min_share_sweep": {
+    "0.55": {
+      "hsv": {
+        "precision": 0.578,
+        "claim_rate": 0.689,
+        "wrong_of_all": 0.291,
+        "patterned_false_claim_rate": 0.312
+      },
+      "lab": {
+        "precision": 0.623,
+        "claim_rate": 0.672,
+        "wrong_of_all": 0.253,
+        "patterned_false_claim_rate": 0.275
+      }
+    },
+    "0.65": {
+      "hsv": {
+        "precision": 0.587,
+        "claim_rate": 0.651,
+        "wrong_of_all": 0.269,
+        "patterned_false_claim_rate": 0.25
+      },
+      "lab": {
+        "precision": 0.628,
+        "claim_rate": 0.654,
+        "wrong_of_all": 0.243,
+        "patterned_false_claim_rate": 0.263
+      }
+    },
+    "0.75": {
+      "hsv": {
+        "precision": 0.616,
+        "claim_rate": 0.555,
+        "wrong_of_all": 0.213,
+        "patterned_false_claim_rate": 0.163
+      },
+      "lab": {
+        "precision": 0.653,
+        "claim_rate": 0.594,
+        "wrong_of_all": 0.206,
+        "patterned_false_claim_rate": 0.188
+      }
+    },
+    "0.85": {
+      "hsv": {
+        "precision": 0.599,
+        "claim_rate": 0.345,
+        "wrong_of_all": 0.139,
+        "patterned_false_claim_rate": 0.113
+      },
+      "lab": {
+        "precision": 0.682,
+        "claim_rate": 0.505,
+        "wrong_of_all": 0.161,
+        "patterned_false_claim_rate": 0.138
+      }
+    }
+  }
+}

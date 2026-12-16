@@ -26,7 +26,7 @@ prepare_ultralytics_environment(Config.RUNTIME_DIR)
 
 from ..utils.performance_monitor import PerformanceMonitor, format_status
 from .color_detector import get_dominant_color
-from .clothing_color import ClothingColorTracker, describe_clothing, scene_brightness
+from .clothing_color import ClothingColorTracker, describe_clothing, illuminant_gains, scene_brightness
 from .emotion_detector import detect_emotion_from_face
 from .face_recognizer import FaceRecognizer
 from .face_identity import NO_FACE, FaceIdentityAssociator, FaceObservation, plan_people
@@ -986,7 +986,8 @@ class DetectorThread:
         for track_id in [k for k in self._clothing if k not in live]:
             del self._clothing[track_id]
         mono = time.monotonic()
-        brightness, sampled = None, 0
+        brightness, gains, sampled = None, None, 0
+        method = Config.CLOTHING_METHOD
         for det, track, box in zip(detections, tracks, boxes):
             if box["label"] != "person":
                 continue
@@ -998,12 +999,14 @@ class DetectorThread:
             if sampled < Config.CLOTHING_MAX_PEOPLE and state.due(mono):
                 if brightness is None:
                     brightness = scene_brightness(frame)
+                    gains = illuminant_gains(frame) if method == "lab" else None
                 others = [d.bbox_xyxy for d in detections if d is not det]
                 state.add(describe_clothing(
                     frame, det.bbox_xyxy, others, brightness=brightness,
                     min_box_height=Config.CLOTHING_MIN_BOX_HEIGHT,
                     min_scene_brightness=Config.CLOTHING_MIN_BRIGHTNESS,
-                    min_share=Config.CLOTHING_MIN_SHARE, min_margin=Config.CLOTHING_MIN_MARGIN), mono)
+                    min_share=Config.CLOTHING_MIN_SHARE, min_margin=Config.CLOTHING_MIN_MARGIN,
+                    method=method, gains=gains), mono)
                 sampled += 1
             upper, lower = state.stable()
             if upper is None:

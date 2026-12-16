@@ -303,6 +303,11 @@ class Config:
     CLOTHING_MAX_PEOPLE        = 2           # people sampled per frame (most urgent first)
     CLOTHING_QUIET_AFTER_DANGER = 3.0        # seconds after any danger alert with no clothing talk
     CLOTHING_REPEAT_SECONDS    = _env_float("BASIRA_CLOTHING_REPEAT_SECONDS", 60.0)  # same description again
+    # "lab" (phase 1: cast correction, CIELAB references, background removal) or "hsv" (first
+    # prototype). On held-out SYNTHETIC images "lab" had higher precision at every threshold
+    # (0.62 vs 0.58 at share 0.55; benchmarks/results/clothing_color). Neither is near the 90 %
+    # gate, so the feature itself stays OFF (CLOTHING_COLOR_ENABLED) until real-frame validation.
+    CLOTHING_METHOD            = os.getenv("BASIRA_CLOTHING_METHOD", "lab").strip().lower()
 
     # ── Emotion detection ─────────────────────────────
     EMOTION_DETECTION  = _env_bool("BASIRA_EMOTION_DETECTION", False)
@@ -606,6 +611,8 @@ class Config:
         if not 0.5 <= cls.CLOTHING_MIN_SHARE <= 1.0:
             # Below half, "the" colour of a garment is a guess between several.
             problems.append(f"BASIRA_CLOTHING_MIN_SHARE={cls.CLOTHING_MIN_SHARE} must be between 0.5 and 1")
+        if cls.CLOTHING_METHOD not in ("hsv", "lab"):
+            problems.append(f"BASIRA_CLOTHING_METHOD must be hsv or lab, not {cls.CLOTHING_METHOD!r}")
         if not 0.0 < cls.CLOTHING_MIN_BOX_HEIGHT <= 1.0:
             problems.append(f"BASIRA_CLOTHING_MIN_BOX_HEIGHT={cls.CLOTHING_MIN_BOX_HEIGHT} must be in (0, 1]")
         backend =str(cls.CAMERA_BACKEND).strip().lower()
