@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { AppState, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, AppState, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 // Expo's own fetch (no extra native module, works in Expo Go): raw bytes in both directions, used
@@ -10,13 +10,14 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { createCredentialStore } from './src/credentials';
 import DiagnosticsPanel from './src/DiagnosticsPanel';
 import OcrPanel from './src/OcrPanel';
+import SosContactsPanel from './src/SosContactsPanel';
+import Location from './src/location';
+import { createSosQueue, describeSosEvent, prepareLocation, pressSos, shouldFollowSos } from './src/sos';
 import { DEFAULT_OCR_SETTINGS, createOcrWorker } from './src/ocr';
 import { createOcrSettingsStore, sanitiseOcrSettings } from './src/ocrSettings';
 
 import {
-  TERMINAL_SOS_STATES,
   createClient,
-  describeSosStatus,
   newRequestId,
   normaliseBaseUrl,
   pairWithCode,
@@ -25,6 +26,7 @@ import { startPolling } from './src/poller';
 import {
   audioStatus,
   canCancelSos,
+  canMarkFalseAlarm,
   cancelErrorMessage,
   connectionErrorMessage,
   connectionState,
@@ -46,6 +48,12 @@ const LEVEL_STYLE = { danger: 'danger', high: 'warning', medium: 'warning', low:
 // SecureStore on Android/iOS; memory only on web (see src/credentials.js).
 const credentials = createCredentialStore({ platform: Platform.OS, secureStore: SecureStore });
 const ocrSettingsStore = createOcrSettingsStore({ platform: Platform.OS, secureStore: SecureStore });
+// SOS presses that have not reached the glasses yet survive an app restart (SecureStore; memory on web).
+const SOS_QUEUE_KEY = 'basira.sos_queue';
+const sosQueueMemory = new Map();
+const sosQueue = createSosQueue(Platform.OS === 'web'
+  ? { get: async () => sosQueueMemory.get(SOS_QUEUE_KEY) ?? null, set: async (v) => { sosQueueMemory.set(SOS_QUEUE_KEY, v); } }
+  : { get: () => SecureStore.getItemAsync(SOS_QUEUE_KEY), set: (v) => SecureStore.setItemAsync(SOS_QUEUE_KEY, v) });
 const WORKER_ID = `${Platform.OS}-${Math.random().toString(36).slice(2, 10)}`;
 const WEB_SESSION_NOTE = 'In the browser the connection is kept only until this page is reloaded. '
   + 'After a reload, pair again with a new code.';
@@ -227,6 +235,7 @@ function Screen() {
   const [sosBusy, setSosBusy] = useState(false);
   const [sosEvents, setSosEvents] = useState([]);
   const [sosNotice, setSosNotice] = useState('');
+  const [showSosContacts, setShowSosContacts] = useState(false);
   const [restoring, setRestoring] = useState(true);   // reading the saved connection
   const [answered, setAnswered] = useState(false);    // the current client has had a reply or a failure
   const [connecting, setConnecting] = useState(false);
@@ -397,14 +406,43 @@ function Screen() {
     return () => worker.stop();
   }, [client, appActive]);
 
-  // Follow an alert until its outcome is known.
+  // Follow an alert until its outcome is known, and after Telegram accepted it, for a while longer
+  // to hear a contact's reply (src/sos.js shouldFollowSos).
   const sosId = sosEvent?.id;
-  const sosStatus = sosEvent?.status;
+  const following = shouldFollowSos(sosEvent);
   useEffect(() => {
-    if (!client || !sosId || TERMINAL_SOS_STATES.includes(sosStatus)) return undefined;
-    const poller = startPolling({ tick: () => client.sosEvent(sosId), onSuccess: setSosEvent });
+    if (!client || !sosId || !following) return undefined;
+    const poller = startPolling({
+      tick: () => client.sosEvent(sosId),
+      onSuccess: (event) => {
+        setSosEvent(event);
+        if (!shouldFollowSos(event)) poller.stop();
+      },
+    });
     return () => poller.stop();
-  }, [client, sosId, sosStatus]);
+  }, [client, sosId, following]);
+
+  // Location permission is asked once the glasses are paired, never for the first time during an
+  // emergency. Refusing it only means alerts go without a position.
+  useEffect(() => {
+    if (client) prepareLocation(Location);
+  }, [client]);
+
+  // Presses that could not reach the glasses are sent as soon as the glasses answer again, with
+  // the same request id, so they can never become a second alert.
+  useEffect(() => {
+    if (!client || !online) return;
+    sosQueue.flush(client).then(({ sent, expired, rejected }) => {
+      if (sent.length) {
+        setSosEvent(sent[sent.length - 1]);
+        pendingRequest.current = null;
+        setSosNotice('The glasses received your earlier SOS press.');
+      }
+      if (expired.length || rejected.length) {
+        setSosNotice('An earlier SOS press never reached the glasses and was not sent. Press again if you still need help.');
+      }
+    }).catch(() => {});
+  }, [client, online]);
 
   const run = useCallback(
     (action) => action().catch((e) => setError(e.message)),
@@ -426,17 +464,46 @@ function Screen() {
     }
   }, [client, sosEvent]);
 
+  const markFalseAlarm = useCallback((id) => {
+    if (!client) return;
+    Alert.alert(
+      'Send a false alarm message?',
+      'Every contact the alert may have reached is told to ignore it. The alert itself cannot be withdrawn.',
+      [{ text: 'Do not send', style: 'cancel' },
+        { text: 'Send false alarm', style: 'destructive', onPress: () => {
+          client.sosFalseAlarm(id).then((body) => {
+            let notice;
+            if (body.queued === 0) notice = 'No new message: every contact who may have received the alert was already told.';
+            else if (body.dry_run) notice = 'Test mode: the false alarm message was recorded but not sent.';
+            else notice = `False alarm message queued for ${body.queued} contact(s).`;
+            setSosNotice(notice);
+          }).catch((e) => setSosNotice(`Could not send the false alarm message: ${e.message}`));
+        } }],
+    );
+  }, [client]);
+
   const sendSos = useCallback(async () => {
     if (!client) return;
     setSosBusy(true);
     setSosNotice('');
+    // The id is kept until the glasses confirm: pressing again after a lost reply joins the same alert.
     pendingRequest.current = pendingRequest.current ?? newRequestId();
     try {
-      const body = await client.sos({ requestId: pendingRequest.current, message: 'Sent from the mobile app' });
-      setSosEvent(body.event);
-      pendingRequest.current = null;
+      const result = await pressSos({
+        client, queue: sosQueue, Location, requestId: pendingRequest.current,
+        onLocationUpdate: (event) => setSosEvent((current) => (current?.id === event.id ? event : current)),
+      });
+      if (result.event) {
+        setSosEvent(result.event);
+        pendingRequest.current = null;
+      } else if (result.rejected) {
+        pendingRequest.current = null;
+        setError(`SOS refused by the glasses: ${result.error.message}. Call for help another way.`);
+      } else {
+        setError(`SOS not confirmed: ${result.error?.message}. It is saved and will be sent when the glasses answer. `
+          + 'Call for help another way if you can.');
+      }
     } catch (e) {
-      // The id is kept: pressing again after a lost reply joins the same alert.
       setError(`SOS not confirmed: ${e.message}. Press again, or call for help.`);
     } finally {
       setSosBusy(false);
@@ -522,8 +589,15 @@ function Screen() {
           {status?.sos?.dry_run ? <Text style={styles.heroText}>SOS is in test mode. Nothing will be sent.</Text> : null}
           {sosEvent ? (
             <Text accessibilityLiveRegion="assertive" style={styles.heroText}>
-              {describeSosStatus(sosEvent.status)}
+              {describeSosEvent(sosEvent)}
             </Text>
+          ) : null}
+          {canMarkFalseAlarm(sosEvent) ? (
+            <ControlButton
+              hint="Tells your contacts to ignore this alert. Asks for confirmation first."
+              label="It was a false alarm"
+              onPress={() => markFalseAlarm(sosEvent.id)}
+            />
           ) : null}
           {canCancelSos(sosEvent) ? (
             <ControlButton
@@ -549,6 +623,16 @@ function Screen() {
         />
 
         <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Emergency contacts</Text>
+          <ControlButton
+            hint="Who receives SOS alerts from the glasses"
+            label={showSosContacts ? 'Hide emergency contacts' : 'Show emergency contacts'}
+            onPress={() => setShowSosContacts((v) => !v)}
+          />
+          {showSosContacts && client ? <SosContactsPanel client={client} online={online} /> : null}
+        </View>
+
+        <View style={styles.section}>
           <Text style={styles.sectionTitle}>Demonstration view</Text>
           <ControlButton
             hint="Shows what the glasses detect, why each warning fired, and measured performance"
@@ -567,6 +651,9 @@ function Screen() {
                 <Text style={styles.detectionDetail}>From {row.source}. {row.text}</Text>
                 {row.cancellable ? (
                   <ControlButton hint="Withdraws this alert before it is sent" label="Cancel" onPress={() => cancelSos(row.id)} />
+                ) : null}
+                {row.falseAlarm ? (
+                  <ControlButton hint="Tells your contacts to ignore this alert" label="False alarm" onPress={() => markFalseAlarm(row.id)} />
                 ) : null}
               </View>
             ))}

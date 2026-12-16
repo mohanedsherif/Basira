@@ -199,7 +199,19 @@ export function createClient({ baseUrl, token, fetchImpl = fetch, binaryFetchImp
     ocrResult: (id, claimToken, body) => request('POST', `/ocr/jobs/${encodeURIComponent(id)}/result`,
       { ...body, claim_token: claimToken }),
     // Reuse the same requestId when retrying, so a lost reply cannot raise a second alert.
-    sos: ({ requestId, message, latitude, longitude }) =>
-      request('POST', '/sos', { request_id: requestId, message, latitude, longitude }),
+    // location: the fields from src/sos.js (location_status, latitude, longitude, accuracy_m,
+    // location_at, location_source). latitude/longitude alone still work for older callers.
+    sos: ({ requestId, message, latitude, longitude, location }) =>
+      request('POST', '/sos', { request_id: requestId, message, latitude, longitude, ...(location ?? {}) }),
+    // A fresh position for an alert already raised (sent as a follow-up message).
+    sosLocation: (id, location) => request('POST', `/sos/${encodeURIComponent(id)}/location`, location),
+    // Tells the contacts an alert was a false alarm; only for an alert that was already sent.
+    sosFalseAlarm: (id) => request('POST', `/sos/${encodeURIComponent(id)}/false-alarm`, { confirm: true }),
+    sosContacts: () => read('/sos/contacts'),
+    addSosContact: ({ name, address }) => request('POST', '/sos/contacts', { name, address, channel: 'telegram' }),
+    updateSosContact: (id, fields) => request('POST', `/sos/contacts/${encodeURIComponent(id)}`, fields),
+    deleteSosContact: (id) => request('DELETE', `/sos/contacts/${encodeURIComponent(id)}`),
+    // Sends a test message to one contact (nothing is sent while the glasses are in SOS test mode).
+    testSosContact: (id) => request('POST', `/sos/contacts/${encodeURIComponent(id)}/test`),
   };
 }

@@ -1,7 +1,7 @@
 // What the app shows about the glasses' voice and SOS alerts. Plain functions over the API's
 // JSON, so the wording and the rules are tested under Node (tests/api.test.mjs).
 
-import { describeSosStatus } from './api.js';
+import { describeSosEvent } from './sos.js';
 
 // The glasses accept a cancel only while an alert waits to be sent: never mid-send, because the
 // message may already be with Telegram (services/sos.py), and never once it has ended.
@@ -9,6 +9,11 @@ const CANCELLABLE = ['pending', 'retrying'];
 
 export function canCancelSos(event) {
   return Boolean(event && CANCELLABLE.includes(event.status));
+}
+
+// A false-alarm notice only makes sense once something may have reached a contact.
+export function canMarkFalseAlarm(event) {
+  return Boolean(event && ['accepted', 'unknown', 'dry_run'].includes(event.status));
 }
 
 export function cancelErrorMessage(error) {
@@ -71,7 +76,8 @@ export function sosHistoryRows(events, limit = 10) {
     when: formatTime(event.created_at),
     source: event.source,
     status: event.status,
-    text: describeSosStatus(event.status),
+    text: describeSosEvent(event),
     cancellable: canCancelSos(event),
+    falseAlarm: canMarkFalseAlarm(event),
   }));
 }

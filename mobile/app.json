@@ -37,7 +37,13 @@
           }
         }
       ],
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Basira sends your location with an emergency alert, only when you press SOS."
+        }
+      ]
     ]
   }
 }
