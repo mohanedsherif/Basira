@@ -333,6 +333,12 @@ def test_phone_that_disappears_times_out_with_one_announcement(cloud, monkeypatc
     controller.ocr_jobs.timeout = 0.6
     http.post(f"{base}/ocr/request", json={})
     assert until(lambda: controller.ocr_jobs.active_job() is None, 5)
+    # The job leaves the active list inside the job lock; the announcement is queued by the
+    # on_finished callback just AFTER the lock is released (OcrJobManager._finish). Wait for the
+    # announcement itself, then for two more reaper cycles (0.5 s each) so a duplicate would show.
+    timeout_said = lambda: [s for s, _ in controller.voice.said].count(phrases.READ_TIMEOUT[0])  # noqa: E731
+    assert until(lambda: timeout_said() >= 1, 5)
+    time.sleep(1.0)
     said = [s for s, _ in controller.voice.said]
     assert said.count(phrases.READ_TIMEOUT[0]) == 1 and controller.voice.read == []
     assert controller.ocr_jobs.status()["last"]["images"] == []        # photographs deleted
