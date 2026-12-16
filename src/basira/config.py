@@ -347,7 +347,9 @@ class Config:
 
     # ── Depth estimation (MiDaS v2.1 Small) ───────────
     # Finds walls/poles/unknown obstacles in the walking path and refines YOLO distances.
-    # Runs in its own thread at most once per DEPTH_INTERVAL seconds (Pi 5 CPU: ~0.2-0.3 s/run).
+    # Runs in its own thread at most once per DEPTH_INTERVAL seconds. Pi 5 time per run: NOT
+    # MEASURED (dev PC x86, TFLite, 2 threads: median 68 ms). EXPERIMENTAL: off until the
+    # supervised walking validation passes (audit_reports/BASIRA_PHASE1_IMPLEMENTATION.md).
     DEPTH_ESTIMATION      = _env_bool("BASIRA_DEPTH_ESTIMATION", False)
     DEPTH_MODEL_PATH      = os.getenv(
         "BASIRA_DEPTH_MODEL_PATH",
@@ -357,6 +359,10 @@ class Config:
     DEPTH_NEAR_THRESHOLD  = _env_float("BASIRA_DEPTH_NEAR_THRESHOLD", 0.25)  # cell 25%+ closer than its row
     DEPTH_THREADS         = _env_int("BASIRA_DEPTH_THREADS", 2)     # leave Pi cores for YOLO
     DEPTH_CONFIRM_RUNS    = _env_int("BASIRA_DEPTH_CONFIRM_RUNS", 2)  # consecutive hits before speaking
+    # A map whose SOURCE FRAME is older than this is never used (age from capture, not from when
+    # the worker finished). At 1.4 m/s walking, 0.6 s is 0.8 m of travel.
+    DEPTH_MAX_AGE         = _env_float("BASIRA_DEPTH_MAX_AGE", 0.6)
+    DEPTH_FUSION_MAX_AGE  = 0.25   # s; metric fusion (off) uses only nearly current maps
     DEPTH_OBSTACLE_COOLDOWN = 4
     DEPTH_FUSION_WEIGHT   = 0.4    # share of depth-based distance when height-based one exists
     # MiDaS is relative and scale-shift ambiguous, and each map is normalised per frame, so
@@ -595,6 +601,8 @@ class Config:
         if not cls.INFERENCE_INTERVAL < cls.FACE_REASSIGN_GAP <= 1.0:
             # 1.0 s = tracking.MAX_MISSED_SECONDS: after that the track is gone anyway.
             problems.append("BASIRA_FACE_REASSIGN_GAP must be above BASIRA_INFERENCE_INTERVAL and <= 1.0 s")
+        if not 0.1 <= cls.DEPTH_MAX_AGE <= cls.MAX_FRAME_AGE:
+            problems.append("BASIRA_DEPTH_MAX_AGE must be 0.1..BASIRA_MAX_FRAME_AGE seconds")
         if not 0.5 <= cls.CLOTHING_MIN_SHARE <= 1.0:
             # Below half, "the" colour of a garment is a guess between several.
             problems.append(f"BASIRA_CLOTHING_MIN_SHARE={cls.CLOTHING_MIN_SHARE} must be between 0.5 and 1")

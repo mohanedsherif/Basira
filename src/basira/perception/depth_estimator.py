@@ -72,9 +72,9 @@ def _load_opencv(model_path, threads):
     _net = cv2.dnn.readNetFromONNX(model_path)
     _net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
     _net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
-    if threads > 0:
-        # Global OpenCV setting — keeps depth from starving YOLO of Pi cores.
-        cv2.setNumThreads(threads)
+    # No cv2.setNumThreads here: it is process-wide and would also change face recognition and
+    # every other OpenCV call. OpenCV DNN keeps the process setting (Ultralytics sets 0 =
+    # sequential on import), so this fallback runs on one core. `threads` applies to TFLite only.
 
 
 def _load_model():

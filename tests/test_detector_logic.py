@@ -248,9 +248,10 @@ def test_truncated_box_gets_no_distance_even_when_calibrated(detector):
 
 def test_depth_fusion_cannot_invent_metres(detector, monkeypatch):
     monkeypatch.setattr(Config, "DEPTH_ESTIMATION", True)
-    detector._depth_map = np.ones((256, 256), np.float32)
-    detector._depth_ts = time.time()
-    detector._last_depth_run = time.time()
+    from basira.perception.detector import DepthResult
+    now = time.monotonic()
+    detector._depth_result = DepthResult(np.ones((256, 256), np.float32), 1, now, (), now, now, 1.0)
+    detector._last_depth_run = now
     process(detector, det("person", 280, 50, 360, 400))
     assert detector.get_boxes()[0]["dist"] is None
 

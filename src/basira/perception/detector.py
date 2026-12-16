@@ -8,7 +8,7 @@ import time
 import cv2
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from ..config import Config
 from ..speech import phrases
 from .alerts import PRIORITY_RANK, rank_key
@@ -34,6 +34,22 @@ from .currency_detector import detect_currency, estimate_denomination
 from .depth_estimator import estimate_depth, find_path_obstacle, box_depth
 from .distance import (estimate_distance, load_calibration, metres_status, model_distance,
                        spec_focal_ratio, spoken_distance_model)
+
+
+@dataclass(frozen=True)
+class DepthResult:
+    """One MiDaS map and the frame it was computed from. Everything the obstacle check compares
+    with the map comes from that same frame: never from a later frame's YOLO boxes."""
+    depth: object            # relative inverse depth, bigger = closer, no units
+    frame_id: int
+    frame_ts: float          # monotonic capture time of the source frame
+    boxes: tuple             # COCO boxes of the source frame, (x1, y1, x2, y2) in frame fractions
+    submitted: float         # monotonic
+    finished: float          # monotonic
+    processing_ms: float
+
+    def age(self, now):
+        return now - self.frame_ts
 
 
 class DetectorThread:
@@ -135,10 +151,13 @@ class DetectorThread:
         self._depth_pool      = ThreadPoolExecutor(max_workers=1, thread_name_prefix="depth")
         self._depth_busy      = False
         self._depth_lock      = threading.Lock()
-        self._depth_map       = None   # relative inverse depth, bigger = closer
-        self._depth_ts        = 0      # when the current map was produced
-        self._depth_checked_ts = 0     # last map the obstacle check ran on
-        self._last_depth_run  = 0
+        self._depth_result    = None   # DepthResult: map + source frame, see _current_depth
+        self._depth_checked_id = None  # source frame id of the last map the obstacle check used
+        self._last_depth_run  = float("-inf")   # monotonic
+        self._depth_stats     = {"submitted": 0, "completed": 0, "failed": 0, "skipped_busy": 0,
+                                 "rejected_stale": 0, "checked": 0, "obstacle_spoken": 0}
+        self._depth_processing_ms = deque(maxlen=200)
+        self._depth_age_ms    = deque(maxlen=200)    # source-frame age when the map was used
         self._depth_scale     = None   # metres * relative depth, learned from YOLO heights
         self._obstacle_hits   = 0
         self._last_obstacle   = 0
@@ -300,6 +319,7 @@ class DetectorThread:
                                 f"or once at >= {Config.ALERT_INSTANT_CONFIDENCE:.2f}",
             },
             "hazard_model": hazard,
+            "depth": self.depth_diagnostics(),
             "faces": {"enabled": Config.FACE_RECOGNITION, **self._faces.snapshot()},
             "frame": frame,
             "objects": objects,
@@ -521,61 +541,102 @@ class DetectorThread:
         return (1 - w) * height_m + w * depth_m
 
     # ── Depth: background estimation + walking-path obstacles ──
-    def _submit_depth(self, frame, now):
-        if self._depth_busy or (now - self._last_depth_run) < Config.DEPTH_INTERVAL:
+    def _submit_depth(self, frame, frame_id, frame_ts, boxes, mono_now):
+        """At most one MiDaS job at a time, at most every DEPTH_INTERVAL. The job carries its
+        source frame's id, capture time and YOLO boxes, so its result is only ever compared with
+        that frame (audit P0: maps were compared with later frames' boxes, up to 2.5 s apart)."""
+        if (mono_now - self._last_depth_run) < Config.DEPTH_INTERVAL:
+            return
+        if self._depth_busy:
+            self._depth_stats["skipped_busy"] += 1
             return
         self._depth_busy     = True
-        self._last_depth_run = now
+        self._last_depth_run = mono_now
+        self._depth_stats["submitted"] += 1
+        h, w = frame.shape[:2]
+        fractions = tuple((b["coords"][0] / w, b["coords"][1] / h, b["coords"][2] / w, b["coords"][3] / h)
+                          for b in boxes)
         # Downscale here: cheaper than copying a full Pi camera frame into the worker
         snap = cv2.resize(frame, (256, 256), interpolation=cv2.INTER_AREA)
 
         def _depth_task(f=snap):
+            started = time.monotonic()
             try:
                 depth = estimate_depth(f)
-                if depth is not None:
+                finished = time.monotonic()
+                if depth is None:
                     with self._depth_lock:
-                        self._depth_map = depth
-                        self._depth_ts  = time.time()
+                        self._depth_stats["failed"] += 1
+                    return
+                result = DepthResult(depth, frame_id, frame_ts, fractions, started, finished,
+                                     (finished - started) * 1000)
+                with self._depth_lock:
+                    self._depth_result = result
+                    self._depth_stats["completed"] += 1
+                    self._depth_processing_ms.append(result.processing_ms)
             except Exception as e:
+                with self._depth_lock:
+                    self._depth_stats["failed"] += 1
                 print(f"[Depth] Error: {e}")
             finally:
                 self._depth_busy = False
 
         self._depth_pool.submit(_depth_task)
 
-    def _current_depth(self, now):
-        """Latest depth map, or None if it is too old to match the current frame."""
+    def _current_depth(self, mono_now):
+        """The latest DepthResult, or None if its SOURCE FRAME is older than DEPTH_MAX_AGE.
+        Age is measured from capture, not from when the worker finished."""
         with self._depth_lock:
-            if self._depth_map is None or (now - self._depth_ts) > 2.5 * Config.DEPTH_INTERVAL:
-                return None, 0
-            return self._depth_map, self._depth_ts
+            result = self._depth_result
+        if result is None:
+            return None
+        if result.age(mono_now) > Config.DEPTH_MAX_AGE:
+            if self._depth_checked_id != result.frame_id:
+                self._depth_stats["rejected_stale"] += 1
+                self._depth_checked_id = result.frame_id     # count each stale map once
+                # "N maps in a row" means N fresh maps with no gap: a stale map breaks the run.
+                self._obstacle_hits = 0
+            return None
+        return result
 
-    def _check_path_obstacle(self, depth_map, depth_ts, boxes, frame_w, frame_h, now):
-        if depth_map is None or depth_ts == self._depth_checked_ts:
+    def _check_path_obstacle(self, result, frame_w, frame_h, mono_now):
+        """Runs once per map. Suppression uses the YOLO boxes of the map's own source frame."""
+        if result is None or result.frame_id == self._depth_checked_id:
             return
-        self._depth_checked_ts = depth_ts
+        self._depth_checked_id = result.frame_id
+        self._depth_stats["checked"] += 1
+        self._depth_age_ms.append(result.age(mono_now) * 1000)
 
-        found = find_path_obstacle(depth_map, Config.DEPTH_NEAR_THRESHOLD)
+        found = find_path_obstacle(result.depth, Config.DEPTH_NEAR_THRESHOLD)
         if found is None:
             self._obstacle_hits = 0
             return
         self._obstacle_hits += 1
         if self._obstacle_hits < Config.DEPTH_CONFIRM_RUNS:
             return
-        if (now - self._last_obstacle) < Config.DEPTH_OBSTACLE_COOLDOWN:
+        if (mono_now - self._last_obstacle) < Config.DEPTH_OBSTACLE_COOLDOWN:
             return
 
         col, (fx1, fy1, fx2, fy2) = found
-        # YOLO already names whatever covers this cell — don't repeat it as "obstacle"
-        px, py = (fx1 + fx2) / 2 * frame_w, (fy1 + fy2) / 2 * frame_h
-        for b in boxes:
-            bx1, by1, bx2, by2 = b["coords"]
+        # YOLO already names whatever covers this cell in the SAME frame: don't repeat it
+        px, py = (fx1 + fx2) / 2, (fy1 + fy2) / 2
+        for bx1, by1, bx2, by2 in result.boxes:
             if bx1 <= px <= bx2 and by1 <= py <= by2:
                 return
 
         en_msg, ar_msg = phrases.obstacle_phrase(phrases.DIRECTIONS[col])
-        self._say(en_msg, ar_msg, "high", "obstacle", phrases.DIRECTIONS[col][0])
-        self._last_obstacle = now
+        self._say(en_msg, ar_msg, "high", "obstacle", phrases.DIRECTIONS[col][0],
+                  reason=f"EXPERIMENTAL depth: map from frame {result.frame_id}, "
+                         f"{result.age(mono_now) * 1000:.0f} ms old, {Config.DEPTH_CONFIRM_RUNS} maps in a row")
+        self._depth_stats["obstacle_spoken"] += 1
+        self._last_obstacle = mono_now
+
+    def depth_diagnostics(self):
+        from ..inference.metrics import latency_summary
+        return {"enabled": Config.DEPTH_ESTIMATION, "max_age_s": Config.DEPTH_MAX_AGE,
+                "metric_fusion": Config.DEPTH_METRIC_FUSION, **dict(self._depth_stats),
+                "processing_ms": latency_summary(list(self._depth_processing_ms)),
+                "age_at_use_ms": latency_summary(list(self._depth_age_ms))}
 
     # ── Danger zone check ─────────────────────────────
     def _check_danger_zone(self, label, x1, y1, x2, y2, frame_w, frame_h, priority, direction=None, track=None):
@@ -1103,10 +1164,14 @@ class DetectorThread:
         boxes = []
         now   = time.time()
 
-        depth_map, depth_ts = None, 0
+        # Relative depth is used for metres only with DEPTH_METRIC_FUSION (off, unvalidated), and
+        # only from a map whose source frame is at most DEPTH_FUSION_MAX_AGE old.
+        depth_result, depth_map = None, None
         if Config.DEPTH_ESTIMATION:
-            self._submit_depth(frame, now)
-            depth_map, depth_ts = self._current_depth(now)
+            depth_result = self._current_depth(time.monotonic())
+            if Config.DEPTH_METRIC_FUSION and depth_result is not None \
+                    and depth_result.age(time.monotonic()) <= Config.DEPTH_FUSION_MAX_AGE:
+                depth_map = depth_result.depth
 
         detections = [replace(d, bbox_xyxy=scale_box(d.bbox_xyxy, (sz, sz), (orig_w, orig_h)))
                       for d in result.detections
@@ -1182,8 +1247,10 @@ class DetectorThread:
             self._currency_pool.submit(_currency_task)
 
         if Config.DEPTH_ESTIMATION:
+            coco_boxes = [b for b in boxes if b.get("source", "coco") == "coco"]
+            self._submit_depth(frame, frame_id, frame_ts, coco_boxes, time.monotonic())
             if alerts_allowed:
-                self._check_path_obstacle(depth_map, depth_ts, boxes, orig_w, orig_h, now)
+                self._check_path_obstacle(depth_result, orig_w, orig_h, time.monotonic())
 
         with self.lock:
             self.latest_boxes = boxes
