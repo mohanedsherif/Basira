@@ -1,7 +1,9 @@
 # BASIRA: Distance Estimation — Feasibility Study
 
-Date: 2026-12-16. Metric distance stays **disabled** (`DISTANCE_MODE` default `auto` speaks metres
-only from a validated calibration file; the only on-device check failed). Nothing here enables it.
+Date: 2026-12-16. Metric distance stays **disabled**: `basira-full.env` sets `BASIRA_DISTANCE_MODE=off`
+(the code default `auto` speaks metres only from a validated calibration file; the only on-device
+check failed). Nothing here enables it. The step-by-step validation procedure and sensor
+integration are in `BASIRA_DISTANCE_VALIDATION_PROCEDURE.md`.
 
 Figures marked **measured** come from code or recorded data in this repository; **datasheet**
 values must be re-checked on the manufacturer's current datasheet before purchase; **estimate**
