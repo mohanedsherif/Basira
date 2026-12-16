@@ -13,5 +13,14 @@
    "language": "ar", "category": "handwritten_ar"},
   {"files": ["no_text_b1_1.jpg", "no_text_b1_2.jpg", "no_text_b1_3.jpg"],
    "text": "",
-   "language": null, "category": "no_text"}
+   "language": null, "category": "no_text"},
+  {"files": ["mixed_b1_1.jpg", "mixed_b1_2.jpg", "mixed_b1_3.jpg"],
+   "text": "مخرج EXIT\nالطابق ٢ Floor 2\nRoom 14 غرفة الاجتماعات",
+   "language": "mixed", "category": "mixed"},
+  {"files": ["numbers_b1_1.jpg", "numbers_b1_2.jpg", "numbers_b1_3.jpg"],
+   "text": "Bread 12.50 EGP\nحليب ٣٥ جنيه\nTotal: 47.50 EGP\nTel 0123 456 789 · 15/12/2026 · 50%",
+   "language": "mixed", "category": "numbers"},
+  {"files": ["unreadable_b1_1.jpg", "unreadable_b1_2.jpg", "unreadable_b1_3.jpg"],
+   "text": "",
+   "language": null, "category": "unreadable"}
 ]

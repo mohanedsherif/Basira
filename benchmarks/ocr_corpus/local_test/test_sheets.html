@@ -23,21 +23,21 @@
 <!-- The text on each sheet is the ground truth in manifest.json: change both together. -->
 
 <section class="page">
-  <div class="tag">BASIRA test sheet 1 of 3 · printed_en</div>
+  <div class="tag">BASIRA test sheet 1 of 6 · printed_en</div>
   <p class="big">PHARMACY</p>
   <p class="mid">Open 9 AM to 10 PM</p>
   <p class="small">Take one tablet twice a day after meals</p>
 </section>
 
 <section class="page" dir="rtl" lang="ar">
-  <div class="tag" dir="ltr">BASIRA test sheet 2 of 3 · printed_ar</div>
+  <div class="tag" dir="ltr">BASIRA test sheet 2 of 6 · printed_ar</div>
   <p class="big">صيدلية</p>
   <p class="mid">مفتوح من ٩ صباحا إلى ١٠ مساء</p>
   <p class="small">تناول قرصا واحدا مرتين يوميا بعد الأكل</p>
 </section>
 
 <section class="page">
-  <div class="tag">BASIRA test sheet 3 of 3 · handwriting (copy by hand; do not photograph this sheet)</div>
+  <div class="tag">BASIRA test sheet 3 of 6 · handwriting (copy by hand; do not photograph this sheet)</div>
   <p class="note">On two plain white A5/A4 sheets, write each text below by hand with a dark marker,
   in ordinary handwriting, letters about 1.5–3 cm high. Write exactly these words and line breaks;
   if you change anything, change manifest.json to match what you wrote.</p>
@@ -46,6 +46,28 @@
   <p class="note"><b>hand_ar</b> (sheet B):</p>
   <div class="copy" dir="rtl" lang="ar">صباح الخير<br>الغرفة ٢٠٤</div>
   <p class="note"><b>no_text</b>: a plain wall or a blank sheet, nothing written.</p>
+</section>
+
+<section class="page">
+  <div class="tag">BASIRA test sheet 4 of 6 · mixed (Arabic and English on the same lines)</div>
+  <p class="big"><span lang="ar" dir="rtl">مخرج</span> EXIT</p>
+  <p class="mid"><span lang="ar" dir="rtl">الطابق ٢</span> Floor 2</p>
+  <p class="small">Room 14 <span lang="ar" dir="rtl">غرفة الاجتماعات</span></p>
+</section>
+
+<section class="page">
+  <div class="tag">BASIRA test sheet 5 of 6 · numbers and prices</div>
+  <p class="mid">Bread 12.50 EGP</p>
+  <p class="mid" dir="rtl" lang="ar">حليب ٣٥ جنيه</p>
+  <p class="mid">Total: 47.50 EGP</p>
+  <p class="small">Tel 0123 456 789 · 15/12/2026 · 50%</p>
+</section>
+
+<section class="page">
+  <div class="tag">BASIRA test sheet 6 of 6 · unreadable (photograph from 40 cm; the text must NOT be legible in the photo)</div>
+  <p class="note">The line below is deliberately far too small and faint to read from the glasses.
+  The expected answer is "no text" or an uncertain reading, never invented words.</p>
+  <p style="font-size:3pt;color:#c8c8c8;margin-top:40mm">This line is not meant to be read by the camera at this distance 0000</p>
 </section>
 
 </body>

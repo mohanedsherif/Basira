@@ -67,6 +67,9 @@ def main(argv=None):
     ap.add_argument("--cert", type=Path, help="TLS certificate (PEM) whose names include --host")
     ap.add_argument("--key", type=Path, help="its private key (PEM)")
     ap.add_argument("--no-openai", action="store_true", help="no key: test TLS and the phone token only")
+    ap.add_argument("--log-file", type=Path,
+                    help="also append the service log here (token counts and timings; never images, "
+                         "text or the key), for scripts/usage_cost.py")
     args = ap.parse_args(argv)
 
     has_tls = bool(args.cert and args.key)
@@ -95,7 +98,11 @@ def main(argv=None):
     import uvicorn
     from basira_cloud_ocr.app import create_app
     import logging
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    handlers = [logging.StreamHandler()]
+    if args.log_file:
+        handlers.append(logging.FileHandler(args.log_file, encoding="utf-8"))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
+                        handlers=handlers)
 
     scheme = "https" if has_tls else "http"
     print(f"Serving {scheme}://{args.host}:{args.port}  model={settings.model} detail={settings.detail} "
