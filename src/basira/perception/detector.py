@@ -18,7 +18,7 @@ from .tracking import ObjectTracker, merge_cross_class_duplicates
 
 # Keep third-party runtime files inside the project so the app can run from
 # restricted environments without writing to the user's AppData/home folders.
-from ..inference.detection import scale_box
+from ..inference.detection import model_identity, runtime_predict, scale_box
 from ..inference.model_manager import (
     InferenceError, ModelManager, ModelUnavailableError, prepare_ultralytics_environment,
 )
@@ -71,6 +71,7 @@ class DetectorThread:
         self._last_detect_ts  = 0
         self._calibration     = load_calibration()   # None = no metres are ever spoken
         self._calibration_checked = False            # sensor area compared with the camera's
+        self._calibration_warned  = False            # "no model recorded" printed once
         # {label: effective height m}; {} = none. Unverified on the glasses: opt-in only, and
         # never after a failed on-device check (perception/distance.py: spoken_distance_model).
         self._distance_model  = {} if self._calibration else spoken_distance_model()
@@ -486,6 +487,18 @@ class DetectorThread:
             return model_distance(label, box_frac[3] - box_frac[1], truncated, focal, self._distance_model)
         if not self._calibration_checked:
             optics = getattr(self.streamer, "optics", None)
+            running = model_identity(self._models)
+            if not self._calibration.model and not self._calibration_warned:
+                # Files written before the model was recorded stay usable (backward compatible),
+                # but cannot be checked against the running model.
+                self._calibration_warned = True
+                print("[Distance] The calibration does not record which detection model it was "
+                      f"measured with; running {running or 'unknown'}. Re-run the calibration to record it.")
+            if self._calibration.model and running and self._calibration.model != running:
+                print(f"[Distance] Calibrated with model {self._calibration.model}, running {running}: "
+                      "boxes differ between models; not announcing metres. Re-run the calibration.")
+                self._calibration = None
+                return None
             if optics:
                 self._calibration_checked = True
                 if not self._calibration.matches(optics):
@@ -1132,14 +1145,12 @@ class DetectorThread:
 
     def _process_frame(self, frame, frame_id, frame_ts):
         orig_h, orig_w = frame.shape[:2]
-        sz    = self._models.input_size
         # Squashing beats letterboxing at 224-320 px on 4:3 frames: no input pixels are spent
         # on padding (measured, see docs/performance_report.md). Re-measure for 16:9 capture.
-        small = cv2.resize(frame, (sz, sz))
-
+        # runtime_predict is shared with tools/calibrate.py so both see the same boxes.
         try:
-            result = self._models.predict(
-                small,
+            result, scaled = runtime_predict(
+                self._models, frame,
                 conf=Config.CONFIDENCE,
                 classes=self._class_filter,
                 max_det=Config.MAX_DETECTIONS,
@@ -1176,8 +1187,7 @@ class DetectorThread:
                     and depth_result.age(time.monotonic()) <= Config.DEPTH_FUSION_MAX_AGE:
                 depth_map = depth_result.depth
 
-        detections = [replace(d, bbox_xyxy=scale_box(d.bbox_xyxy, (sz, sz), (orig_w, orig_h)))
-                      for d in result.detections
+        detections = [d for d in scaled
                       if d.confidence >= Config.CONFIDENCE and d.label in self._active_objects]
 
         def urgency(det):

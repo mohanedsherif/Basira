@@ -69,9 +69,14 @@ class CameraCalibration:
     created: str = ""
     method: str = "fit"          # "fit" or "spec"
     scaler_crop: tuple = ()      # sensor area (x, y, w, h) the samples were taken with; () = unknown
+    model: str = ""              # "name|format|input" the boxes came from; "" = unknown (old files)
+    evidence: str = ""           # folder with the frames and boxes behind the samples
+    consistent: bool = True      # samples agree with the pinhole model (tools/calibrate.py)
 
     @property
     def validated(self):
+        if not self.consistent:
+            return False
         if self.method == "spec":
             return len(self.samples) >= MIN_SPEC_CHECKS and 0 <= self.holdout_error <= MAX_HOLDOUT_ERROR
         return (len(self.samples) >= MIN_CALIBRATION_DISTANCES
@@ -194,6 +199,9 @@ def load_calibration(path=None):
             created=str(data.get("created", "")),
             method=str(data.get("method", "fit")),
             scaler_crop=tuple(data.get("scaler_crop") or ()),
+            model=str(data.get("model", "")),
+            evidence=str(data.get("evidence", "")),
+            consistent=bool(data.get("consistent", True)),
         )
         if calibration.validated:
             value, state = calibration, "validated"

@@ -80,3 +80,24 @@ def box_iou(a, b) -> float:
     area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
     union = area_a + area_b - inter
     return inter / union if union > 0 else 0.0
+
+
+def runtime_predict(models, frame, **predict_kwargs):
+    """Detect exactly as the running detector does: the frame is SQUASHED to the model's square
+    input (no letterbox), and the boxes are scaled back to frame pixels. Returns (result, boxes
+    in frame pixels). The calibration tool uses this too, so a calibration measures the same box
+    tightness the runtime sees (audit: the tool letterboxed the full frame)."""
+    import cv2
+    from dataclasses import replace
+    h, w = frame.shape[:2]
+    sz = models.input_size
+    result = models.predict(cv2.resize(frame, (sz, sz)), **predict_kwargs)
+    return result, [replace(d, bbox_xyxy=scale_box(d.bbox_xyxy, (sz, sz), (w, h))) for d in result.detections]
+
+
+def model_identity(models):
+    """'name|format|input' of the loaded model, '' if unknown. Stored with a calibration."""
+    info = getattr(models, "info", None)
+    if info is None:
+        return ""
+    return f"{info.model_name}|{info.format}|{info.input_size}"
