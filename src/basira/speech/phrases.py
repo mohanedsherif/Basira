@@ -70,9 +70,19 @@ READ_PHRASES = (READ_NO_PHONE, READ_CLOUD_OFF, READ_TIMEOUT, READ_CAMERA_FAILED,
                 READ_TOO_DARK, READ_HOLD_STILL, READ_PHONE_FAILED, READ_NO_INTERNET, READ_CLOUD_DOWN,
                 READ_UNCLEAR, READ_INCONSISTENT, READ_UNCERTAIN, READ_RATE_LIMITED, READ_TRUNCATED,
                 READ_SKIPPED_OTHER)
-SOS_SENT           = ("Emergency alert sent to the server", "تم إرسال نداء الطوارئ إلى الخادم")
+# Provider acceptance is NOT delivery: only an acknowledgement (the contact replied with the
+# alert's code) may be spoken as "seen".
+SOS_SENT           = ("Emergency alert sent to Telegram. Delivery to your contact's phone is not confirmed",
+                      "تم إرسال نداء الطوارئ إلى تيليجرام. لم يتأكد وصوله إلى هاتف جهة الاتصال")
 SOS_QUEUED         = ("Emergency alert saved, still trying to send", "تم حفظ نداء الطوارئ، جاري المحاولة")
-SOS_FAILED         = ("Warning, emergency alert could not be sent", "تحذير، تعذر إرسال نداء الطوارئ")
+SOS_FAILED         = ("Warning, emergency alert could not be sent. Call for help another way",
+                      "تحذير، تعذر إرسال نداء الطوارئ. اطلب المساعدة بطريقة أخرى")
+SOS_UNKNOWN        = ("The emergency alert may have been sent, but this was not confirmed. Call for help another way",
+                      "ربما أُرسل نداء الطوارئ لكن لم يتأكد ذلك. اطلب المساعدة بطريقة أخرى")
+SOS_STILL_TRYING   = ("Emergency alert not sent yet, still trying", "لم يُرسل نداء الطوارئ بعد، ما زلنا نحاول")
+SOS_ACKNOWLEDGED   = ("Your emergency contact has confirmed seeing your alert",
+                      "أكدت جهة الاتصال أنها رأت نداء الطوارئ")
+SOS_CANCELLED      = ("Emergency alert cancelled. Nothing was sent", "تم إلغاء نداء الطوارئ. لم يُرسل شيء")
 SOS_NOT_CONFIGURED = ("Emergency alerts are in test mode, nothing was sent",
                       "نداء الطوارئ في وضع الاختبار، لم يتم الإرسال")
 
@@ -96,7 +106,8 @@ VOICE_ASSISTANT_PHRASES = (LISTENING, VOICE_NO_SPEECH, VOICE_UNKNOWN, VOICE_MIC_
 
 SYSTEM_PHRASES = (READY, NOTHING_AHEAD, SCENE_UNAVAILABLE, DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, READING,
                   READING_OFF, READING_BUSY, NO_TEXT, READ_FAILED, DESCRIBING, SOS_SENT, SOS_QUEUED,
-                  SOS_FAILED, SOS_NOT_CONFIGURED, MUTED, UNMUTED, LISTENING, VOICE_NO_SPEECH,
+                  SOS_FAILED, SOS_NOT_CONFIGURED, SOS_UNKNOWN, SOS_STILL_TRYING, SOS_ACKNOWLEDGED,
+                  SOS_CANCELLED, MUTED, UNMUTED, LISTENING, VOICE_NO_SPEECH,
                   VOICE_UNKNOWN, VOICE_MIC_FAILED, VOICE_SOS_REFUSED, TEXT_NOT_ENGLISH, *READ_PHRASES)
 
 # Status messages about the device itself. Mute is for everyday chatter only: a muted user must
@@ -106,6 +117,7 @@ SYSTEM_PHRASES = (READY, NOTHING_AHEAD, SCENE_UNAVAILABLE, DETECTION_DOWN, DETEC
 # text, which say() always receives.
 MUTE_EXEMPT = frozenset(en for en, _ in (DETECTION_DOWN, DETECTION_UP, CAMERA_DOWN, CAMERA_UP, SCENE_UNAVAILABLE,
                                           SOS_SENT, SOS_QUEUED, SOS_FAILED, SOS_NOT_CONFIGURED,
+                                          SOS_UNKNOWN, SOS_STILL_TRYING, SOS_ACKNOWLEDGED, SOS_CANCELLED,
                                           MUTED, UNMUTED))
 
 

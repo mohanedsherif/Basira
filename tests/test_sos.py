@@ -38,6 +38,9 @@ def quick(monkeypatch):
     monkeypatch.setattr(Config, "SOS_RETRY_BASE", 0.01)
     monkeypatch.setattr(Config, "SOS_MAX_ATTEMPTS", 3)
     monkeypatch.setattr(Config, "SOS_COOLDOWN", 60.0)
+    # These tests cover the fast attempts. The long retry tail (SOS_RETRY_WINDOW) is tested
+    # separately in tests/test_sos_contacts.py.
+    monkeypatch.setattr(Config, "SOS_RETRY_WINDOW", 0.0)
 
 
 def service(db_path, transport):
@@ -511,7 +514,7 @@ def test_schema_version_is_recorded(db_path):
 def test_newer_database_is_refused_rather_than_damaged(db_path):
     S.SosStore(db_path).close()
     db = sqlite3.connect(db_path)
-    db.execute(f"PRAGMA user_version={S.SCHEMA_VERSION + 1}")
+    db.execute(f"PRAGMA user_version={S.MAX_KNOWN_USER_VERSION + 1}")
     db.close()
     with pytest.raises(RuntimeError, match="newer"):
         S.SosStore(db_path)

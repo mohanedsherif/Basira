@@ -530,6 +530,17 @@ class Config:
     SOS_MAX_ATTEMPTS  = _env_int("BASIRA_SOS_MAX_ATTEMPTS", 5)
     SOS_RETRY_BASE    = _env_float("BASIRA_SOS_RETRY_BASE", 5.0)  # seconds, doubles per attempt
     SOS_SEND_TIMEOUT  = _env_float("BASIRA_SOS_SEND_TIMEOUT", 10.0)
+    # After the fast attempts, keep trying every SOS_RETRY_TAIL_INTERVAL for about this long: a
+    # 10-minute network outage must not end in "failed". Counted in attempts, not wall-clock time,
+    # because the Pi's clock jumps when NTP syncs (services/sos.py _retry_delay).
+    SOS_RETRY_WINDOW  = _env_float("BASIRA_SOS_RETRY_WINDOW", 1800.0)
+    SOS_RETRY_TAIL_INTERVAL = _env_float("BASIRA_SOS_RETRY_TAIL_INTERVAL", 60.0)
+    SOS_STILL_TRYING_EVERY = 300.0    # s between spoken "still trying" reminders for one alert
+    # Recipients confirm they SAW an alert by replying "ACK <code>" to the bot (getUpdates).
+    SOS_ACK_ENABLED      = _env_bool("BASIRA_SOS_ACK_ENABLED", True)
+    SOS_ACK_POLL_SECONDS = 15.0
+    SOS_ACK_WINDOW       = 24 * 3600.0
+    SOS_MAX_CONTACTS     = 10
     TELEGRAM_BOT_TOKEN = os.getenv("BASIRA_TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID   = os.getenv("BASIRA_TELEGRAM_CHAT_ID", "")
 

@@ -33,6 +33,9 @@ class Controller:
         self.detector = detector
         self.voice    = voice
         self.sos      = sos
+        self._sos_said = {}       # alert id -> what was already spoken about it (on_sos_change)
+        # on_sos_change runs on the API thread (press, cancel) and the SOS worker thread at once.
+        self._sos_said_lock = threading.Lock()
         self._ocr_reader = ocr_reader or OcrReader()
         # Every reading is a job (perception/ocr_jobs.py), whoever reads it: the app shows the same
         # record, and a phone result is spoken exactly once, from _on_ocr_finished.
@@ -420,26 +423,50 @@ class Controller:
         return True
 
     # ── SOS ───────────────────────────────────────────
-    def trigger_sos(self, source, message="", latitude=None, longitude=None, request_id=None):
+    def trigger_sos(self, source, message="", latitude=None, longitude=None, request_id=None, location=None):
         if self.sos is None:
             raise RuntimeError("SOS service is not running")
-        event, created = self.sos.trigger(source, message, latitude, longitude, request_id)
+        event, created = self.sos.trigger(source, message, latitude, longitude, request_id, location=location)
         # Spoken on every press, so a repeat press is never met with silence.
         if event["status"] == sos_states.DRY_RUN:
             self.voice.say(*phrases.SOS_NOT_CONFIGURED, "high")
-        elif event["status"] == sos_states.ACCEPTED:
+        elif event["status"] == sos_states.ACCEPTED or event.get("accepted_count"):
             self.voice.say(*phrases.SOS_SENT, "high")
         else:
             self.voice.say(*phrases.SOS_QUEUED, "high")
         return event, created
 
     def on_sos_change(self, event):
-        """Tell the user what actually happened to their alert."""
+        """Tell the user what actually happened to their alert, each fact once. The wording keeps
+        provider acceptance ("sent to Telegram, delivery not confirmed") apart from a contact's
+        acknowledgement (the only thing that may be said as "seen")."""
+        with self._sos_said_lock:
+            self._sos_change_locked(event)
+
+    def _sos_change_locked(self, event):
         status = event["status"]
-        if status == sos_states.ACCEPTED:
+        said = self._sos_said.setdefault(event["id"], {"accepted": 0, "ack": 0, "trying_at": None, "final": None})
+        accepted = event.get("accepted_count", 1 if status == sos_states.ACCEPTED else 0)
+        acknowledged = event.get("acknowledged_count", 0)
+        if accepted and not said["accepted"]:
             self.voice.say(*phrases.SOS_SENT, "high")
-        elif status in (sos_states.FAILED, sos_states.UNKNOWN):
-            self.voice.say(*phrases.SOS_FAILED, "danger")
+        said["accepted"] = max(said["accepted"], accepted)
+        if acknowledged > said["ack"]:
+            self.voice.say(*phrases.SOS_ACKNOWLEDGED, "high")
+            said["ack"] = acknowledged
+        if status != said["final"] and status in (sos_states.FAILED, sos_states.UNKNOWN, sos_states.CANCELLED):
+            said["final"] = status
+            pair, priority = {sos_states.FAILED: (phrases.SOS_FAILED, "danger"),
+                              sos_states.UNKNOWN: (phrases.SOS_UNKNOWN, "danger"),
+                              sos_states.CANCELLED: (phrases.SOS_CANCELLED, "high")}[status]
+            self.voice.say(*pair, priority)
+        elif status == sos_states.RETRYING and not accepted:
+            now = time.monotonic()
+            if said["trying_at"] is None:
+                said["trying_at"] = now               # "saved, still trying" was said at the press
+            elif now - said["trying_at"] >= Config.SOS_STILL_TRYING_EVERY:
+                said["trying_at"] = now
+                self.voice.say(*phrases.SOS_STILL_TRYING, "danger")
 
     # ── Status ────────────────────────────────────────
     def status(self):

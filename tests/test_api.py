@@ -241,9 +241,14 @@ def test_repeat_sos_press_is_still_answered_aloud(api):
     assert len(spoken) == 2
 
 
-def test_sos_rejects_non_numeric_location(api):
+def test_sos_with_a_malformed_location_is_still_recorded(api):
+    """A bad location is dropped, never a reason to refuse the alert (Phase 2: location must
+    never block an SOS). It used to be answered with 400, which lost the alert."""
     base, s, _ = api
-    assert s.post(f"{base}/sos", json={"latitude": "here"}).status_code == 400
+    response = s.post(f"{base}/sos", json={"latitude": "here"})
+    assert response.status_code == 200
+    event = response.json()["event"]
+    assert event["latitude"] is None and event["location_status"] == "unavailable"
 
 
 def test_sos_unknown_id(api):

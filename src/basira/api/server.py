@@ -28,10 +28,19 @@ PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token 
                                  or when the frame is stale (api/preview.py)
     POST /commands/<name>        read | summary | describe | mute
     POST /settings               {"language": ..., "confidence": ..., "voice_rate": ...}
-    POST /sos                    {"request_id", "message", "latitude", "longitude"}
-    GET  /sos                    alert list
-    GET  /sos/<id>               one alert with its full history
-    POST /sos/<id>/cancel
+    POST /sos                    {"request_id", "message", "latitude", "longitude", "accuracy_m",
+                                 "location_at", "location_source", "location_status"}; a missing
+                                 location never blocks the alert
+    GET  /sos                    alert list (with recipients / accepted / acknowledged counts)
+    GET  /sos/<id>               one alert with its history and per-recipient deliveries
+    POST /sos/<id>/cancel        409 with the reason once any recipient's provider accepted it
+    POST /sos/<id>/location      a better position after the alert (same fields as POST /sos)
+    POST /sos/<id>/false-alarm   {"confirm": true}: tell the recipients that accepted it
+    GET  /sos/contacts           emergency contacts (chat ids shown as their last 4 digits)
+    POST /sos/contacts           {"name", "address": Telegram chat id}
+    POST /sos/contacts/<id>      {"enabled": bool} and/or {"verified": true}
+    POST /sos/contacts/<id>/test queue a test message (recorded only in dry run)
+    DELETE /sos/contacts/<id>
     GET  /faces                  enrolled people
     DELETE /faces/<id>           forget a person
     GET  /voice                  voice assistant: availability and the current/last question
@@ -61,6 +70,7 @@ import json
 import math
 import re
 import secrets
+import sqlite3
 import threading
 import time
 from urllib.parse import parse_qs
@@ -68,6 +78,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from ..config import Config
+from ..services import sos as sos_service
 
 MAX_BODY_BYTES = 64 * 1024
 FACE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -468,14 +479,21 @@ class Handler(BaseHTTPRequestHandler):
         service = self.controller.sos
         if service is None:
             raise ApiError(503, "SOS service is not running")
+        if rest and rest[0] == "contacts":
+            return self._sos_contacts(service, method, rest[1:])
         if method == "POST" and not rest:
             body = self._read_json()
             message = str(body.get("message") or "")[:500]
             request_id = body.get("request_id")
+            try:
+                # A bad location is dropped, never a reason to refuse the alert itself.
+                location = sos_service.validate_location(body)
+            except ValueError as e:
+                print(f"[SOS] Location ignored: {e}")
+                location = {"status": "unavailable"}
             event, created = self.controller.trigger_sos(
-                "mobile", message, _number(body.get("latitude"), "latitude"),
-                _number(body.get("longitude"), "longitude"),
-                str(request_id)[:64] if request_id else None)
+                "mobile", message, location.get("latitude"), location.get("longitude"),
+                str(request_id)[:64] if request_id else None, location=location)
             return {"created": created, "event": event}
         if method == "GET" and not rest:
             return {"events": service.store.list(), "dry_run": service.dry_run}
@@ -485,10 +503,65 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "no such alert")
             return event
         if method == "POST" and len(rest) == 2 and rest[1] == "cancel":
-            event = service.cancel(rest[0])
+            event, reason = service.cancel_with_reason(rest[0])
             if event is None:
-                raise ApiError(409, "alert cannot be cancelled")
+                raise ApiError(404 if reason == "no such alert" else 409, f"alert cannot be cancelled: {reason}")
             return event
+        if method == "POST" and len(rest) == 2 and rest[1] == "location":
+            try:
+                location = sos_service.validate_location(self._read_json())
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            event = service.update_location(rest[0], location)
+            if event is None:
+                raise ApiError(404, "no such alert")
+            return event
+        if method == "POST" and len(rest) == 2 and rest[1] == "false-alarm":
+            if self._read_json().get("confirm") is not True:
+                raise ApiError(400, 'send {"confirm": true} to tell the contacts it was a false alarm')
+            queued = service.false_alarm(rest[0])
+            if queued is None:
+                raise ApiError(404, "no such alert")
+            return {"queued": queued, "dry_run": service.dry_run, "event": service.store.get(rest[0])}
+        raise ApiError(404, "not found")
+
+    def _sos_contacts(self, service, method, rest):
+        store = service.store
+        if method == "GET" and not rest:
+            return {"contacts": [sos_service.public_contact(c) for c in store.contacts()],
+                    "fallback_configured": bool(Config.TELEGRAM_CHAT_ID), "dry_run": service.dry_run}
+        if method == "POST" and not rest:
+            if len(store.contacts()) >= Config.SOS_MAX_CONTACTS:
+                raise ApiError(409, f"at most {Config.SOS_MAX_CONTACTS} contacts")
+            try:
+                name, address, channel = sos_service.validate_contact(self._read_json())
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            try:
+                return sos_service.public_contact(store.add_contact(name, address, channel))
+            except sqlite3.IntegrityError:
+                raise ApiError(409, "this chat id is already a contact")
+        if not rest or store.contact(rest[0]) is None:
+            raise ApiError(404, "no such contact")
+        contact_id = rest[0]
+        if method == "DELETE" and len(rest) == 1:
+            store.delete_contact(contact_id)
+            return {"deleted": contact_id}
+        if method == "POST" and len(rest) == 1:
+            body, fields = self._read_json(), {}
+            if "enabled" in body:
+                if not isinstance(body["enabled"], bool):
+                    raise ApiError(400, "enabled must be true or false")
+                fields["enabled"] = int(body["enabled"])
+            if body.get("verified") is True:
+                fields["verified_at"] = time.time()   # the user says the contact received the test
+            elif body.get("verified") is False:
+                fields["verified_at"] = None
+            if not fields:
+                raise ApiError(400, "nothing to change")
+            return sos_service.public_contact(store.update_contact(contact_id, **fields))
+        if method == "POST" and len(rest) == 2 and rest[1] == "test":
+            return service.test_contact(contact_id)
         raise ApiError(404, "not found")
 
     def _faces(self, method, rest):
