@@ -20,11 +20,18 @@ Rules (pure logic, no model, no camera, tested frame by frame in tests/test_face
   * A result that contradicts the confirmed name (a different enrolled person, or a face that
     matches nobody) removes the name at once. Wrongly naming someone is worse than not naming.
   * "No face found" (turned away, too small) is neutral: it neither confirms nor removes.
+
+Evaluation: `on_event`, when set, receives one dict per identity event (track_new, observation,
+confirmed, cleared), for the hardware evaluation log (BASIRA_FACE_EVAL_LOG; off by default).
+Events are delivered after the lock is released, so a slow writer cannot stall the detector's
+locked section.
 """
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
@@ -74,6 +81,23 @@ class _TrackFaces:
     emotion: Optional[tuple] = None            # (en, ar, monotonic time)
 
 
+class FaceEvalLog:
+    """Appends identity events as JSON lines (with wall-clock time) for the hardware evaluation.
+    Thread-safe; each line is flushed so a power cut loses at most the line being written."""
+
+    def __init__(self, directory, clock=time.time):
+        directory.mkdir(parents=True, exist_ok=True)
+        self.path = directory / f"faces-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        self._clock = clock
+        self._lock = threading.Lock()
+        print(f"[Faces] Evaluation log: {self.path}")
+
+    def __call__(self, event):
+        line = json.dumps({"wall": round(self._clock(), 3), **event}, ensure_ascii=False, default=str)
+        with self._lock, open(self.path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
 class FaceIdentityAssociator:
     def __init__(self, confirm_required=2, confirm_window=3, result_max_age=1.5,
                  recheck_unconfirmed=0.5, recheck_confirmed=2.0, reassign_gap=0.5):
@@ -89,20 +113,37 @@ class FaceIdentityAssociator:
         self._lock = threading.Lock()   # results arrive on the face worker thread
         self.counters = {"accepted": 0, "stale_track_gone": 0, "stale_epoch": 0, "stale_age": 0,
                          "invalidated_overlap": 0, "invalidated_gap": 0, "contradicted": 0}
+        self.on_event = None
+
+    def _emit(self, events):
+        callback = self.on_event
+        if callback is None:
+            return
+        for event in events:
+            try:
+                callback(event)
+            except Exception:              # an evaluation log must never break recognition
+                pass
 
     # ── Called from the detector thread, once per frame ──
     def observe(self, track_id, now):
         """The tracker reported this person in the current frame."""
+        events = []
         with self._lock:
             state = self._tracks.get(track_id)
             if state is None:
                 self._tracks[track_id] = _TrackFaces(last_seen=now, votes=deque(maxlen=self.confirm_window))
-                return
-            if now - state.last_seen > self.reassign_gap:
-                # Unseen for a while: the tracker may have matched someone else to this id.
-                self._reset(state)
-                self.counters["invalidated_gap"] += 1
-            state.last_seen = now
+                events.append({"event": "track_new", "track": track_id, "t": now})
+            else:
+                if now - state.last_seen > self.reassign_gap:
+                    # Unseen for a while: the tracker may have matched someone else to this id.
+                    if state.confirmed:
+                        events.append({"event": "cleared", "track": track_id, "t": now, "reason": "gap",
+                                       "name": state.confirmed[0]})
+                    self._reset(state)
+                    self.counters["invalidated_gap"] += 1
+                state.last_seen = now
+        self._emit(events)
 
     def prune(self, live_ids):
         """Forget tracks the tracker has dropped. A result for them is stale from now on."""
@@ -112,11 +153,16 @@ class FaceIdentityAssociator:
 
     def invalidate(self, track_id, reason="overlap"):
         """The track may now be another person: drop its name, votes and pending results."""
+        events = []
         with self._lock:
             state = self._tracks.get(track_id)
             if state is not None:
+                if state.confirmed:
+                    events.append({"event": "cleared", "track": track_id, "reason": reason,
+                                   "name": state.confirmed[0]})
                 self._reset(state)
                 self.counters[f"invalidated_{reason}"] = self.counters.get(f"invalidated_{reason}", 0) + 1
+        self._emit(events)
 
     def wants_check(self, track_id, now):
         with self._lock:
@@ -137,6 +183,13 @@ class FaceIdentityAssociator:
     # ── Called from the face worker thread ──
     def finish_job(self, job, observation, now, emotion=None):
         """Apply a recognition result. Returns why it was used or dropped (for counters/tests)."""
+        events = []
+        try:
+            return self._finish_job(job, observation, now, emotion, events)
+        finally:
+            self._emit(events)
+
+    def _finish_job(self, job, observation, now, emotion, events):
         with self._lock:
             state = self._tracks.get(job.track_id)
             if state is None:
@@ -150,17 +203,26 @@ class FaceIdentityAssociator:
             self.counters[outcome] += 1
             if outcome != "accepted":
                 return outcome
+            events.append({"event": "observation", "track": job.track_id, "t": now, "status": observation.status,
+                           "name": observation.name_en, "score": observation.score,
+                           "second_score": observation.second_score, "face_px": observation.face_px,
+                           "latency_s": round(now - job.submitted, 3)})
             if emotion is not None and emotion[0]:
                 state.emotion = (emotion[0], emotion[1], now)
             vote = observation.vote
             if vote is NEUTRAL:
                 return outcome
             state.votes.append(vote)
+            before = state.confirmed
             if state.confirmed is not None and vote != state.confirmed:
                 state.confirmed = None
                 state.announced_name = None
                 self.counters["contradicted"] += 1
+                events.append({"event": "cleared", "track": job.track_id, "t": now, "reason": "contradicted",
+                               "name": before[0]})
             state.confirmed = self._decide(state)
+            if state.confirmed is not None and state.confirmed != before:
+                events.append({"event": "confirmed", "track": job.track_id, "t": now, "name": state.confirmed[0]})
             return outcome
 
     def _decide(self, state):

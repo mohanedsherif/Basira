@@ -342,6 +342,10 @@ class Config:
     # A person track unseen for longer than this may have been re-matched to someone else by the
     # IoU tracker, so its name is dropped. Must exceed the detector's frame interval on the Pi.
     FACE_REASSIGN_GAP = _env_float("BASIRA_FACE_REASSIGN_GAP", 0.5)
+    # Hardware evaluation only (scripts/evaluation/face_eval.py): every identity event of the face
+    # associator is appended to RUNTIME_DIR/face_eval/faces-<time>.jsonl. Holds enrolled names: off
+    # by default, and the file stays on the Pi.
+    FACE_EVAL_LOG = _env_bool("BASIRA_FACE_EVAL_LOG", False)
     FACE_CROSSING_IOU = 0.20       # two person boxes overlapping this much: identities dropped
     FACE_CROP_MAX_SHARED = 0.10    # face crop may share at most this much with another person
     FACE_EMOTION_TTL = 3.0         # s an emotion result stays attached to its track

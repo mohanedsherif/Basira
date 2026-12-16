@@ -9,6 +9,7 @@ import cv2
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from pathlib import Path
 from ..config import Config
 from ..speech import phrases
 from .alerts import PRIORITY_RANK, rank_key
@@ -29,7 +30,7 @@ from .color_detector import get_dominant_color
 from .clothing_color import ClothingColorTracker, describe_clothing, illuminant_gains, scene_brightness
 from .emotion_detector import detect_emotion_from_face
 from .face_recognizer import FaceRecognizer
-from .face_identity import NO_FACE, FaceIdentityAssociator, FaceObservation, plan_people
+from .face_identity import NO_FACE, FaceEvalLog, FaceIdentityAssociator, FaceObservation, plan_people
 from .currency_detector import detect_currency, estimate_denomination
 from .depth_estimator import estimate_depth, find_path_obstacle, box_depth
 from .distance import (estimate_distance, load_calibration, metres_status, model_distance,
@@ -136,6 +137,8 @@ class DetectorThread:
         self._faces           = FaceIdentityAssociator(
             Config.FACE_CONFIRM_REQUIRED, Config.FACE_CONFIRM_WINDOW, Config.FACE_RESULT_MAX_AGE,
             recheck_confirmed=Config.FACE_RECHECK_SECONDS, reassign_gap=Config.FACE_REASSIGN_GAP)
+        if Config.FACE_RECOGNITION and Config.FACE_EVAL_LOG:
+            self._faces.on_event = FaceEvalLog(Path(Config.RUNTIME_DIR) / "face_eval")
         self._face_clear      = set()   # person tracks of this frame whose face crop is unshared
         self._face_recognizer = FaceRecognizer()
         self._last_face_spoken = {}  # name -> monotonic time it was last spoken (any track)

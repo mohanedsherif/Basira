@@ -390,3 +390,35 @@ def test_reassign_gap_comes_from_the_configuration(monkeypatch):
     assert a.identity(1) == ("A", "a")
     a.observe(1, 1.6)                      # 0.9 s gap: reset
     assert a.identity(1) == (None, None)
+
+
+# ── Phase 3: evaluation log (off by default) ─────────────────────────────
+
+def test_identity_events_are_reported_for_the_evaluation_log(tmp_path):
+    from basira.perception.face_identity import FaceEvalLog
+    import json
+    assoc = FaceIdentityAssociator(confirm_required=2, confirm_window=3)
+    log = FaceEvalLog(tmp_path, clock=lambda: 1000.0)
+    assoc.on_event = log
+    assoc.observe(7, 0.0)
+    mona = FaceObservation(MATCH, "Mona", "منى", score=0.62, second_score=0.2, face_px=80)
+    for t in (0.1, 0.2):
+        assoc.finish_job(assoc.begin_job(7, t), mona, t + 0.05)
+    assoc.finish_job(assoc.begin_job(7, 0.3), FaceObservation(UNKNOWN, score=0.1), 0.35)
+    events = [json.loads(l) for l in log.path.read_text(encoding="utf-8").splitlines()]
+    kinds = [e["event"] for e in events]
+    assert kinds == ["track_new", "observation", "observation", "confirmed", "observation", "cleared"]
+    assert events[3]["name"] == "Mona" and events[5]["reason"] == "contradicted"
+    assert all(e["wall"] == 1000.0 for e in events)
+
+
+def test_a_failing_evaluation_log_never_breaks_recognition():
+    assoc = FaceIdentityAssociator()
+    assoc.on_event = lambda event: 1 / 0
+    assoc.observe(1, 0.0)
+    assert assoc.finish_job(assoc.begin_job(1, 0.1), FaceObservation(MATCH, "A", "ا"), 0.15) == "accepted"
+
+
+def test_the_evaluation_log_is_off_by_default():
+    from basira.config import Config
+    assert Config.FACE_EVAL_LOG is False
