@@ -92,6 +92,43 @@ def test_health_needs_no_token_and_reveals_nothing(api):
     assert r.status_code == 200 and r.json() == {"ok": True}
 
 
+def test_health_proves_the_token_to_a_challenge_without_revealing_it(api):
+    import hashlib
+    import hmac
+    base, _, _ = api
+    challenge = "0123456789abcdef0123456789abcdef"
+    body = requests.get(f"{base}/health", params={"challenge": challenge}).json()
+    expected = hmac.new(TOKEN.encode(), f"basira-discovery-v1:{challenge}".encode(), hashlib.sha256).hexdigest()
+    assert body == {"ok": True, "service": "basira", "proof": expected}
+    assert TOKEN not in str(body)
+    other = requests.get(f"{base}/health", params={"challenge": "f" * 32}).json()
+    assert other["proof"] != expected
+
+
+@pytest.mark.parametrize("challenge", ["", "short", "G" * 32, "0" * 33, "../../etc"])
+def test_health_ignores_a_malformed_challenge(api, challenge):
+    base, _, _ = api
+    assert requests.get(f"{base}/health", params={"challenge": challenge}).json() == {"ok": True}
+
+
+def test_status_reports_the_hostname_and_the_server_reports_its_thread(api):
+    import socket
+    base, session, _ = api
+    assert session.get(f"{base}/status").json()["network"] == {"hostname": socket.gethostname()}
+
+
+def test_api_server_alive_follows_its_thread(tmp_path):
+    controller = Controller(StubCamera(), StubDetector(), StubVoice(), None, ocr_reader=StubOcr())
+    server = ApiServer(controller, host="127.0.0.1", port=0, token=TOKEN)
+    assert server.alive is False
+    server.start()
+    assert server.alive is True
+    server.stop()
+    server._thread.join(3)
+    assert server.alive is False
+    controller.close()
+
+
 @pytest.mark.parametrize("path", ["/status", "/detections", "/diagnostics", "/sos", "/faces"])
 def test_everything_else_requires_the_token(api, path):
     base, _, _ = api

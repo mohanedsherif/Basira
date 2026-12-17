@@ -97,7 +97,8 @@ def main():
             print("Press Q to quit | S for scene summary | M to mute\n")
             DisplayLoop(camera, detect, voice, control).run()   # blocks until Q pressed
         else:
-            HeadlessLoop(camera, detect, voice).run()
+            HeadlessLoop(camera, detect, voice,
+                         health_checks=[lambda: api.alive] if api else ()).run()
     except TimeoutError as e:
         print(f"[Startup] {e}")
         exit_code = 1

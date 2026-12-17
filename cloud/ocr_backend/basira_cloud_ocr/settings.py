@@ -14,6 +14,20 @@ Settings of the cloud OCR backend, read once from the environment (never from a 
     BASIRA_OCR_CLIENT_TOKEN_SHA256  comma-separated SHA-256 hex digests of the phone tokens
     OCR_RATE_PER_MINUTE           requests per token per minute (default 6)
     OCR_RATE_PER_DAY              requests per token per UTC day (default 300): a cost ceiling
+    OCR_SERVICE_PER_DAY           readings sent to OpenAI per UTC day, all phones together (default 200)
+    OCR_DAILY_BUDGET_USD          estimated OpenAI spend per UTC day; readings stop once reached
+                                  (default 1.00; 0 switches the budget off)
+    OPENAI_PRICE_INPUT_PER_M      USD per 1M input tokens used for that estimate (default 0.10)
+    OPENAI_PRICE_OUTPUT_PER_M     USD per 1M output tokens (default 0.50)
+    OCR_TOTAL_LIMIT               readings sent to OpenAI in total, ever (default 0 = no total cap)
+    OCR_TOTAL_BUDGET_USD          estimated OpenAI spend in total, ever (default 0 = no total cap)
+    OCR_USAGE_FILE                JSON file that keeps every counter across restarts (e.g. on a
+                                  Railway volume: /data/usage.json). If set and it cannot be read
+                                  or written, readings are refused. Empty: memory only.
+
+Without OCR_USAGE_FILE the counters live in this process's memory: a restart or redeploy starts
+them again from zero. The OpenAI project's own budget (platform.openai.com, Limits) is the ceiling that survives
+restarts; set it as well.
 """
 
 from __future__ import annotations
@@ -52,6 +66,13 @@ class Settings:
     client_token_digests: frozenset = field(default_factory=frozenset)
     rate_per_minute: int = 6
     rate_per_day: int = 300
+    service_per_day: int = 200
+    daily_budget_usd: float = 1.00
+    price_input_per_m: float = 0.10
+    price_output_per_m: float = 0.50
+    total_limit: int = 0
+    total_budget_usd: float = 0.0
+    usage_file: str = ""
 
     @property
     def max_body_bytes(self):
@@ -76,8 +97,14 @@ class Settings:
             out.append("OPENAI_MAX_RETRIES must be 0..2")
         if not 100_000 <= self.max_image_bytes <= 20 * 1024 * 1024:
             out.append("OCR_MAX_IMAGE_BYTES must be 100000..20971520")
-        if self.rate_per_minute < 1 or self.rate_per_day < 1:
-            out.append("OCR_RATE_PER_MINUTE and OCR_RATE_PER_DAY must be at least 1")
+        if self.rate_per_minute < 1 or self.rate_per_day < 1 or self.service_per_day < 1:
+            out.append("OCR_RATE_PER_MINUTE, OCR_RATE_PER_DAY and OCR_SERVICE_PER_DAY must be at least 1")
+        if not 0 <= self.daily_budget_usd <= 100:
+            out.append("OCR_DAILY_BUDGET_USD must be 0..100")
+        if self.total_limit < 0 or not 0 <= self.total_budget_usd <= 1000:
+            out.append("OCR_TOTAL_LIMIT must be >= 0 and OCR_TOTAL_BUDGET_USD 0..1000")
+        if self.price_input_per_m <= 0 or self.price_output_per_m <= 0:
+            out.append("OPENAI_PRICE_INPUT_PER_M and OPENAI_PRICE_OUTPUT_PER_M must be above 0")
         return out
 
 
@@ -98,6 +125,13 @@ def from_env():
         client_token_digests=digests,
         rate_per_minute=_int("OCR_RATE_PER_MINUTE", 6),
         rate_per_day=_int("OCR_RATE_PER_DAY", 300),
+        service_per_day=_int("OCR_SERVICE_PER_DAY", 200),
+        daily_budget_usd=_float("OCR_DAILY_BUDGET_USD", 1.00),
+        price_input_per_m=_float("OPENAI_PRICE_INPUT_PER_M", 0.10),
+        price_output_per_m=_float("OPENAI_PRICE_OUTPUT_PER_M", 0.50),
+        total_limit=_int("OCR_TOTAL_LIMIT", 0),
+        total_budget_usd=_float("OCR_TOTAL_BUDGET_USD", 0.0),
+        usage_file=os.getenv("OCR_USAGE_FILE", "").strip(),
     )
 
 

@@ -28,12 +28,14 @@ def notify_systemd(state):
 
 
 class HeadlessLoop:
-    def __init__(self, camera, detector, voice, stop_event=None, max_seconds=None):
+    def __init__(self, camera, detector, voice, stop_event=None, max_seconds=None, health_checks=()):
         self.camera   = camera
         self.detector = detector
         self.voice    = voice
         self.stop_event  = stop_event or threading.Event()
         self.max_seconds = max_seconds
+        # More callables that must all be true for the watchdog ping (e.g. the API thread alive).
+        self.health_checks = tuple(health_checks)
 
     def _install_signal_handlers(self):
         if threading.current_thread() is not threading.main_thread():
@@ -54,8 +56,9 @@ class HeadlessLoop:
                 print("[Headless] Camera active")
                 self.voice.say(*phrases.READY, "low")
                 announced = True
-            # Only report healthy while the detector thread is alive, so a hang gets a restart.
-            if self.detector.alive:
+            # Only report healthy while the detector thread (and every other check, such as the
+            # phone API's thread) is alive, so a hang or a dead API gets a restart from systemd.
+            if self.detector.alive and all(check() for check in self.health_checks):
                 notify_systemd("WATCHDOG=1")
             if getattr(self.camera, "finished", False):
                 print("[Headless] Recording finished")

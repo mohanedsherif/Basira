@@ -94,6 +94,13 @@ function failureFor(status, code) {
   if (status === 401 || status === 403) {
     return new CloudError('cloud_auth', 'The reading service refused this phone. Check the token in Reading settings.', status);
   }
+  if (status === 429 && ['total_limit', 'total_budget'].includes(code)) {
+    return new CloudError('rate_limited', 'The reading service\'s testing allowance is used up. Its owner must raise it.', status);
+  }
+  if (status === 429 && ['daily_limit', 'service_daily_limit', 'daily_budget'].includes(code)) {
+    // Still "rate_limited" for the glasses (a code they speak); the phone says which ceiling.
+    return new CloudError('rate_limited', 'Today\'s reading limit is reached. Readings resume tomorrow.', status);
+  }
   if (status === 429) return new CloudError('rate_limited', 'Too many readings. Wait a moment.', status);
   if (status === 504 || code === 'provider_timeout') {
     return new CloudError('backend_timeout', 'The reading service took too long.', status);
@@ -138,4 +145,62 @@ export async function recognizeImages({ endpoint, token, images, language = null
   }
   if (!response.ok) throw failureFor(response.status, payload?.error?.code);
   return { result: validateCloudResult(payload), cloudMs: now() - started };
+}
+
+// ── Reading service health (GET <endpoint>/api/v1/status, cloud/ocr_backend) ──
+// Free for the service: it never calls a paid OpenAI API. level: ok | warning | danger | off.
+export const SERVICE_HEALTH_TEXT = {
+  not_set_up: { level: 'off', text: 'Not set up: enter the service address and token in Reading settings.' },
+  off: { level: 'off', text: 'Cloud reading is switched off in Reading settings.' },
+  checking: { level: 'warning', text: 'Checking the reading service...' },
+  ready: { level: 'ok', text: 'Reading service ready.' },
+  no_internet: { level: 'danger', text: 'The phone cannot reach the reading service. Check the internet connection.' },
+  timeout: { level: 'danger', text: 'The reading service did not answer in time.' },
+  token_refused: { level: 'danger', text: 'The reading service refused this phone\'s token. Check it in Reading settings.' },
+  not_configured: { level: 'danger', text: 'The reading service is missing its server settings (OpenAI key or phone token digest).' },
+  provider_auth: { level: 'danger', text: 'OpenAI refused the service\'s API key.' },
+  model_unavailable: { level: 'danger', text: 'The configured AI model is not available to the service.' },
+  provider_unreachable: { level: 'danger', text: 'The reading service cannot reach OpenAI right now.' },
+  provider_busy: { level: 'warning', text: 'OpenAI is busy or the account\'s quota is used up.' },
+  provider_error: { level: 'warning', text: 'The reading service could not check OpenAI.' },
+  limit_reached: { level: 'warning', text: 'The reading limit is reached (today\'s, or the testing allowance). No more readings are sent.' },
+  not_basira: { level: 'danger', text: 'That address is not a BASIRA reading service.' },
+  unavailable: { level: 'danger', text: 'The reading service is unavailable right now.' },
+};
+
+export function describeServiceHealth(state) {
+  return SERVICE_HEALTH_TEXT[state] ?? SERVICE_HEALTH_TEXT.unavailable;
+}
+
+// Resolves to { state, limits?, model? }; never throws. The token goes only to an HTTPS address
+// (or the development loopback addresses that normaliseEndpoint allows).
+export async function checkService({ endpoint, token, enabled = true, fetchImpl = fetch, timeoutMs = 8000 }) {
+  const url = normaliseEndpoint(endpoint);
+  if (!url || !cloudConfigured(endpoint, token)) return { state: 'not_set_up' };
+  if (!enabled) return { state: 'off' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetchImpl(`${url}/api/v1/status`, {
+      method: 'GET', headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+    });
+  } catch (error) {
+    return { state: error?.name === 'AbortError' ? 'timeout' : 'no_internet' };
+  } finally {
+    clearTimeout(timer);
+  }
+  let body = null;
+  try { body = await response.json(); } catch { body = null; }
+  if (response.status === 401 || response.status === 403) return { state: 'token_refused' };
+  if (!response.ok) return { state: 'unavailable' };
+  if (!body || body.service !== 'basira-cloud-ocr') return { state: 'not_basira' };
+  const extra = { limits: body.limits ?? null, model: typeof body.model === 'string' ? body.model : null };
+  if (!body.configured) return { state: 'not_configured', ...extra };
+  if (body.provider?.state === 'error') {
+    const code = body.provider.code;
+    return { state: SERVICE_HEALTH_TEXT[code] ? code : 'provider_error', ...extra };
+  }
+  if (body.limit_reached) return { state: 'limit_reached', ...extra };
+  return { state: body.ready ? 'ready' : 'unavailable', ...extra };
 }

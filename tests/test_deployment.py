@@ -345,16 +345,33 @@ def test_shell_syntax(root, name):
 
 
 @pytest.mark.parametrize("name", ["deploy_pi.sh", "setup_pi.sh", "verify_pi.sh", "install_release.sh",
-                                  "health_gate.sh", "pair_phone.sh", "run_pi_validation.sh"])
+                                  "health_gate.sh", "pair_phone.sh", "run_pi_validation.sh",
+                                  "demo_rehearsal.sh"])
 def test_scripts_use_unix_line_endings(root, name):
     assert b"\r\n" not in (root / "scripts" / "deploy" / name).read_bytes()
 
 
 def test_service_file_is_complete(root):
     text = (root / "deployment/basira.service").read_text(encoding="utf-8")
-    for needle in ("Type=notify", "WatchdogSec=", "Restart=on-failure", "BASIRA_PROFILE=__PROFILE__",
+    for needle in ("Type=notify", "WatchdogSec=", "Restart=always", "StartLimitIntervalSec=0",
+                   "RestartPreventExitStatus=2", "BASIRA_PROFILE=__PROFILE__",
                    "EnvironmentFile=", "__USER__", "__HOME__", "MemoryMax=", "XDG_RUNTIME_DIR=/run/user/__UID__"):
         assert needle in text
+
+
+def test_health_probe_is_installed_root_owned_and_restarts_a_silent_api(root):
+    probe = (root / "deployment/health_probe.sh").read_text(encoding="utf-8")
+    timer = (root / "deployment/basira-health.timer").read_text(encoding="utf-8")
+    unit = (root / "deployment/basira-health.service").read_text(encoding="utf-8")
+    setup = (root / "scripts/deploy/setup_pi.sh").read_text(encoding="utf-8")
+    for name in ("health_probe.sh", "basira-health.service", "basira-health.timer"):
+        assert b"\r\n" not in (root / "deployment" / name).read_bytes()
+    assert "/health" in probe and "systemctl restart --no-block" in probe and "is-failed" in probe
+    assert "install_release" in probe                         # never fights a release install
+    assert "OnUnitActiveSec=30" in timer and "WantedBy=timers.target" in timer
+    assert "ExecStart=/usr/local/lib/basira/health_probe.sh" in unit and "User=" not in unit
+    assert "-o root -g root -m 755 \"$APP/deployment/health_probe.sh\" /usr/local/lib/basira/" in setup
+    assert "enable --now basira-health.timer" in setup
 
 
 def test_release_allow_list_excludes_private_and_windows_files(tmp_path):

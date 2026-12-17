@@ -6,6 +6,7 @@ import * as SecureStore from 'expo-secure-store';
 // Expo's own fetch (no extra native module, works in Expo Go): raw bytes in both directions, used
 // for the OCR photographs (glasses -> phone -> reading service).
 import { fetch as expoFetch } from 'expo/fetch';
+import * as Network from 'expo-network';
 
 import { createCredentialStore } from './src/credentials';
 import DiagnosticsPanel from './src/DiagnosticsPanel';
@@ -15,6 +16,9 @@ import Location from './src/location';
 import { createSosQueue, describeSosEvent, prepareLocation, pressSos, shouldFollowSos } from './src/sos';
 import { DEFAULT_OCR_SETTINGS, createOcrWorker } from './src/ocr';
 import { createOcrSettingsStore, sanitiseOcrSettings } from './src/ocrSettings';
+import { checkService, describeServiceHealth } from './src/cloudOcr';
+import { discoverGlasses } from './src/discovery';
+import { createReconnector } from './src/reconnect';
 
 import {
   createClient,
@@ -30,6 +34,7 @@ import {
   cancelErrorMessage,
   connectionErrorMessage,
   connectionState,
+  healthRows,
   sosHistoryRows,
 } from './src/status';
 import { markTiming } from './src/devTiming';
@@ -55,6 +60,37 @@ const sosQueue = createSosQueue(Platform.OS === 'web'
   ? { get: async () => sosQueueMemory.get(SOS_QUEUE_KEY) ?? null, set: async (v) => { sosQueueMemory.set(SOS_QUEUE_KEY, v); } }
   : { get: () => SecureStore.getItemAsync(SOS_QUEUE_KEY), set: (v) => SecureStore.setItemAsync(SOS_QUEUE_KEY, v) });
 const WORKER_ID = `${Platform.OS}-${Math.random().toString(36).slice(2, 10)}`;
+// The reading service's address, built into the app (mobile/.env: EXPO_PUBLIC_BASIRA_OCR_ENDPOINT).
+// Not a secret: the service refuses every request without this phone's own token, which is never
+// built in; it is entered once in Reading settings and kept in SecureStore.
+const DEFAULT_OCR_ENDPOINT = process.env.EXPO_PUBLIC_BASIRA_OCR_ENDPOINT ?? '';
+const SERVICE_CHECK_MS = 60000;
+// The phone's own address tells the glasses search which network to look in. Never fatal.
+const phoneIp = async () => {
+  if (Platform.OS === 'web') return null;
+  const ip = await Network.getIpAddressAsync();
+  return ip && ip !== '0.0.0.0' ? ip : null;
+};
+const HEALTH_STYLE = { ok: 'safe', warning: 'warning', danger: 'danger', off: 'healthOff' };
+
+function HealthPanel({ rows }) {
+  return (
+    <View accessibilityLabel="System health" style={styles.healthPanel}>
+      {rows.map((row) => (
+        <View
+          accessible
+          accessibilityLabel={`${row.label}: ${row.text}`}
+          key={row.key}
+          style={styles.healthRow}
+        >
+          <View style={[styles.healthDot, styles[HEALTH_STYLE[row.level] ?? 'healthOff']]} />
+          <Text style={styles.healthLabel}>{row.label}</Text>
+          <Text style={styles.healthText}>{row.text}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
 const WEB_SESSION_NOTE = 'In the browser the connection is kept only until this page is reloaded. '
   + 'After a reload, pair again with a new code.';
 
@@ -242,6 +278,11 @@ function Screen() {
   // Storage problems are shown apart from network errors, so they never read as "Offline".
   const [storageNotice, setStorageNotice] = useState('');
   const [showDiagnostics, setShowDiagnostics] = useState(false);   // demo view, polls only while open
+  const [searching, setSearching] = useState(false);   // looking for the glasses at a new address
+  const [connectionNotice, setConnectionNotice] = useState('');
+  const hostnameRef = useRef(null);                     // the glasses' name from /status, for <name>.local
+  const [serviceHealth, setServiceHealth] = useState({ state: 'not_set_up' });
+  const [serviceCheck, setServiceCheck] = useState(0); // bump to check the reading service now
   const pendingRequest = useRef(null);
   const connectingRef = useRef(false);
   // Cloud text reading: preferences, the reading-service token, and the worker's state.
@@ -264,7 +305,8 @@ function Screen() {
 
   useEffect(() => {
     credentials.load()
-      .then(({ address: savedAddress, token: savedToken }) => {
+      .then(async ({ address: savedAddress, token: savedToken }) => {
+        hostnameRef.current = await credentials.loadHostname().catch(() => null);
         if (savedAddress) setAddress(savedAddress);
         if (savedToken) setToken(savedToken);
         if (savedAddress && savedToken) {
@@ -320,7 +362,21 @@ function Screen() {
     let facesLoaded = false;
     setAnswered(false);
     setOnline(false);
+    setSearching(false);
     const started = Date.now();
+    // The glasses may come back at another address (new DHCP lease, another network): after a few
+    // failed rounds, look for them with a token proof (src/discovery.js) and move there.
+    const reconnector = createReconnector({
+      discover: (args) => discoverGlasses(args),
+      getPhoneIp: phoneIp,
+      onSearching: setSearching,
+      onFound: (baseUrl) => {
+        credentials.saveAddress(baseUrl).catch(() => {});
+        setAddress(baseUrl);
+        setConnectionNotice(`Found the glasses at a new address (${baseUrl.replace(/^https?:\/\//, '')}).`);
+        setConnection((current) => (current ? { ...current, baseUrl } : current));
+      },
+    });
 
     const poller = startPolling({
       tick: async () => {
@@ -335,6 +391,12 @@ function Screen() {
           facesLoaded = true;            // also retried after the glasses come back
           client.faces().then((body) => setFaces(body.faces)).catch(() => { facesLoaded = false; });
         }
+        reconnector.success();
+        const name = nextStatus?.network?.hostname;
+        if (typeof name === 'string' && name && name !== hostnameRef.current) {
+          hostnameRef.current = name;
+          credentials.saveHostname(name).catch(() => {});
+        }
         setStatus(nextStatus);
         setBoxes(nextDetections.boxes);
         setAlerts(nextDetections.alerts);
@@ -343,10 +405,11 @@ function Screen() {
         setAnswered(true);
         setError('');
       },
-      onFailure: (e) => {
+      onFailure: (e, failures) => {
         setOnline(false);
         setAnswered(true);
         setError(connectionErrorMessage(e));
+        reconnector.failure(failures, e, { ...connection, hostname: hostnameRef.current });
       },
     });
 
@@ -356,13 +419,17 @@ function Screen() {
     });
     return () => {
       poller.stop();
+      reconnector.stop();
       subscription.remove();
     };
-  }, [client]);
+  }, [client]);   // eslint-disable-line react-hooks/exhaustive-deps -- connection changes only with client
 
   useEffect(() => {
     ocrSettingsStore.load().then(({ settings, cloudToken: token }) => {
-      setOcrSettings(settings);
+      // First start: the built-in service address (switched off until the user turns it on).
+      setOcrSettings(!settings.cloudEndpoint && DEFAULT_OCR_ENDPOINT
+        ? sanitiseOcrSettings({ ...settings, cloudEndpoint: DEFAULT_OCR_ENDPOINT, cloudEnabled: false })
+        : settings);
       setCloudToken(token);
     });
     const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
@@ -378,6 +445,29 @@ function Screen() {
     setCloudToken(token);
     ocrSettingsStore.saveCloudToken(token).catch(() => setStorageNotice('Could not save the cloud token on this device.'));
   }, []);
+
+  // Reading service indicator: GET /api/v1/status (free) when the settings change, every minute
+  // while the app is in the foreground, and on request. Typing is debounced.
+  useEffect(() => {
+    if (!appActive) return undefined;
+    let cancelled = false;
+    let timer = null;
+    const check = async () => {
+      const result = await checkService({
+        endpoint: cleanOcrSettings.cloudEndpoint, token: cloudToken, enabled: cleanOcrSettings.cloudEnabled,
+        fetchImpl: Platform.OS === 'web' ? fetch : expoFetch,
+      });
+      if (cancelled) return;
+      setServiceHealth(result);
+      if (!['not_set_up', 'off'].includes(result.state)) timer = setTimeout(check, SERVICE_CHECK_MS);
+    };
+    setServiceHealth((current) => (['not_set_up', 'off'].includes(current.state) ? current : { ...current, state: 'checking' }));
+    timer = setTimeout(check, 800);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [appActive, cleanOcrSettings.cloudEndpoint, cleanOcrSettings.cloudEnabled, cloudToken, serviceCheck]);
 
   // The reading worker runs only while the app is in the foreground and connected. It is stopped
   // in the background: a suspended JavaScript worker would only make the glasses wait. It polls
@@ -518,8 +608,10 @@ function Screen() {
   const detectionOk = status?.detector?.detection_state === 'ACTIVE';
   const audio = audioStatus(status);
   const history = sosHistoryRows(sosEvents);
-  const pill = connectionState({ restoring, client, online, answered });
-  const showForm = !restoring && (!client || (!online && answered && error));
+  const pill = connectionState({ restoring, client, online, answered, searching });
+  const showForm = !restoring && !searching && (!client || (!online && answered && error));
+  const reading = describeServiceHealth(serviceHealth.state);
+  const health = healthRows({ online, searching, status, reading: client || serviceHealth.state !== 'not_set_up' ? reading : null });
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -541,6 +633,11 @@ function Screen() {
             <Text style={styles.statusText}>{pill.text}</Text>
           </View>
         </View>
+
+        {client ? <HealthPanel rows={health} /> : null}
+        {connectionNotice && online ? (
+          <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{connectionNotice}</Text>
+        ) : null}
 
         {storageNotice ? (
           <Text accessibilityLiveRegion="polite" style={styles.noticeText}>{storageNotice}</Text>
@@ -616,7 +713,9 @@ function Screen() {
           cloudToken={cloudToken}
           onChangeCloudToken={changeCloudToken}
           onChangeSettings={changeOcrSettings}
+          onCheckService={() => setServiceCheck((n) => n + 1)}
           online={online}
+          serviceHealth={reading}
           settings={cleanOcrSettings}
           uiLanguage={status?.language === 'ar' ? 'ar' : 'en'}
           worker={ocrWorker}
@@ -808,6 +907,38 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 23,
     marginTop: 12,
+  },
+  healthPanel: {
+    backgroundColor: '#172630',
+    borderRadius: 8,
+    marginBottom: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  healthRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    minHeight: 32,
+  },
+  healthDot: {
+    borderRadius: 6,
+    height: 12,
+    width: 12,
+  },
+  healthOff: {
+    backgroundColor: '#5b6b75',
+  },
+  healthLabel: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+    width: 150,
+  },
+  healthText: {
+    color: '#c9d6de',
+    flex: 1,
+    fontSize: 14,
   },
   noticeText: {
     color: '#f2b84b',

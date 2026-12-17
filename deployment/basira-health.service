@@ -1,0 +1,12 @@
+# Installed by scripts/deploy/setup_pi.sh --service. Run by basira-health.timer; see
+# /usr/local/lib/basira/health_probe.sh (a root-owned copy of deployment/health_probe.sh).
+[Unit]
+Description=Basira health probe (restarts basira.service when its API stops answering)
+After=basira.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/basira/health_probe.sh
+Environment=BASIRA_API_PORT=__PORT__
+NoNewPrivileges=true
+PrivateTmp=true

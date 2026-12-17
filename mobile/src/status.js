@@ -34,8 +34,9 @@ export function connectionErrorMessage(error) {
 
 // Header pill. "Connecting" while the saved connection is read and until the glasses first answer
 // or fail, so a slow or absent Pi is never shown as an empty screen.
-export function connectionState({ restoring, client, online, answered }) {
+export function connectionState({ restoring, client, online, answered, searching = false }) {
   if (online) return { text: 'Online', label: 'Glasses connected', style: null };
+  if (searching) return { text: 'Searching', label: 'Looking for the glasses on the network', style: 'wait' };
   if (restoring || (client && !answered)) {
     return { text: 'Connecting', label: 'Connecting to the glasses', style: 'wait' };
   }
@@ -80,4 +81,26 @@ export function sosHistoryRows(events, limit = 10) {
     cancellable: canCancelSos(event),
     falseAlarm: canMarkFalseAlarm(event),
   }));
+}
+
+// The health panel at the top of the screen: one row per part the demonstration depends on.
+// level: ok | warning | danger | off. Every value comes from the glasses' /status or from the
+// reading service's /api/v1/status (src/cloudOcr.js checkService); nothing is assumed.
+export function healthRows({ online, searching = false, status = null, reading = null }) {
+  const rows = [];
+  if (online) rows.push({ key: 'glasses', label: 'Glasses', level: 'ok', text: 'Connected' });
+  else if (searching) rows.push({ key: 'glasses', label: 'Glasses', level: 'warning', text: 'Searching the network...' });
+  else rows.push({ key: 'glasses', label: 'Glasses', level: 'danger', text: 'Not connected' });
+  if (online && status) {
+    rows.push(status.camera?.connected
+      ? { key: 'camera', label: 'Camera', level: 'ok', text: 'Working' }
+      : { key: 'camera', label: 'Camera', level: 'danger', text: 'Lost' });
+    rows.push(status.detector?.detection_state === 'ACTIVE'
+      ? { key: 'detection', label: 'Obstacle detection', level: 'ok', text: 'Active (offline)' }
+      : { key: 'detection', label: 'Obstacle detection', level: 'danger', text: 'Not working' });
+    const audio = audioStatus(status);
+    rows.push({ key: 'voice', label: 'Voice', level: audio.level, text: audio.text });
+  }
+  if (reading) rows.push({ key: 'reading', label: 'Reading service', level: reading.level, text: reading.text });
+  return rows;
 }

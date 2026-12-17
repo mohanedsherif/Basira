@@ -1,0 +1,11 @@
+# Installed by scripts/deploy/setup_pi.sh --service. Probes the glasses' API every 30 s.
+[Unit]
+Description=Basira health probe every 30 seconds
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=30
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

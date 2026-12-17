@@ -51,8 +51,10 @@ const PROVIDER_NAMES = {
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
+const HEALTH_COLOUR = { ok: '#46f2a7', warning: '#ffd27a', danger: '#ff9b9b', off: '#9eb2bf' };
+
 export default function OcrPanel({ client, online, uiLanguage, worker, settings, cloudToken,
-  onChangeSettings, onChangeCloudToken }) {
+  onChangeSettings, onChangeCloudToken, serviceHealth = null, onCheckService = null }) {
   const t = ocrText(uiLanguage);
   const rtl = uiLanguage === 'ar';
   const [job, setJob] = useState(null);
@@ -116,6 +118,15 @@ export default function OcrPanel({ client, online, uiLanguage, worker, settings,
     <View style={styles.section}>
       <Text accessibilityRole="header" style={[styles.title, rtl && styles.textRtl]}>{t.title}</Text>
       <Text style={[styles.muted, rtl && styles.textRtl]}>{workerLine}</Text>
+      {serviceHealth ? (
+        <Text
+          accessibilityLabel={`Reading service: ${serviceHealth.text}`}
+          accessibilityLiveRegion="polite"
+          style={[styles.health, { color: HEALTH_COLOUR[serviceHealth.level] ?? HEALTH_COLOUR.off }]}
+        >
+          {serviceHealth.text}
+        </Text>
+      ) : null}
       {configured && settings.cloudEnabled ? <Text style={[styles.muted, rtl && styles.textRtl]}>{t.background}</Text> : null}
 
       <Button
@@ -221,6 +232,13 @@ export default function OcrPanel({ client, online, uiLanguage, worker, settings,
             style={styles.input}
             value={cloudToken}
           />
+          {onCheckService ? (
+            <Button
+              hint="Asks the reading service whether it is ready. Free: nothing is read and OpenAI is not billed."
+              label={uiLanguage === 'ar' ? 'فحص خدمة القراءة' : 'Check reading service'}
+              onPress={onCheckService}
+            />
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -233,6 +251,7 @@ const styles = StyleSheet.create({
   muted: { color: '#9eb2bf', fontSize: 13, lineHeight: 18, marginBottom: 4 },
   state: { color: '#e8f1f5', fontSize: 16, fontWeight: '700', marginTop: 10 },
   error: { color: '#ff9b9b', fontSize: 15, fontWeight: '700', marginTop: 8 },
+  health: { fontSize: 14, fontWeight: '700', marginBottom: 4 },
   warning: { color: '#ffd27a', fontSize: 14, fontWeight: '600', marginTop: 8 },
   button: { alignItems: 'center', backgroundColor: '#24404d', borderRadius: 8, justifyContent: 'center',
     marginTop: 10, minHeight: 52, paddingHorizontal: 14, paddingVertical: 12 },

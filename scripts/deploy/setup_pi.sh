@@ -4,6 +4,8 @@
 #   bash scripts/deploy/setup_pi.sh                        # basira-core: packages, venv, dependencies
 #   bash scripts/deploy/setup_pi.sh --edition full         # basira-full: also OCR and depth runtimes
 #   bash scripts/deploy/setup_pi.sh --edition core --service   # also install and enable systemd
+#   bash scripts/deploy/setup_pi.sh --edition full --service-only  # only (re)install the boot service
+#                                                          # and the health timer, nothing else
 #   bash scripts/deploy/setup_pi.sh --fresh-venv           # first run over an older install
 #   bash scripts/deploy/setup_pi.sh --keep-system-torch    # Debian python3-torch stays for other software
 #
@@ -29,12 +31,14 @@ USER=${USER:-$(id -un)}     # unset in some non-login shells (containers, some s
 APP="$BASE/app"
 VENV="$BASE/venv"
 INSTALL_SERVICE=false
+SERVICE_ONLY=false
 EDITION=core
 FRESH_VENV=false
 KEEP_SYSTEM_TORCH=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --service) INSTALL_SERVICE=true ;;
+        --service-only) INSTALL_SERVICE=true; SERVICE_ONLY=true ;;
         # Move an existing venv aside (never deleted) and build a clean one. Use it the first
         # time over an older installation, whose leftover packages pip would otherwise keep.
         --fresh-venv) FRESH_VENV=true ;;
@@ -52,10 +56,36 @@ done
 say()  { printf '\n== %s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+install_service() {
+    say "Installing the systemd service ($PROFILE)"
+    sudo loginctl enable-linger "$USER"     # audio session without anyone logged in
+    sed -e "s|__USER__|$USER|g" -e "s|__UID__|$(id -u)|g" -e "s|__HOME__|$HOME|g" \
+        -e "s|__PROFILE__|$PROFILE|g" \
+        "$APP/deployment/basira.service" \
+        | sudo tee /etc/systemd/system/basira.service >/dev/null
+    # Health probe: a root-owned copy of the script (the app user must not edit what root runs),
+    # run every 30 s by a timer; restarts basira.service when its API stops answering.
+    API_PORT=$([ -f "$BASE/.env" ] && sed -n 's/^BASIRA_API_PORT=\([0-9]\{1,5\}\)[[:space:]]*$/\1/p' "$BASE/.env" | tail -n 1 || true)
+    sudo install -d -o root -g root -m 755 /usr/local/lib/basira
+    sudo install -o root -g root -m 755 "$APP/deployment/health_probe.sh" /usr/local/lib/basira/health_probe.sh
+    sed -e "s|__PORT__|${API_PORT:-8765}|g" "$APP/deployment/basira-health.service" \
+        | sudo tee /etc/systemd/system/basira-health.service >/dev/null
+    sudo install -o root -g root -m 644 "$APP/deployment/basira-health.timer" /etc/systemd/system/basira-health.timer
+    sudo systemctl daemon-reload
+    sudo systemctl enable basira.service
+    sudo systemctl enable --now basira-health.timer
+    echo "Enabled at boot: basira.service and basira-health.timer. Start it now with: sudo systemctl start basira"
+}
+
 case "$EDITION" in core|full) ;; *) fail "--edition must be core or full (got '$EDITION')" ;; esac
 PROFILE="basira-$EDITION"
 [ -f "$APP/requirements-pi.txt" ] || fail "run scripts/deploy/deploy_pi.sh first: $APP/requirements-pi.txt is missing"
 [ -f "$APP/config/profiles/$PROFILE.env" ] || fail "profile $APP/config/profiles/$PROFILE.env is missing"
+if $SERVICE_ONLY; then
+    [ -x "$VENV/bin/python" ] && [ -f "$BASE/.env" ] || fail "--service-only needs a completed setup (venv and ~/basira/.env)"
+    install_service
+    exit 0
+fi
 
 say "Checking the device (edition: $EDITION)"
 ARCH=$(uname -m)
@@ -220,15 +250,7 @@ BASIRA_PROFILE=$PROFILE BASIRA_RUNTIME_DIR="$BASE/data" BASIRA_MODELS_DIR="$BASE
     || echo "WARNING: prewarm failed; phrases will be synthesised on first use"
 
 if $INSTALL_SERVICE; then
-    say "Installing the systemd service ($PROFILE)"
-    sudo loginctl enable-linger "$USER"     # audio session without anyone logged in
-    sed -e "s|__USER__|$USER|g" -e "s|__UID__|$(id -u)|g" -e "s|__HOME__|$HOME|g" \
-        -e "s|__PROFILE__|$PROFILE|g" \
-        "$APP/deployment/basira.service" \
-        | sudo tee /etc/systemd/system/basira.service >/dev/null
-    sudo systemctl daemon-reload
-    sudo systemctl enable basira.service
-    echo "Enabled. Start it with: sudo systemctl start basira"
+    install_service
 fi
 
 say "Done ($PROFILE). Next: bash scripts/deploy/verify_pi.sh"

@@ -32,6 +32,12 @@ The `200` answer has `status` (`completed`, `partial`, `no_text`, `unreadable` o
 the model), `model` and `usage{input_tokens, output_tokens}`. A word that could not be read is
 written `[?]`.
 
+`GET /api/v1/status` (same bearer token) feeds the app's health indicator and
+`scripts/check_deployment.py`. It returns `service`, `ready`, `configured`, `problems`, `model`,
+`provider{state, code}`, `limits` (this phone's and the service's counts today, and the estimated
+spend) and `limit_reached`. Whether OpenAI accepts the key and model is checked with the free
+`models.retrieve`, at most every 5 minutes (30 s after a failure). It never makes a paid call.
+
 Errors are `{"error": {"code", "message"}}`:
 
 | HTTP | code | meaning |
@@ -40,6 +46,7 @@ Errors are `{"error": {"code", "message"}}`:
 | 400 / 411 / 413 / 415 | `wrong_image_count`, `bad_request`, `bad_multipart`, `length_required`, `request_too_large`, `image_too_large`, `not_jpeg`, `invalid_image`, `bad_dimensions` | the request was refused before OpenAI was called |
 | 409 | `duplicate_request` | this glasses job was already read |
 | 429 | `rate_limited`, `daily_limit` | per-token limits (`Retry-After` is set) |
+| 429 | `service_daily_limit`, `daily_budget` | the service-wide daily ceilings, all phones together (`Retry-After` = until 00:00 UTC) |
 | 502 | `provider_auth`, `provider_rejected`, `provider_error`, `malformed_model_output`, `incomplete_model_output`, `model_refused` | OpenAI refused, failed or answered outside the schema |
 | 503 | `not_configured`, `provider_unreachable`, `provider_busy` | missing key/tokens, no route to OpenAI, or OpenAI rate limit or quota |
 | 504 | `provider_timeout` | no answer within `OCR_TIMEOUT_SECONDS` |
@@ -84,6 +91,12 @@ put them in the app.
 | `OCR_MAX_IMAGES` / `OCR_MAX_IMAGE_BYTES` / `OCR_MAX_IMAGE_SIDE` | 3 / 4 MiB / 4096 | |
 | `BASIRA_OCR_CLIENT_TOKEN_SHA256` | — | comma-separated digests, one per phone; remove one to revoke that phone |
 | `OCR_RATE_PER_MINUTE` / `OCR_RATE_PER_DAY` | 6 / 300 | per token, in memory, so run **one** instance |
+| `OCR_SERVICE_PER_DAY` | 200 | readings sent to OpenAI per UTC day, all phones together |
+| `OCR_DAILY_BUDGET_USD` | 1.00 | estimated spend per UTC day (OpenAI's token counts × the prices below); 0 = off. A refused or timed-out answer that OpenAI may have billed is counted at the worst case |
+| `OPENAI_PRICE_INPUT_PER_M` / `OPENAI_PRICE_OUTPUT_PER_M` | 0.10 / 0.50 | USD per 1M tokens for that estimate; check the pricing page |
+
+The daily counters are in memory and start again after a restart or redeploy. Also set a monthly
+budget on the OpenAI project: that one survives restarts.
 
 Create a phone token:
 
@@ -115,6 +128,10 @@ address for the PC). A real phone needs HTTPS. For a test with a real phone on t
 (local CA, firewall, iPhone trust), follow `audit_reports/CLOUD_OCR_LOCAL_TEST_GUIDE.md`.
 
 ## Deploy (HTTPS). Not done: it needs your approval and may be billed
+
+Railway, step by step (CLI from this folder, sealed variables, healthcheck `/healthz`, one
+replica, generated HTTPS domain, then `python scripts/check_deployment.py https://…`):
+`audit_reports/GRADUATION_DEMO_RUNBOOK.md`, Part A.
 
 The `Dockerfile` runs one uvicorn worker on `$PORT` behind the host's TLS. For example, on Google
 Cloud Run:

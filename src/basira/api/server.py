@@ -16,6 +16,11 @@ phone sends it to POST /pair and receives the token. A PIN works once, and
 PAIRING_MAX_ATTEMPTS wrong PINs close the window. Neither the PIN nor the token is logged.
 
     GET  /health                 liveness, no auth, reveals nothing
+    GET  /health?challenge=<32 hex>  also no auth: {"ok", "service": "basira", "proof"}, where proof
+                                 = HMAC-SHA256(key=API token, "basira-discovery-v1:" + challenge).
+                                 The app looks for its glasses after an address change with this:
+                                 a device that cannot answer with the right proof never receives
+                                 the token. The proof does not reveal the token.
     POST /pairing/start          (auth) open a pairing window: {"pin", "expires_in"}
     POST /pair                   {"pin"} -> {"token"} while a window is open, no auth
     GET  /status                 camera, detector, voice and SOS state
@@ -64,12 +69,14 @@ picture and the result additionally need the job's claim token, issued to one wo
     POST /ocr/jobs/<id>/result       {"claim_token", "status", "provider", "lines", ...}
 """
 
+import hashlib
 import hmac
 import ipaddress
 import json
 import math
 import re
 import secrets
+import socket
 import sqlite3
 import threading
 import time
@@ -87,6 +94,8 @@ PAIRING_MAX_ATTEMPTS = 5
 CORS_METHODS = frozenset(("GET", "POST", "DELETE"))
 CORS_HEADERS = frozenset(("authorization", "content-type"))   # the web build runs no OCR worker
 OCR_JOB_ID = re.compile(r"^[a-f0-9]{16}$")
+DISCOVERY_CHALLENGE = re.compile(r"^[a-f0-9]{32}$")
+DISCOVERY_CONTEXT = "basira-discovery-v1:"
 
 
 def json_safe(value):
@@ -275,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Origin") and self.headers.get("Origin") not in self.server.cors_origins:
                 return self._reply(403, {"error": "CORS origin not allowed"})
             if method == "GET" and path == "/health":
-                return self._reply(200, {"ok": True})
+                return self._reply(200, self._health())
             if method == "POST" and path == "/pair":
                 return self._reply(200, self._pair(self._read_json()))
             if not self._authorised():
@@ -292,10 +301,21 @@ class Handler(BaseHTTPRequestHandler):
             print(f"[API] {method} {path}: {type(e).__name__}: {e}")
             self._reply(500, {"error": "internal error"})
 
+    def _health(self):
+        query = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+        challenge = (query.get("challenge") or [""])[0]
+        if not DISCOVERY_CHALLENGE.fullmatch(challenge) or not self.server.token:
+            return {"ok": True}
+        proof = hmac.new(self.server.token.encode(), f"{DISCOVERY_CONTEXT}{challenge}".encode(), hashlib.sha256)
+        return {"ok": True, "service": "basira", "proof": proof.hexdigest()}
+
     def _route(self, method, path):
         parts = path.strip("/").split("/")
         if method == "GET" and path == "/status":
-            return self.controller.status()
+            out = self.controller.status()
+            # The app keeps <hostname>.local as a second way to find the glasses after an IP change.
+            out["network"] = {"hostname": socket.gethostname()}
+            return out
         if method == "GET" and path == "/detections":
             return self.controller.detections()
         if method == "GET" and path == "/diagnostics":
@@ -608,6 +628,11 @@ class ApiServer:
         self._server.cors_origins = frozenset(
             Config.API_DEV_CORS_ORIGINS if cors_origins is None else cors_origins)
         self._thread = None
+
+    @property
+    def alive(self):
+        """The serving thread runs (checked by the systemd watchdog in control/headless.py)."""
+        return self._thread is not None and self._thread.is_alive()
 
     @property
     def port(self):

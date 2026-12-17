@@ -9,6 +9,8 @@
 
 export const ADDRESS_KEY = 'basira.address';
 export const TOKEN_KEY = 'basira.token';
+// The glasses' hostname from /status (not secret): <hostname>.local is a second way to find them.
+export const HOSTNAME_KEY = 'basira.hostname';
 
 export class StorageError extends Error {}
 
@@ -56,7 +58,11 @@ export function createCredentialStore({ platform, secureStore }) {
       await backend.set(TOKEN_KEY, token);
     }, 'Could not save the connection on this device.'),
     clear: () => guarded(async () => {
-      await Promise.all([backend.remove(ADDRESS_KEY), backend.remove(TOKEN_KEY)]);
+      await Promise.all([backend.remove(ADDRESS_KEY), backend.remove(TOKEN_KEY), backend.remove(HOSTNAME_KEY)]);
     }, 'Could not remove the saved connection.'),
+    // After the glasses were found at a new address: keep the token, replace the address.
+    saveAddress: (address) => guarded(() => backend.set(ADDRESS_KEY, address), 'Could not save the new address.'),
+    loadHostname: () => guarded(async () => (await backend.get(HOSTNAME_KEY)) ?? null, 'Could not read the saved name.'),
+    saveHostname: (hostname) => guarded(() => backend.set(HOSTNAME_KEY, hostname), 'Could not save the glasses name.'),
   };
 }

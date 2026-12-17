@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createClient, pairWithCode } from '../src/api.js';
-import { ADDRESS_KEY, StorageError, TOKEN_KEY, createCredentialStore } from '../src/credentials.js';
+import { ADDRESS_KEY, HOSTNAME_KEY, StorageError, TOKEN_KEY, createCredentialStore } from '../src/credentials.js';
 import { startPolling } from '../src/poller.js';
 
 const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
@@ -122,7 +122,7 @@ test('android removes the token from SecureStore', async () => {
   await store.save({ address: 'pi', token: 'tok' });
   await store.clear();
   assert.equal(secure.values.size, 0);
-  assert.deepEqual(secure.calls.filter(([op]) => op === 'delete').map(([, key]) => key).sort(), [ADDRESS_KEY, TOKEN_KEY]);
+  assert.deepEqual(secure.calls.filter(([op]) => op === 'delete').map(([, key]) => key).sort(), [ADDRESS_KEY, HOSTNAME_KEY, TOKEN_KEY].sort());
 });
 
 // ── Failures ──

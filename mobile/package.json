@@ -7,6 +7,7 @@
     "expo": "~58.1.3",
     "expo-build-properties": "~58.0.12",
     "expo-location": "~58.0.24",
+    "expo-network": "~58.0.6",
     "expo-secure-store": "~58.0.4",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
@@ -20,7 +21,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node --test tests/api.test.mjs tests/connection.test.mjs tests/credentials.test.mjs tests/voice.test.mjs tests/diagnostics.test.mjs tests/ocr.test.mjs tests/preview.test.mjs tests/components.test.mjs tests/sos.test.mjs",
+    "test": "node --test tests/api.test.mjs tests/connection.test.mjs tests/credentials.test.mjs tests/voice.test.mjs tests/diagnostics.test.mjs tests/ocr.test.mjs tests/preview.test.mjs tests/components.test.mjs tests/sos.test.mjs tests/discovery.test.mjs tests/reconnect.test.mjs tests/health.test.mjs",
     "start:tunnel": "expo start --tunnel",
     "start:offline": "expo start --offline"
   },

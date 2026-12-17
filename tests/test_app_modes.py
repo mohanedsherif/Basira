@@ -201,6 +201,15 @@ def test_watchdog_is_only_fed_while_the_detector_lives(tmp_path, monkeypatch):
         sock.recv(64)
 
 
+@pytest.mark.parametrize("api_alive, fed", [(True, True), (False, False)])
+def test_watchdog_also_needs_every_health_check(monkeypatch, api_alive, fed):
+    import basira.control.headless as headless
+    sent = []
+    monkeypatch.setattr(headless, "notify_systemd", sent.append)
+    HeadlessLoop(Cam(), Det(), Voice(), max_seconds=1.2, health_checks=[lambda: api_alive]).run()
+    assert sent[0] == "READY=1" and ("WATCHDOG=1" in sent) is fed
+
+
 class FakeButton:
     created = []
 

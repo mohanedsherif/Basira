@@ -11,7 +11,8 @@
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
-        }
+        },
+        "NSLocalNetworkUsageDescription": "Basira connects to your smart glasses on your Wi-Fi or hotspot, and looks for them again if their address changes."
       },
       "bundleIdentifier": "org.basira.glasses"
     },

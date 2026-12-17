@@ -3,8 +3,9 @@
 [Unit]
 Description=Basira smart glasses
 After=sound.target network.target
-StartLimitIntervalSec=300
-StartLimitBurst=10
+# Never give up: for a demonstration the glasses must come back on their own however often they
+# fail (a camera cable reseated, a model load that crashed). The delay grows instead (below).
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify
@@ -21,8 +22,13 @@ Environment=PYTHONUNBUFFERED=1
 # Reach the user's PipeWire session; setup_pi.sh enables lingering so it runs without a login.
 Environment=XDG_RUNTIME_DIR=/run/user/__UID__
 ExecStart=__HOME__/basira/venv/bin/python -m basira
-Restart=on-failure
-RestartSec=5
+# always: also after a clean exit that was not a systemctl stop. 3 s first, growing to 60 s.
+Restart=always
+RestartSec=3
+RestartSteps=5
+RestartMaxDelaySec=60
+# Exit status 2 = invalid configuration (app.py): restarting cannot fix it, so stop and show it.
+RestartPreventExitStatus=2
 # The app reports to systemd only while the detector thread is alive.
 WatchdogSec=30
 TimeoutStopSec=15
