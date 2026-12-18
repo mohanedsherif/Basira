@@ -155,3 +155,13 @@ test('a new address replaces the old one and keeps the token; the hostname is ke
   await store.clear();
   assert.equal(await store.loadHostname(), null);
 });
+
+test('a success reply that is not JSON is a failure, never an empty object', async () => {
+  const { createClient } = await import('../src/api.js');
+  const broken = createClient({ baseUrl: 'http://glasses', token: 't',
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('JSON Parse error'); } }) });
+  await assert.rejects(broken.detections(), (e) => e.status === 0 && /unreadable/.test(e.message));
+  const nullBody = createClient({ baseUrl: 'http://glasses', token: 't',
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => null }) });
+  await assert.rejects(nullBody.status(), /unreadable/);
+});

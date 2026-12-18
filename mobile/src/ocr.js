@@ -44,6 +44,15 @@ export function toGlassesResult(result, timings) {
   };
 }
 
+// One line per reading stage in the device log (adb logcat ReactNativeJS), never an image or any
+// recognised text: job id, counts, milliseconds and error codes only.
+function trace(...parts) {
+  // eslint-disable-next-line no-console
+  console.log('[basira ocr]', ...parts);
+}
+
+const IMAGE_ATTEMPTS = 3;
+
 // The worker. getSettings() and getToken() are read for every job, so a changed setting applies
 // at once. Events (onEvent): online, offline, idle, claimed, downloading, sending, submitted,
 // skipped, error. recognize is injectable for tests.
@@ -73,6 +82,20 @@ export function createOcrWorker({
     }
   }
 
+  // A broken transfer (a stream that ends early, a reset connection) is retried twice; a refusal
+  // from the glasses (4xx: the job ended, the claim lapsed) is not.
+  async function downloadWithRetry(job, claimToken, index) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await client.ocrImageBytes(job.id, claimToken, index);
+      } catch (error) {
+        if ((error.status >= 400 && error.status < 500) || attempt >= IMAGE_ATTEMPTS || stopped) throw error;
+        trace('retrying image', job.id, index, String(error?.message ?? '').slice(0, 80));
+        await sleep(150 * attempt);
+      }
+    }
+  }
+
   async function handle(job) {
     const settings = getSettings();
     const token = getToken();
@@ -95,26 +118,41 @@ export function createOcrWorker({
         error: 'Cloud reading is switched off in the app' };
     } else {
       let images = [];
+      let downloadError = null;
       try {
         onEvent({ type: 'downloading', job });
+        trace('downloading', job.id);
         const listing = await client.ocrImages(job.id, claimToken);
-        images = await Promise.all((listing.images ?? []).map((image) => client.ocrImageBytes(job.id, claimToken, image.index)));
+        images = await Promise.all((listing.images ?? []).map((image) => downloadWithRetry(job, claimToken, image.index)));
       } catch (error) {
         if (error.status === 409 || error.status === 410) {
           onEvent({ type: 'skipped', job, reason: 'ended' });   // cancelled or expired meanwhile
           return;
         }
-        throw error;
+        downloadError = error;
+      }
+      if (downloadError) {
+        // Tell the glasses at once, so they speak now rather than after their deadline.
+        trace('download failed', job.id, downloadError.status ?? '', String(downloadError.name ?? ''),
+          String(downloadError.message ?? '').slice(0, 120), `${now() - started} ms`);
+        const reply = await submit(job, claimToken, { status: 'failed', provider: CLOUD_PROVIDER_ID,
+          error_code: 'images_unusable', error: 'The phone could not collect the photographs from the glasses',
+          timings_ms: { download: now() - started } });
+        if (reply) onEvent({ type: 'submitted', job: reply.job ?? job, duplicate: Boolean(reply.duplicate) });
+        return;
       }
       const download = now() - started;
       onEvent({ type: 'sending', job, count: images.length, bytes: images.reduce((n, i) => n + i.length, 0) });
+      trace('sending', job.id, `${images.length} images`, `${images.reduce((n, i) => n + i.length, 0)} bytes`, `download ${download} ms`);
       const language = job.language_hint ?? (settings.preferredLanguage === 'auto' ? null : settings.preferredLanguage);
       try {
         const { result, cloudMs } = await recognize({ endpoint: settings.cloudEndpoint, token, images, language,
           jobId: job.id, fetchImpl: cloudFetch, timeoutMs: cloudTimeoutMs, now });
         body = toGlassesResult(result, { download, cloud: cloudMs, model: result.modelMs ?? undefined });
+        trace('answer', job.id, result.status, `cloud ${cloudMs} ms`);
       } catch (error) {
         const code = error instanceof CloudError ? error.code : 'provider_error';
+        trace('failed', job.id, code, error instanceof CloudError ? '' : String(error?.name ?? 'Error'));
         body = { status: 'failed', provider: CLOUD_PROVIDER_ID, error_code: code,
           error: String(error?.message ?? 'Reading failed').slice(0, 200), timings_ms: { download } };
       } finally {
@@ -122,6 +160,7 @@ export function createOcrWorker({
       }
     }
     const reply = await submit(job, claimToken, body);
+    trace('submitted', job.id, body.status, reply ? 'accepted' : 'skipped');
     if (reply) onEvent({ type: 'submitted', job: reply.job ?? job, body, duplicate: Boolean(reply.duplicate) });
   }
 

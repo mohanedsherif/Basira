@@ -274,6 +274,8 @@ function Screen() {
   const [showSosContacts, setShowSosContacts] = useState(false);
   const [restoring, setRestoring] = useState(true);   // reading the saved connection
   const [answered, setAnswered] = useState(false);    // the current client has had a reply or a failure
+  // Failed rounds in a row, and whether the last one was a refused token (401).
+  const [pollFailures, setPollFailures] = useState({ count: 0, refused: false });
   const [connecting, setConnecting] = useState(false);
   // Storage problems are shown apart from network errors, so they never read as "Offline".
   const [storageNotice, setStorageNotice] = useState('');
@@ -299,7 +301,9 @@ function Screen() {
   useEffect(() => { markTiming('first render'); }, []);
 
   const client = useMemo(
-    () => (connection ? createClient({ ...connection, binaryFetchImpl: Platform.OS === 'web' ? fetch : expoFetch }) : null),
+    // Photographs from the glasses: expo/fetch on iOS (tested on an iPhone); React Native's own fetch
+    // on Android, where expo/fetch's arrayBuffer() never resolved in the emulator test (2026-12-18).
+    () => (connection ? createClient({ ...connection, binaryFetchImpl: Platform.OS === 'ios' ? expoFetch : fetch }) : null),
     [connection],
   );
 
@@ -383,6 +387,12 @@ function Screen() {
         const [nextStatus, nextDetections, nextSos] = await Promise.all([
           client.status(), client.detections(), client.sosList(),
         ]);
+        // A reply of the wrong shape is a failed round (shown as offline), never a crash.
+        if (!Array.isArray(nextDetections?.boxes) || !Array.isArray(nextDetections?.alerts)
+            || !Array.isArray(nextSos?.events)) {
+          console.warn('[basira] unexpected reply shape', Object.keys(nextDetections ?? {}), Object.keys(nextSos ?? {}));
+          throw new Error('The glasses sent an unexpected answer');
+        }
         return { nextStatus, nextDetections, nextSos };
       },
       onSuccess: ({ nextStatus, nextDetections, nextSos }) => {
@@ -404,11 +414,13 @@ function Screen() {
         setOnline(true);
         setAnswered(true);
         setError('');
+        setPollFailures({ count: 0, refused: false });
       },
       onFailure: (e, failures) => {
         setOnline(false);
         setAnswered(true);
         setError(connectionErrorMessage(e));
+        setPollFailures({ count: failures, refused: e?.status === 401 });
         reconnector.failure(failures, e, { ...connection, hostname: hostnameRef.current });
       },
     });
@@ -609,7 +621,10 @@ function Screen() {
   const audio = audioStatus(status);
   const history = sosHistoryRows(sosEvents);
   const pill = connectionState({ restoring, client, online, answered, searching });
-  const showForm = !restoring && !searching && (!client || (!online && answered && error));
+  // The pairing form only when pairing is what is needed: no saved connection, a refused token,
+  // or the glasses away for several rounds. One slow round must not push the whole screen down.
+  const showForm = !restoring && !searching && (!client
+    || (!online && answered && error && (pollFailures.refused || pollFailures.count >= 3)));
   const reading = describeServiceHealth(serviceHealth.state);
   const health = healthRows({ online, searching, status, reading: client || serviceHealth.state !== 'not_set_up' ? reading : null });
 

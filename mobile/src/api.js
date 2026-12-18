@@ -70,15 +70,21 @@ async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken, signal }
     signal?.removeEventListener?.('abort', cancel);
   }
   let payload = {};
+  let parsed = true;
   try {
     payload = await response.json();
   } catch {
-    // An empty or non-JSON body is handled by the status check below.
+    parsed = false;           // an empty or non-JSON body
   }
   if (!response.ok) {
-    const error = new ApiError(payload.error ?? `Request failed (${response.status})`, response.status);
-    if (payload.code) error.code = payload.code;
+    const error = new ApiError(payload?.error ?? `Request failed (${response.status})`, response.status);
+    if (payload?.code) error.code = payload.code;
     throw error;
+  }
+  // A success the app cannot read is a failure, never an empty object that later screens
+  // would mistake for "no data" (or crash on).
+  if (!parsed || payload === null || typeof payload !== 'object') {
+    throw new ApiError('The glasses sent an unreadable answer', 0);
   }
   return payload;
 }
@@ -113,7 +119,17 @@ async function fetchJpeg({ baseUrl, token, fetchImpl, timeoutMs }, path, claimTo
     const length = Number(response.headers.get('content-length') ?? 0);
     if (!type.startsWith('image/jpeg')) throw new ApiError('The glasses sent something that is not a JPEG picture', 502);
     if (length > MAX_OCR_IMAGE_BYTES) throw new ApiError('The picture is too large', 413);
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    // The body has its own deadline: a read that never ends must fail, not hang the reading.
+    let bodyTimer;
+    const deadline = new Promise((_, reject) => {
+      bodyTimer = setTimeout(() => reject(new ApiError('The picture did not arrive in time', 0)), timeoutMs);
+    });
+    let bytes;
+    try {
+      bytes = new Uint8Array(await Promise.race([response.arrayBuffer(), deadline]));
+    } finally {
+      clearTimeout(bodyTimer);
+    }
     if (bytes.length > MAX_OCR_IMAGE_BYTES) throw new ApiError('The picture is too large', 413);
     if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new ApiError('The glasses sent something that is not a JPEG picture', 502);
     return bytes;

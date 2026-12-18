@@ -400,3 +400,43 @@ test('job descriptions in English and Arabic, with specific failure reasons', ()
   assert.equal(isRtl('صيدلية 24'), true);
   assert.equal(isRtl('Room 204'), false);
 });
+
+// ── Broken transfers (seen in the Android emulator: "unexpected end of stream") ──
+
+test('a photograph whose transfer breaks once is fetched again', async () => {
+  let failed = false;
+  const glasses = fakeGlasses({ bytes: (index) => {
+    if (index === 1 && !failed) { failed = true; throw new Error('java.net.ProtocolException: unexpected end of stream'); }
+    return jpeg(index * 10);
+  } });
+  const { recognized } = await runWorker(glasses, { keepGoing: true });
+  assert.equal(glasses.calls.filter((c) => c[0] === 'bytes').length, 4);
+  assert.deepEqual(recognized[0].images, [jpeg(0), jpeg(10), jpeg(20)]);
+});
+
+test('a refusal from the glasses is not retried', async () => {
+  const glasses = fakeGlasses({ bytes: () => { throw new ApiError('stale claim', 409); } });
+  const { events } = await runWorker(glasses, { keepGoing: true });
+  assert.ok(events.some((e) => e.type === 'skipped' && e.reason === 'ended'));
+  assert.equal(glasses.calls.filter((c) => c[0] === 'bytes').length, 3);
+});
+
+test('photographs that cannot be collected are reported to the glasses at once, without a cloud call', async () => {
+  const glasses = fakeGlasses({ bytes: () => { throw new Error('unexpected end of stream'); } });
+  const { recognized } = await runWorker(glasses, { keepGoing: true });
+  assert.equal(recognized.length, 0);
+  const result = glasses.calls.find((c) => c[0] === 'result');
+  assert.equal(result[3].status, 'failed');
+  assert.equal(result[3].error_code, 'images_unusable');
+  assert.equal(glasses.calls.filter((c) => c[0] === 'bytes').length, 9);     // 3 images x 3 attempts
+});
+
+test('a photograph body that never ends fails at its deadline instead of hanging', async () => {
+  const stuck = { ok: true, status: 200, headers: new Headers({ 'content-type': 'image/jpeg' }),
+    arrayBuffer: () => new Promise(() => {}) };
+  const client = createClient({ baseUrl: 'http://glasses:8765', token: 'api', fetchImpl: async () => stuck,
+    binaryFetchImpl: async () => stuck });
+  const started = Date.now();
+  await assert.rejects(client.ocrImageBytes('a', 'b', 0, 80), /did not arrive in time/);
+  assert.ok(Date.now() - started < 1000);
+});
