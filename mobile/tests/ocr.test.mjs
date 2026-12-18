@@ -136,7 +136,8 @@ test('failures become codes the glasses can speak', async () => {
     [json(200, { ...okResult, uncertain: 'no' }), 'malformed_response'],
   ];
   for (const [answer, code] of cases) {
-    const { fetchImpl } = backend([answer]);
+    // A connection that fails outright is tried twice (src/cloudOcr.js), so it fails twice here.
+    const { fetchImpl } = backend(answer instanceof TypeError ? [answer, answer] : [answer]);
     await assert.rejects(recognizeImages({ endpoint: 'https://o.org', token: TOKEN, images: [jpeg(1)], fetchImpl }),
       (e) => e instanceof CloudError && e.code === code, `expected ${code}`);
   }

@@ -122,18 +122,30 @@ export async function recognizeImages({ endpoint, token, images, language = null
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = now();
   let response;
+  let retried = false;
   try {
-    response = await fetchImpl(`${url}/api/v1/ocr`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': contentType },
-      body,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    // No answer at all: the phone has no internet, or the service cannot be reached from it.
-    throw error?.name === 'AbortError'
-      ? new CloudError('backend_timeout', 'The reading service took too long.')
-      : new CloudError('no_internet', 'The phone cannot reach the reading service. Check its internet connection.');
+    for (;;) {
+      try {
+        response = await fetchImpl(`${url}/api/v1/ocr`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': contentType },
+          body,
+          signal: controller.signal,
+        });
+        break;
+      } catch (error) {
+        // No answer at all. A connection that failed outright is tried once more while time is
+        // left (lossy routes drop some connections); the job id stops the service from reading the
+        // same photographs twice if the first attempt did arrive.
+        if (error?.name !== 'AbortError' && !retried && now() - started < timeoutMs - 8000) {
+          retried = true;
+          continue;
+        }
+        throw error?.name === 'AbortError'
+          ? new CloudError('backend_timeout', 'The reading service took too long.')
+          : new CloudError('no_internet', 'The phone cannot reach the reading service. Check its internet connection.');
+      }
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -143,7 +155,13 @@ export async function recognizeImages({ endpoint, token, images, language = null
   } catch {
     payload = null;
   }
-  if (!response.ok) throw failureFor(response.status, payload?.error?.code);
+  if (!response.ok) {
+    if (retried && payload?.error?.code === 'duplicate_request') {
+      // The first attempt reached the service but its answer was lost on the way back.
+      throw new CloudError('cloud_unavailable', 'The connection to the reading service dropped. Try again.', response.status);
+    }
+    throw failureFor(response.status, payload?.error?.code);
+  }
   return { result: validateCloudResult(payload), cloudMs: now() - started };
 }
 
@@ -175,6 +193,15 @@ export function describeServiceHealth(state) {
 // Resolves to { state, limits?, model? }; never throws. The token goes only to an HTTPS address
 // (or the development loopback addresses that normaliseEndpoint allows).
 export async function checkService({ endpoint, token, enabled = true, fetchImpl = fetch, timeoutMs = 8000 }) {
+  const first = await checkServiceOnce({ endpoint, token, enabled, fetchImpl, timeoutMs });
+  // One lost connection must not turn the indicator red: ask once more before saying so.
+  if (first.state === 'no_internet' || first.state === 'timeout') {
+    return checkServiceOnce({ endpoint, token, enabled, fetchImpl, timeoutMs });
+  }
+  return first;
+}
+
+async function checkServiceOnce({ endpoint, token, enabled, fetchImpl, timeoutMs }) {
   const url = normaliseEndpoint(endpoint);
   if (!url || !cloudConfigured(endpoint, token)) return { state: 'not_set_up' };
   if (!enabled) return { state: 'off' };

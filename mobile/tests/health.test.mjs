@@ -165,3 +165,41 @@ test('a success reply that is not JSON is a failure, never an empty object', asy
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => null }) });
   await assert.rejects(nullBody.status(), /unreadable/);
 });
+
+test('a reading whose connection fails once is sent again, once', async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    if (calls === 1) throw new TypeError('Network request failed');
+    return reply(200, { status: 'completed', lines: [{ text: 'Platform 3', language: 'en' }], uncertain: false });
+  };
+  const out = await recognizeImages({ endpoint: ENDPOINT, token: TOKEN, images: [new Uint8Array([0xff, 0xd8, 0xff])], fetchImpl });
+  assert.equal(calls, 2);
+  assert.equal(out.result.status, 'completed');
+  let calls2 = 0;
+  const alwaysDown = async () => { calls2 += 1; throw new TypeError('Network request failed'); };
+  await assert.rejects(recognizeImages({ endpoint: ENDPOINT, token: TOKEN, images: [new Uint8Array([1])], fetchImpl: alwaysDown }),
+    (e) => e.code === 'no_internet');
+  assert.equal(calls2, 2);
+});
+
+test('a retry that finds the job already read says the connection dropped', async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    if (calls === 1) throw new TypeError('Network request failed');
+    return reply(409, { error: { code: 'duplicate_request' } });
+  };
+  await assert.rejects(recognizeImages({ endpoint: ENDPOINT, token: TOKEN, images: [new Uint8Array([1])], jobId: '0123456789abcdef', fetchImpl }),
+    (e) => e.code === 'cloud_unavailable' && /dropped/.test(e.message));
+});
+
+test('the service indicator asks twice before reporting no connection', async () => {
+  let calls = 0;
+  const flaky = async () => { calls += 1; if (calls === 1) throw new TypeError('Network request failed'); return reply(200, READY); };
+  assert.equal((await checkService({ endpoint: ENDPOINT, token: TOKEN, fetchImpl: flaky })).state, 'ready');
+  let down = 0;
+  const offline = async () => { down += 1; throw new TypeError('Network request failed'); };
+  assert.equal((await checkService({ endpoint: ENDPOINT, token: TOKEN, fetchImpl: offline })).state, 'no_internet');
+  assert.equal(down, 2);
+});
