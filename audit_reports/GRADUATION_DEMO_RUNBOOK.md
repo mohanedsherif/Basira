@@ -67,33 +67,33 @@ Without the volume the counters restart from zero after every redeploy. If the u
 
 ## Part B — the phone app (standalone, no PC on the day)
 
-**Android (recommended; free).** Built locally on this PC from `mobile/`. The `android/` folder is generated and is not committed.
+**Android: built 2026-12-18.**
+- File: `dist/basira-android-d36d8e0.apk` (git-ignored). Its SHA-256 is in `dist/basira-android-d36d8e0.apk.sha256`.
+- Source: commit d36d8e0. Package `org.basira.glasses`, minSdk 24, targetSdk 36. The JS bundle and the Hermes engine are inside, for arm64-v8a (phones) and x86_64 (emulator).
+- It contains no dev-launcher or dev-menu code and is not debuggable. It never contacts Metro, Expo Go or ngrok: logcat showed no port-8081 or packager traffic, even while an Expo tunnel server was running on the PC.
+- It is signed with the debug key: fine to sideload for a demonstration, not for a store.
 
-Prerequisite: on this PC the NDK folder `%LOCALAPPDATA%\Android\Sdk\ndk\27.1.12297006` exists but is **empty**, so the first build attempt (2026-12-17) failed with `[CXX1101] NDK ... did not have a source.properties file`. To fix it:
-- Open Android Studio → Settings → Languages & Frameworks → Android SDK → **SDK Tools**.
-- Tick *Show Package Details*, then **NDK (Side by side) 27.1.12297006** (React Native 0.88 asks for this version).
-- Apply. It is about 1.5 GB.
-```
-cd mobile
-echo EXPO_PUBLIC_BASIRA_OCR_ENDPOINT=https://<name>.up.railway.app > .env   # optional: built-in address
-npx expo prebuild --platform android
-cd android && gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
-```
-Install `android/app/build/outputs/apk/release/app-release.apk` on the phone (allow "install unknown apps").
-- It is signed with the debug key: fine for a demonstration, not for a store.
-- Build in a folder without spaces in the path if Gradle or CMake fails on `Mohanad sherif`.
+Install it on the phone:
+- Copy the APK over USB, or run `adb install` with USB debugging on.
+- Allow "install unknown apps" for the file manager you open it with.
 
-**iPhone.** A standalone iPhone app needs an Apple Developer account ($99/year, your decision) and EAS Build or a Mac. Without one, the iPhone needs Expo Go plus Metro running on the PC, which means a terminal on the day. For a no-terminal demo, use the Android build.
+How it was built: inside WSL Ubuntu, from a copy of `mobile/`, with `scripts/dev/build_android_wsl.sh`. Native builds on this Windows PC fail for three reasons:
+1. The SDK sits under `C:\Users\Mohanad sherif\…`. Because of the space, CMake calls the compiler as `CLANG_~1`, clang then acts as a C compiler, and linking fails on `std::` symbols.
+2. Windows long paths are disabled, and the React Native codegen object paths exceed the 248/260-character limits.
+3. Expo autolinking cannot run from a drive root (`subst`).
+
+The WSL toolchain stays in `~/bbuild` (JDK 17, Node 22, SDK with platform 37, build-tools 37.0.0, NDK 27.1.12297006, CMake 3.22.1), so later rebuilds take about 3 minutes. The command-line tools are pinned to 13114758 (v19.0): newer ones hand over to an interactive "Android CLI" that hangs in a script.
+
+Built-in reading service address (optional): put `EXPO_PUBLIC_BASIRA_OCR_ENDPOINT=https://<name>.up.railway.app` in `mobile/.env` and rebuild. Otherwise type it once in Reading settings; it is stored in SecureStore.
+
+**iPhone:** a standalone app needs an Apple Developer account ($99/year, your decision). Without one, the iPhone needs Expo Go and Metro on the PC.
 
 In the app, once:
-1. Connect to the glasses. On the Pi: `bash ~/basira/app/scripts/deploy/pair_phone.sh`, then enter the address and code.
+1. Connect to the glasses with `pair_phone.sh` on the Pi, then the address and code.
 2. Open Reading settings:
-   - Service address: built in, or type `https://<name>.up.railway.app`.
-   - Enter the service token.
+   - Enter the address and the token from `C:\Users\Mohanad sherif\basira-secrets\ocr-phone-token.txt`.
    - Switch **Cloud reading** on.
-   - Press **Check reading service**: it should say *Reading service ready.*
-
-The address, glasses token and service token survive app restarts (SecureStore).
+   - Press **Check reading service**: it should say *Reading service ready*.
 
 ## Part C — the glasses (Raspberry Pi), once
 
@@ -145,6 +145,32 @@ Which network to use on the day:
 | Reading service: *refused this phone's token* | The token was mistyped or revoked | Re-enter it in Reading settings. |
 | Reading service: *missing its server settings* / *OpenAI refused the key* | Railway variables | Fix them in the Railway dashboard (browser), then **Check reading service**. |
 | Reading service: *daily limit reached* | A spending ceiling was hit | Raise `OCR_DAILY_BUDGET_USD` in Railway, or wait until 00:00 UTC. |
+
+## Android emulator test of the APK (2026-12-18, no paid call)
+
+Setup: the release APK on the `Medium_Phone_API_36.1` emulator, with no Expo Go installed and no Metro used. On the PC:
+- the **real** Pi API server and controller, with reading set to `mobile_cloud`, a stub camera (three different stills printed "PLATFORM 3"), a stub voice that prints what the glasses say, and SOS dry run;
+- the **real** cloud backend with the scripted stand-in for OpenAI (`tests/serve_with_fake_openai.py`).
+
+Results:
+- **Launch:** the standalone app starts from its embedded bundle.
+- **Connection:** pairing with the API token works.
+- **Health panel:** shows Glasses Connected, Camera Working, Obstacle detection Active (offline), Voice on.
+- **Saved settings:** the connection and the reading settings survive an app restart and a reinstall (SecureStore).
+- **Reading service check:** shows *Reading service ready* against the backend.
+- **Full reading:** glasses capture three stills → phone downloads 3 JPEGs (~98 KB) → one multipart POST with `Content-Length` → result checked → glasses speak "Platform 3" and "رصيف ٣". A whole job takes 1.1–2.2 s.
+- **Glasses restart:** with the mock glasses stopped and started again, the app reconnected within about 1 s. Its first request was the token-proof `/health?challenge=…`.
+
+Problems found and fixed (commit d36d8e0, tests added):
+1. **The app crashed** ("Basira keeps stopping", `alerts.length` of undefined). A cut-off JSON reply was turned into `{}`. An unreadable or wrong-shaped reply is now a failed round, never a crash.
+2. **The reading hung until the glasses' 45 s deadline.**
+   - `expo/fetch`'s `arrayBuffer()` never settled on a broken transfer. Android now uses React Native's fetch for the photographs, the body read has a deadline, a broken transfer is retried twice, and a failed download is reported to the glasses at once ("The photographs are unclear").
+3. **The pairing form flickered in and pushed the screen down** after one slow round. It now appears only after a refused token or three failed rounds.
+
+**Still open:** in the emulator, about half of the photograph transfers from the glasses ended early (`java.net.ProtocolException: unexpected end of stream`).
+- The same server, read by a strict client on the PC, delivered 15 of 15 photographs and 60 of 60 JSON rounds complete. The emulator reaches the PC only through userspace relays (10.0.2.2 NAT and `adb reverse`), so they are the likely cause.
+- With the retries, 4 of 5 consecutive readings succeeded and the fifth was announced as a failure within about 1.6 s. Nothing hung.
+- **Check this on the real phone over Wi-Fi.** `adb logcat | grep "basira ocr"` shows `retrying image` lines if it happens there too.
 
 ## Verified here, and not verified
 
