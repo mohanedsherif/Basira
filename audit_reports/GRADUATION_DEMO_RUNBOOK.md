@@ -49,21 +49,36 @@ Railway facts (docs.railway.com, read 2026-12-17/18):
 
 Without the volume the counters restart from zero after every redeploy. If the usage file is unreadable or unwritable, the service refuses readings (`503 usage_store_unavailable`) rather than forgetting what was spent. Raising the allowance later means changing `OCR_TOTAL_LIMIT` / `OCR_TOTAL_BUDGET_USD`, which **needs approval** (more API spending).
 
-### Steps
+### Deployed 2026-12-18 (Trial plan, no card, nothing paid)
 
-1. **You, in a terminal (once):** `railway login`. It opens the browser.
-   - Connect GitHub when Railway offers it, for the Full Trial.
-   - Claude cannot log in for you.
-2. **Phone token:** already created on 2026-12-18 in `C:\Users\Mohanad sherif\basira-secrets\ocr-phone-token.txt`. Only your Windows account can read that folder. The SHA-256 is in `ocr-phone-token.sha256.txt` next to it.
-3. **Deploy:** from `cloud\ocr_backend`, run `railway init -n basira-ocr`, then `railway up --detach`.
-4. **Volume and variables:**
-   - Run `railway volume add --mount-path /data`.
-   - Run `railway variables --set ...` for every value in the table above. Add `BASIRA_OCR_CLIENT_TOKEN_SHA256=<the digest>`.
-5. **OpenAI key: you only, in the Railway dashboard.** Service → Variables → New `OPENAI_API_KEY`, then ⋮ → **Seal**. Use a key from the `basira-demo` project with the hard limit on. Never paste the key into a chat, a file or the app.
-6. **Dashboard settings** (railway.json is deprecated): Healthcheck Path `/healthz`, Restart policy On failure, 1 replica.
-7. **HTTPS address:** `railway domain`, or Settings → Networking → Generate Domain.
-8. **Free check:** `python cloud/ocr_backend/scripts/check_deployment.py https://<name>.up.railway.app`. Paste the token from the file when asked. It must print `READY`, and `persistent` must be true in the limits line.
-9. The **first paid reading** (≤ $0.10 in total) needs your go-ahead.
+| | |
+|---|---|
+| Plan | Railway Trial: `isTrialing: true`, 30 days left on 2026-12-18 (until about 2027-01-17), $5 credit, **no payment method**, no subscription. The API labels the workspace "HOBBY", but that is not a paid subscription. |
+| Project / service | `basira-ocr` / `basira-ocr`, environment `production`, built from `cloud/ocr_backend/Dockerfile` with `railway up` (the folder only, no GitHub). |
+| HTTPS address | **https://basira-ocr-production.up.railway.app**. TLS is automatic, and plain HTTP is redirected (301). |
+| Health check | `/healthz`, timeout 120 s, checked at deploy time and continuously. |
+| Restarts / scale | On failure, up to 10 retries; 1 replica; app sleeping **off**. |
+| Volume | `basira-ocr-volume`, 500 MB at `/data`. It holds `/data/usage.json`. Writes as uid 0 were checked in the container. |
+| Auth | `BASIRA_OCR_CLIENT_TOKEN_SHA256` = digest of the phone token. Without that token: `/api/v1/status` and `/api/v1/ocr` return 401, and `/docs` and `/openapi.json` return 404. |
+| Spending | `OCR_TOTAL_LIMIT=10`, `OCR_TOTAL_BUDGET_USD=0.10`, `OCR_SERVICE_PER_DAY=10`, `OCR_DAILY_BUDGET_USD=0.10`, `OCR_RATE_PER_DAY=10`, `OCR_RATE_PER_MINUTE=6`, `OCR_USAGE_FILE=/data/usage.json`, `RAILWAY_RUN_UID=0` |
+| Model | `OPENAI_VISION_MODEL=gpt-6-luna`; prices 0.10 / 0.50 USD per 1M tokens, used for the estimate. |
+| Outbound | From inside the container, TLS to `api.openai.com` works, so the account is not on the restricted Limited Trial. |
+| Still missing | `OPENAI_API_KEY`. Until it is set, the service refuses readings with 503 `not_configured` and calls nothing. |
+
+**Network finding (2026-12-18):** from the home network (`shrif_EXT`), about 15–20% of connections to Railway's edge (153.52.255.37) time out on the transit route (Cogent). In the same test Google answered 10 of 10. IPv6 to Railway does not work from that network. The app now retries a failed connection once (the job id keeps the service from reading the photographs twice), and its health indicator asks twice before turning red. Rehearse on the network you will use on the day. The phone's mobile data may take a different route.
+
+### Your step: the OpenAI key (only you)
+
+1. platform.openai.com → Projects → create `basira-demo` → Limits:
+   - Set a monthly spend limit, for example $1, and switch on **Enforce a hard limit**.
+   - Create an API key in that project.
+2. railway.com → project **basira-ocr** → service **basira-ocr** → **Variables** → **New Variable**:
+   - Name `OPENAI_API_KEY`, value: the key.
+   - Add it, then open the variable's ⋮ menu → **Seal**.
+   - **Deploy** the staged change.
+3. Tell Claude. It checks with the free `/api/v1/status`, where OpenAI is asked only `models.retrieve`, which is not billed. The first real reading still needs your go-ahead.
+
+Never paste the key into a chat, a file, the app or a terminal.
 
 ## Part B — the phone app (standalone, no PC on the day)
 
