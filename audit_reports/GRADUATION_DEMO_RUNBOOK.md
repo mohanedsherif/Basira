@@ -80,6 +80,17 @@ Without the volume the counters restart from zero after every redeploy. If the u
 
 Never paste the key into a chat, a file, the app or a terminal.
 
+### First real reading (2026-12-18, approved: at most 10 readings and $0.10)
+
+Free check first: `/api/v1/status` reported `ready: true` and `provider: ok`, so the key and the `gpt-6-luna` model were accepted.
+
+The reading:
+- **Input:** three synthetic 2304×1296 "stills" of the English printed test sheet, rendered on a table with tilt, perspective, blur and noise (481 KB in total). These are **not** Pi camera photographs, so this accuracy is a best case. Sent exactly as the phone sends them (multipart, language `auto`, a job id).
+- **Result:** `completed`, not uncertain, language `en`. Every line exactly right: "PHARMACY / Open 9 AM to 10 PM / Take one tablet twice a day after meals". **CER 0.000, WER 0.000.**
+- **Latency:** 4.34 s round trip from the PC. 4.03 s inside the service, of which 3.61 s was the OpenAI call. The first connection succeeded.
+- **Tokens:** 9,328 in, 65 out → **≈ $0.00097** at $0.10 / $0.50 per 1M tokens. The backend's estimate shows $0.001 of $0.10 used, and 1 of 10 readings. The OpenAI usage page is the authority for the billed amount; check it there.
+- **Persistence:** after a restart (new deployment `6a334a40`), the service still showed 1 reading and $0.001. The volume keeps the counters.
+
 ## Part B — the phone app (standalone, no PC on the day)
 
 **Android: built 2026-12-18.**
@@ -110,34 +121,82 @@ In the app, once:
    - Switch **Cloud reading** on.
    - Press **Check reading service**: it should say *Reading service ready*.
 
-## Part C — the glasses (Raspberry Pi), once
+## Part C — install release 5c3664a on the Pi (exact steps)
 
-1. Install this release in the usual way (`deploy_pi.sh` or `install_release.sh`; see `BASIRA_PI_DEPLOYMENT_HANDOFF.md`).
-2. Add the reading provider to `~/basira/.env`:
-   ```
-   BASIRA_OCR_PROVIDER=mobile_cloud
-   ```
-   Leave every other feature flag as the profile sets it.
-3. Install the boot service and the health timer:
-   `bash ~/basira/app/scripts/deploy/setup_pi.sh --edition full --service`
-   - It enables `basira.service` and `basira-health.timer` at boot.
-   - It re-runs the dependency checks, so expect it to take a few minutes.
-4. Save the demo network on the Pi, so it joins on its own. Example for a phone hotspot (higher priority wins):
-   ```
-   sudo nmcli connection add type wifi ifname wlan0 con-name demo-hotspot ssid "<HOTSPOT NAME>" \
-       wifi-sec.key-mgmt wpa-psk wifi-sec.psk "<PASSWORD>" connection.autoconnect yes connection.autoconnect-priority 20
-   ```
-5. **Rehearse the cold start:**
-   - `sudo reboot`. Do not log in.
-   - Within about 1–2 minutes the glasses say they are ready.
-   - The app turns green without any input.
-   - Then turn the hotspot off and on, and power-cycle the Pi. The app should show **Searching**, then **Connected**.
-   - Check the journals: `journalctl -u basira -b` and `journalctl -u basira-health -b`.
+Facts for this update:
+- The Pi runs release **74fb463** (full edition).
+- No pinned package changed since then (`deployment/requirements-pi-*.lock` and `requirements-pi.txt` are identical). The venv stays, and `setup_pi.sh` with packages is **not** needed.
+- What changes: the app, the full profile (face recognition now **off** by default, spoken distance **off**), and the boot service with its new health timer.
+- `install_release.sh` never deletes. Whatever it replaces goes to `~/basira/backups/<time>/`, including a copy of `.env`. `~/basira/data` (SOS database, faces) and `~/basira/venv` are not touched.
 
-Which network to use on the day:
-- **iPhone hotspot**: always `172.20.10.0/28`, which the app always searches. Most reliable.
-- **Travel router or home Wi-Fi**: the address changes only within the same network, which the app searches.
-- **Android hotspot**: newer Android versions may pick a different subnet. The app finds the glasses only if the phone reports its own address there, or if `<hostname>.local` resolves. Rehearse it on the exact phone. If it fails, use an iPhone hotspot or a router.
+**1. Copy and verify (Windows, CMD).** Use the Pi's current address; the last known one was 192.168.100.193.
+```bat
+cd /d "C:\Users\Mohanad sherif\dev\basira-demo\dist"
+certutil -hashfile basira-full-5c3664a.tar.gz SHA256
+type basira-full-5c3664a.tar.gz.sha256
+ssh mohaned@192.168.100.193 "df -h ~ && mkdir -p ~/basira-staging"
+scp basira-full-5c3664a.tar.gz basira-full-5c3664a.tar.gz.sha256 mohaned@192.168.100.193:basira-staging/
+```
+The two hashes must match: `5f3ec2916a016fd5d150f22c6f9c63158878f4709d0ca236aa8bdee25cdde91d`.
+
+**2. On the Pi** (`ssh mohaned@192.168.100.193`): check, back up and install.
+```bash
+cd ~/basira-staging
+sha256sum -c basira-full-5c3664a.tar.gz.sha256                 # must print: OK
+tar -xzf basira-full-5c3664a.tar.gz
+bash basira-full-5c3664a/app/scripts/deploy/install_release.sh --check     # changes nothing
+sudo systemctl stop basira
+bash basira-full-5c3664a/app/scripts/deploy/install_release.sh --install   # backs up first
+```
+
+**3. Settings in `~/basira/.env`.** Reading goes through the phone. Check that no unvalidated feature is switched on there; the profile keeps them off, but `.env` would override it.
+```bash
+grep -nE 'FACE_RECOGNITION|DEPTH|DISTANCE|COLOR_DETECTION|CLOTHING|CURRENCY|EMOTION|SCENE_VLM|SOS_DRY_RUN|OCR_PROVIDER|PREVIEW' ~/basira/.env
+nano ~/basira/.env
+```
+- Set or add `BASIRA_OCR_PROVIDER=mobile_cloud`.
+- Delete or set to `false` any line from the grep that turns a feature on: `...FACE_RECOGNITION=true`, `...DEPTH...=true`, `BASIRA_DISTANCE_MODE=auto` (use `off`), colour, clothing, currency, emotion, scene VLM.
+- Leave `BASIRA_SOS_DRY_RUN` unset or `true`: a real SOS needs your separate approval.
+
+**4. Boot service and health timer**, without reinstalling packages:
+```bash
+bash ~/basira/app/scripts/deploy/setup_pi.sh --edition full --service-only
+bash ~/basira/release-tool.sh --start        # starts it; rolls back automatically if it is unhealthy
+```
+
+**5. Rehearsal** (about 6 minutes; obstacle warnings pause during the two recovery tests):
+```bash
+bash ~/basira/app/scripts/deploy/demo_rehearsal.sh
+sudo reboot
+# after about 2 minutes, without logging in on the Pi itself:
+ssh mohaned@192.168.100.193 "bash ~/basira/app/scripts/deploy/demo_rehearsal.sh --after-reboot"
+```
+Bring the reports back (CMD): `scp mohaned@192.168.100.193:basira/data/validation/rehearsal-* .`, then send them to Claude.
+
+**6. Demo network** (once, on the Pi). Save the phone's hotspot so the Pi joins it at boot:
+```bash
+sudo nmcli connection add type wifi ifname wlan0 con-name demo-hotspot ssid "<HOTSPOT NAME>" \
+    wifi-sec.key-mgmt wpa-psk wifi-sec.psk "<PASSWORD>" connection.autoconnect yes connection.autoconnect-priority 20
+```
+
+**Undo:** `sudo systemctl stop basira && bash ~/basira/release-tool.sh --rollback` puts 74fb463 back from the backup.
+
+## Part D — the standalone Android app
+
+1. Copy `dist\basira-android-bde2700.apk` to the phone over USB, or a cloud drive you trust.
+   - Check its SHA-256 first: `certutil -hashfile basira-android-bde2700.apk SHA256` must match `basira-android-bde2700.apk.sha256`.
+2. On the phone, open the file and allow your file manager to "install unknown apps". The app is called **Basira** (`org.basira.glasses`). It runs without Expo Go, Metro, ngrok or the PC.
+3. **Pair with the glasses** (once):
+   - Phone and Pi must be on the same network (the hotspot).
+   - On the Pi run `bash ~/basira/app/scripts/deploy/pair_phone.sh`. It prints the address and a 6-digit code; enter both in the app.
+   - When the app asks for location, it is used only for SOS.
+4. **Reading:** open Reading settings.
+   - The service address is already filled in: `https://basira-ocr-production.up.railway.app`.
+   - Enter the service token from `C:\Users\Mohanad sherif\basira-secrets\ocr-phone-token.txt`: 23 characters, lowercase, with dashes. Open it in Notepad, type it on the phone, and don't send it by chat or e-mail.
+   - Switch **Cloud reading** on, then **Check reading service**: it should say *Reading service ready*.
+5. Everything is kept in the phone's secure storage. After a phone or app restart, the app reconnects on its own, and it looks for the glasses if their address changed.
+
+Readings left in the approved test budget: 9 of 10. About $0.099 of the $0.10 is unused.
 
 ## On the day (no terminal)
 
