@@ -64,8 +64,13 @@ cd android
 ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon -q 2>&1 \
     | grep -vE '^w: |warning:|^\s*$' | tail -30
 ls -la app/build/outputs/apk/release/
-REV=$(git -C "$REPO" rev-parse --short HEAD)
-[ -z "$(git -C "$REPO" status --porcelain -- mobile)" ] || REV="$REV+dirty"
+# A worktree made on Windows has a .git file with a Windows path, which Linux git cannot follow:
+# ask Windows git for the commit then.
+wingit() { "/mnt/c/Program Files/Git/cmd/git.exe" -C "$(wslpath -w "$REPO")" "$@" 2>/dev/null | tr -d '\r'; }
+REV=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || wingit rev-parse --short HEAD || true)
+DIRTY=$(git -C "$REPO" status --porcelain -- mobile 2>/dev/null || wingit status --porcelain -- mobile || true)
+REV=${REV:-unknown}
+[ -z "$DIRTY" ] || REV="$REV+dirty"
 mkdir -p "$REPO/dist"
 OUT="$REPO/dist/basira-android-$REV.apk"
 cp app/build/outputs/apk/release/app-release.apk "$OUT"
