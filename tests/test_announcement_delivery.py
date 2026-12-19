@@ -140,7 +140,7 @@ def refuse_duplicates(voice, monkeypatch):
     """Like the real engine: a sentence that is already waiting is refused from inside say()."""
     say = voice.say
 
-    def wrapped(en, ar=None, priority="medium", on_done=None, valid=None, on_start=None):
+    def wrapped(en, ar=None, priority="medium", on_done=None, valid=None, on_start=None, preempt=False):
         if any(en == text for text, _, _ in voice.waiting):
             voice.said.append((en, ar, priority))
             return on_done("duplicate")
@@ -583,3 +583,127 @@ def test_every_outcome_has_one_status():
         "spoken": "completed", "interrupted": "interrupted", "expired": "expired", "superseded": "discarded",
         "queue_full": "discarded", "duplicate": "discarded", "muted": "discarded", "invalid": "discarded",
         "failed": "discarded"}
+
+
+# ── Final validation: the missed name and the bound on urgent delay ───────────
+# (audit_reports/RELEASE_CANDIDATE_INTEGRATION.md, "Final validation")
+
+def _record_starts(engine):
+    starts, real = [], engine._play_item
+    def spy(item):
+        starts.append((time.monotonic(), item.text))
+        real(item)
+    engine._play_item = spy
+    return starts
+
+
+def test_a_name_queued_behind_a_long_danger_warning_expires_rather_than_playing_late(engine, monkeypatch):
+    """What happened to the one name per run that was not heard: "Danger! ... stop immediately" (2.8 s
+    on Piper) played first, the name outlived SPEECH_TTL and was dropped as stale. The face associator
+    then says it again (test_face_identity: test_a_name_that_was_not_heard_is_said_again[expired])."""
+    monkeypatch.setattr(Config, "SPEECH_TTL", 0.3)
+    engine._player = ScriptedPlayer(duration=0.6)
+    engine.start()
+    outcomes = {}
+    engine.say("Danger! Car is very close, stop immediately", None, "danger",
+               on_done=lambda o: outcomes.setdefault("danger", o))
+    assert wait_for(lambda: engine._playing_priority == 0)
+    engine.say("Ahmed is on your left", None, "medium", on_done=lambda o: outcomes.setdefault("name", o))
+    assert wait_for(lambda: len(outcomes) == 2)
+    assert outcomes == {"danger": "spoken", "name": "expired"}
+    assert list(engine.spoken_log) == ["Danger! Car is very close, stop immediately"]
+
+
+def test_stop_immediately_cuts_off_a_playing_vehicle_description(street):
+    """Vehicle descriptions have danger priority too; Piper says the longest in 3.9 s ("Warning,
+    motorcycle, on your left, 4.5 meters"). A close-range warning cuts it off instead of waiting, and
+    nothing queued behind it plays first."""
+    length = 3.0
+    s = street(length)
+    starts = _record_starts(s.engine)
+    far = [det("car", 20, 100, 100, 180), det("truck", 540, 100, 620, 180), det("bus", 280, 60, 360, 120)]
+    s.show(far, 5, until=lambda: len(starts) >= 1)
+    first = starts[0][1]
+    time.sleep(0.2)                                # well into the description
+    close_car = det("car", *person_box(W / 2, 0.45))
+    shown = time.monotonic()
+    s.show(far + [close_car], 5, until=lambda: any(t.startswith("Danger!") for _, t in starts))
+    danger_at = next(t for t, text in starts if text.startswith("Danger!"))
+    assert [text for _, text in starts][1].startswith("Danger!"), f"nothing may play before it: {starts}"
+    assert danger_at - shown < 0.4, f"waited {danger_at - shown:.2f} s"
+    assert s.engine._player.interrupted, "the description was cut off"
+    entries = {a["text"]: a["status"] for a in s.d.recent_alerts}
+    assert entries.get(first) in ("interrupted", "queued", "started", "completed"), entries
+    assert s.slowest < 0.3
+
+
+@pytest.mark.parametrize("playing, kwargs", [
+    ("Danger! Person is very close, stop immediately", {"priority": "danger", "preempt": True}),
+    ("Emergency alert saved, still trying to send", {"priority": "danger"}),
+    ("A long line of text read from a sign", {"reading": True}),
+])
+def test_a_stop_warning_never_cuts_off_another_stop_warning_an_sos_message_or_a_reading(engine, playing, kwargs):
+    from basira.speech import phrases as P
+    if playing.startswith("Emergency"):
+        playing = P.SOS_STILL_TRYING[0]
+    engine._player = ScriptedPlayer(duration=0.5)
+    engine.start()
+    outcomes = {}
+    if kwargs.get("reading"):
+        engine.read_aloud(playing)
+    else:
+        engine.say(playing, None, kwargs["priority"], on_done=lambda o: outcomes.setdefault("first", o),
+                   preempt=kwargs.get("preempt", False))
+    assert wait_for(lambda: engine._playing_item is not None)
+    engine.say("Danger! Car is very close, stop immediately", None, "danger",
+               on_done=lambda o: outcomes.setdefault("stop", o), preempt=True)
+    assert wait_for(lambda: "stop" in outcomes)
+    if kwargs.get("reading"):
+        # A reading is lower priority: any danger alert already cut it off before this change.
+        assert engine._player.interrupted
+    else:
+        assert not engine._player.interrupted and outcomes["first"] == "spoken"
+    assert outcomes["stop"] == "spoken"
+
+
+def test_without_the_flag_an_equal_danger_sentence_is_still_not_cut_off(engine):
+    engine._player = ScriptedPlayer(duration=0.4)
+    engine.start()
+    outcomes = {}
+    engine.say("Warning, car, ahead", None, "danger", on_done=lambda o: outcomes.setdefault("car", o))
+    assert wait_for(lambda: engine._playing_item is not None)
+    engine.say("Warning, truck, on your right", None, "danger", on_done=lambda o: outcomes.setdefault("truck", o))
+    assert wait_for(lambda: len(outcomes) == 2)
+    assert outcomes == {"car": "spoken", "truck": "spoken"} and not engine._player.interrupted
+
+
+def test_only_a_danger_sentence_can_carry_the_cut_in_flag(engine):
+    engine._player = ScriptedPlayer(duration=0.4)
+    engine.start()
+    outcomes = {}
+    engine.say("Warning, car, ahead", None, "danger", on_done=lambda o: outcomes.setdefault("car", o))
+    assert wait_for(lambda: engine._playing_item is not None)
+    engine.say("Chair, ahead", None, "medium", on_done=lambda o: outcomes.setdefault("chair", o), preempt=True)
+    assert wait_for(lambda: "car" in outcomes)
+    assert outcomes["car"] == "spoken" and not engine._player.interrupted
+
+
+def test_an_urgent_warning_never_plays_later_than_its_expiry_and_is_said_again_when_still_true(street, monkeypatch):
+    """The hard bound: a danger sentence older than DANGER_TTL is dropped, never played late; the
+    close-range rule then says it again on a fresh sighting (no stale replay)."""
+    monkeypatch.setattr(Config, "DANGER_TTL", 0.5)
+    s = street(1.2)                               # every sentence outlasts the expiry
+    starts = _record_starts(s.engine)
+    queued = {}
+    real_enqueue = s.engine._enqueue
+    def enqueue(item):
+        queued.setdefault(item.text, []).append(time.monotonic())
+        return real_enqueue(item)
+    s.engine._enqueue = enqueue
+    far = [det("car", 20, 100, 100, 180), det("truck", 540, 100, 620, 180)]
+    s.show(far, 5, until=lambda: len(starts) >= 1)
+    s.show(far + [det("car", *person_box(W / 2, 0.45))], 8,
+           until=lambda: any(t.startswith("Danger!") for _, t in starts))
+    for at, text in starts:
+        assert any(0 <= at - q <= 0.5 + 0.1 for q in queued.get(text, [])), f"{text!r} played stale"
+    assert any(t.startswith("Danger!") for _, t in starts)

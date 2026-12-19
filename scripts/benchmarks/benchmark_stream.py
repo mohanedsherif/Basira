@@ -39,7 +39,7 @@ class RecordingVoice:
         self.lock = threading.Lock()
         self.calls = []
 
-    def say(self, en_text, ar_text=None, priority="medium", on_done=None, valid=None, on_start=None):
+    def say(self, en_text, ar_text=None, priority="medium", on_done=None, valid=None, on_start=None, preempt=False):
         with self.lock:
             self.calls.append((time.monotonic(), priority, en_text, ar_text))
 

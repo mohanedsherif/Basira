@@ -97,6 +97,10 @@ class Speech:
     # Expiry uses this clock: the Pi's wall clock jumps when it gets the time from the network, which
     # could keep an old warning alive (or drop a new one).
     queued_mono: float = field(default_factory=time.monotonic)
+    # A close-range "stop immediately": it may cut off a playing sentence of its own priority (a
+    # vehicle description is also "danger"), but never another such warning, a reading or a
+    # system/SOS message.
+    preempt: bool = False
 
 
 URGENT_PRIORITY = PRIORITY_ORDER["high"]   # danger and high are synthesised on their own lane
@@ -130,6 +134,7 @@ class VoiceEngine:
         self._name_phrases     = frozenset()   # (text, voice) for enrolled people, see prepare_names
         self._muted            = False
         self._playing_priority = 999
+        self._playing_item     = None
         self._interrupt        = threading.Event()
         self._loop             = None   # persistent asyncio event loop, cloud voices only
         self._engines          = build_engines()
@@ -220,7 +225,16 @@ class VoiceEngine:
             "last_reading_start": self.last_reading_start,
         }
 
-    def say(self, en_text, ar_text=None, priority="medium", on_done=None, valid=None, on_start=None):
+    def _cuts_in(self, priority, preempt):
+        """Should a sentence of this priority stop what is playing now?"""
+        if priority < self._playing_priority:
+            return True
+        playing = self._playing_item
+        return bool(preempt and playing is not None and playing.priority == priority and not playing.preempt
+                    and not playing.persist and playing.text not in phrases.MUTE_EXEMPT)
+
+    def say(self, en_text, ar_text=None, priority="medium", on_done=None, valid=None, on_start=None,
+            preempt=False):
         """Queue a sentence. on_done(outcome) is called exactly once, from any thread (possibly
         before say() returns), and must not block; on_start() at most once before it, when the audio
         begins. valid() is asked again just before synthesis and
@@ -231,8 +245,9 @@ class VoiceEngine:
             return
 
         p = PRIORITY_ORDER.get(priority, 2)
+        preempt = bool(preempt) and priority == "danger"
 
-        if p < self._playing_priority:
+        if self._cuts_in(p, preempt):
             self._interrupt.set()
         self._drain_lower_priority(p)
 
@@ -258,7 +273,8 @@ class VoiceEngine:
 
         delivery = Delivery(len(messages), on_done, on_start) if on_done or on_start else None
         for text, voice, alt in messages:
-            item = Speech(text, voice, p, time.time(), ttl, alt_text=alt, delivery=delivery, valid=valid)
+            item = Speech(text, voice, p, time.time(), ttl, alt_text=alt, delivery=delivery, valid=valid,
+                          preempt=preempt)
             if not self._enqueue(item):
                 self._settle(item, DUPLICATE)
 
@@ -515,15 +531,17 @@ class VoiceEngine:
 
     # ── Playback ──────────────────────────────────────────────
 
-    def _play(self, path, priority_level):
+    def _play(self, path, priority_level, item=None):
         # Clear before publishing the priority: a more urgent say() landing in between then
         # sees "idle", sets the flag, and still stops this sentence.
         self._interrupt.clear()
+        self._playing_item = item
         self._playing_priority = priority_level
         try:
             result = self._player.play(path, self._interrupt.is_set)
         finally:
             self._playing_priority = 999
+            self._playing_item = None
         if result == "corrupt":
             try:
                 os.remove(path)
@@ -541,7 +559,7 @@ class VoiceEngine:
                                        "latency_ms": round((now - item.queued_at) * 1000)}
         if item.delivery is not None:
             item.delivery.started()
-        result = self._play(item.audio, item.priority)
+        result = self._play(item.audio, item.priority, item)
         # The callback comes last, so a caller that reacts to it sees the counters already updated.
         outcome = {"done": SPOKEN, "interrupted": INTERRUPTED}.get(result, FAILED)
         if result in ("done", "interrupted"):
@@ -610,7 +628,7 @@ class VoiceEngine:
                         self._queue.put((item.priority, next(self._seq), item))
                 if not ready:
                     self._discard(item, outcome or FAILED)
-            if ready and item.priority < self._playing_priority:
+            if ready and self._cuts_in(item.priority, item.preempt):
                 self._interrupt.set()               # e.g. a danger alert vs. a reading
 
     # ── Playback thread ───────────────────────────────────────

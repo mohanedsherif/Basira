@@ -44,7 +44,7 @@ class FakeVoice:
         self.waiting = []
         self.starts = []            # on_start of the sentences in `waiting`
 
-    def say(self, en, ar=None, priority="medium", on_done=None, valid=None, on_start=None):
+    def say(self, en, ar=None, priority="medium", on_done=None, valid=None, on_start=None, preempt=False):
         self.said.append((en, ar, priority))
         if on_done and self.outcome is None:
             self.waiting.append((en, on_done, valid))

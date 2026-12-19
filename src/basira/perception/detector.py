@@ -838,8 +838,11 @@ class DetectorThread:
             self._outcomes.append((ann, outcome, time.monotonic()))
             if on_done is not None:
                 on_done(outcome)
+        # A close-range warning ("stop immediately") cuts off a vehicle description that is playing:
+        # both are "danger", and an equal is otherwise never interrupted (up to 3.9 s on Piper).
+        extra = {"preempt": True} if ann.kind == CLOSE and priority == "danger" else {}
         self.voice.say(en_msg, ar_msg, priority, on_done=done, valid=ann.valid,
-                       on_start=lambda: self._outcomes.append((ann, STARTED, time.monotonic())))
+                       on_start=lambda: self._outcomes.append((ann, STARTED, time.monotonic())), **extra)
         self._settle_announcements()
         ann.lead = None                   # DUPLICATE is reported from inside say(), so it is dealt with
 

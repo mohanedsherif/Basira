@@ -137,11 +137,77 @@ pause), about 6 s more speech, and 10% more preview frames. Per-frame inference 
   and logs it (`phone_gap_max`), but doesn't prevent it.
 - A static obstacle is re-announced every few seconds when tracking restarts, for example after
   each reading's camera pause. This happens in 1408d1b too.
-- One name announcement per run ended unheard, in both versions (`names_not_heard` = 1); the
-  enrolled person was still named 3–4 times per run. Why that one was not played was not
-  investigated.
+- A name queued just before a "stop immediately" warning expires and is said about 1 s after the
+  warning, about 4–5 s after the person was recognised (see "Final validation").
 - "Completed" means the audio finished playing, not that the wearer heard it.
-- A vehicle description that is already playing isn't cut off by a danger warning; the warning
-  follows it (about 0.5 s at most here).
+- Two close-range warnings about different objects still play one after the other (about 2.8 s
+  each). Any danger sentence older than 5 s is dropped, never played late.
 - `send_max` is near 0 on fast links because of socket buffering.
-- The OCR deadline validation is still pending, and release artifacts must not be built before it.
+
+## Final validation (after 4af6bf8)
+
+### The missed face-name announcement
+
+**Investigation.** In each combined run, one name announcement ended unheard (`names_not_heard` = 1).
+A hook in the test harness logged every name attempt and its outcome (test-only, not in the
+release). The sequence, identical in every run:
+
+1. The face is confirmed and "Test Person is on your left" is queued, at medium priority.
+2. In the same moment the close car triggers "Danger! Car is very close, stop immediately" (2.8 s on
+   Piper). It plays first, as it must.
+3. The name sentence waits longer than `BASIRA_SPEECH_TTL` (2 s). It is dropped as stale (`expired`),
+   by design: a sentence about where someone is must not play late.
+4. The face associator retries 1.1 s later. The name is heard, 4.7 s after recognition.
+
+**Cause.** A name and a danger warning arrived at the same moment, and the stale-sentence rule
+dropped the name. It was not lost and was not said twice.
+
+**Change.** None to this behaviour. It is the intended priority order.
+
+**Tests**
+- New: `test_a_name_queued_behind_a_long_danger_warning_expires_rather_than_playing_late`, with the
+  real voice engine.
+- Existing: `test_a_name_that_was_not_heard_is_said_again[expired]`.
+
+### Urgent warnings behind an already-playing vehicle description
+
+**Before.** Vehicle descriptions ("Warning, car, ahead") have the same danger priority as
+"stop immediately", and the voice engine never cut off an equal. Queued descriptions were already
+dropped while a stop warning waited (6cba53d), so the wait was bounded by the description already
+playing.
+
+| Measure | Value |
+|---|---|
+| Longest such sentence on Piper | 3.85 s ("Warning, motorcycle, on your left, 4.5 meters") |
+| Hard bound | 5 s (`DANGER_TTL`): an older danger sentence is dropped and, if still true, said again on a fresh sighting |
+
+The delay was bounded, but up to about 3.9 s, which is too long for a demo safety warning.
+
+**Change.** A close-range warning at danger priority now **cuts off** a playing sentence of the same
+priority: a vehicle description or approach warning. It never cuts off:
+- another close-range warning;
+- an SOS or system message;
+- a reading. Anything below danger priority was already interrupted by any danger alert.
+
+The cut-off description follows the normal retry rules: retried at most twice, only when still true,
+and never before the stop warning has started.
+
+**Code**
+- `VoiceEngine.say(…, preempt=True)`, with `Speech.preempt`, `_playing_item` and `_cuts_in()`.
+- The detector sets the flag only for `CLOSE` announcements at danger priority.
+
+**Tests (real voice engine and detector)**
+- The stop warning starts less than 0.4 s after the close car appears, during a 3 s description,
+  and nothing queued plays before it.
+- It does not cut off another stop warning, an SOS message or a reading beyond what already
+  happened before.
+- Without the flag, equal danger sentences are still not interrupted.
+- The flag has no effect below danger priority.
+- No danger sentence plays later than its expiry.
+
+### Remaining limitations after the final validation
+- Two close-range warnings about different objects play in turn, about 2.8 s each, so the second
+  waits.
+- A name that coincides with a danger warning is said about 1 s after it, not at once.
+- A description that was cut off is said again later if the vehicle is still there. This is extra
+  speech, bounded by the retry rules.

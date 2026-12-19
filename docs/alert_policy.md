@@ -88,6 +88,10 @@ approach warning is dropped only on evidence (seen to be away, approach over, or
 warning), never because the object was not detected: something that fills the view is easily lost. A
 **repeated** one also needs a fresh sighting. Descriptions queued before a close-range warning that is
 still waiting are dropped and decided again, so "stop immediately" does not wait behind them.
+A close-range "stop immediately" also **cuts off** a vehicle description or approach warning that is
+already playing (they share the danger priority, and Piper's longest vehicle description lasts 3.9 s).
+It never cuts off another close-range warning, an SOS or system message, or anything below danger
+priority, which any danger alert already interrupts. The cut-off sentence follows the normal retry rules.
 
 While muted, ordinary alerts are discarded, so after unmuting, objects still in view are described,
 one at a time. Measurements and limitations: `audit_reports/OBSTACLE_ALERT_DELIVERY.md`. The timer rules (`BASIRA_EVENT_ALERTS=0`) report a status but do not retry.
