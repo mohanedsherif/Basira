@@ -198,6 +198,72 @@ sudo nmcli connection add type wifi ifname wlan0 con-name demo-hotspot ssid "<HO
 
 Readings left in the approved test budget: 9 of 10. About $0.099 of the $0.10 is unused.
 
+## Part E — update 5c3664a to 1408d1b on the Pi (spoken names, preview stalls, camera recovery)
+
+What changed and why: `FACE_NAMES_AND_PREVIEW_STALLS.md`. **Not deployed yet.**
+
+Facts for this update:
+- The models, the pinned packages, the profile and the service files are the same as in 5c3664a. No package step is needed.
+- `~/basira/.env`, `~/basira/data` (faces, settings, SOS database) and the pairing token are not touched. Phones stay paired.
+- No setting has to be added. Face recognition and the preview stay on only because your `.env` says so: the profile has them off.
+- Obstacle warnings are off from `stop` (step 2) until the service is healthy again (step 3). Do it sitting down.
+
+**1. Copy and verify (Windows, CMD).** Use the Pi's current address.
+```bat
+cd /d "C:\Users\Mohanad sherif\dev\basira-demo\dist"
+ssh mohaned@192.168.100.193 "df -h ~ && mkdir -p ~/basira-staging"
+scp basira-full-1408d1b.tar.gz basira-full-1408d1b.tar.gz.sha256 mohaned@192.168.100.193:basira-staging/
+```
+SHA-256: `23ed3f4e4d71059913e87af08012427ece8ac0b99a7b902fa1e76224f37a4ca3`. Step 2 checks it.
+
+**2. On the Pi: check, stop, install.**
+```bash
+cd ~/basira-staging
+sha256sum -c basira-full-1408d1b.tar.gz.sha256                 # must print: OK
+tar -xzf basira-full-1408d1b.tar.gz
+grep -nE 'FACE_RECOGNITION|FACE_EVAL_LOG|OCR_PROVIDER|PREVIEW_ENABLED|SOS_DRY_RUN' ~/basira/.env   # note what it says
+sudo systemctl stop basira
+bash basira-full-1408d1b/app/scripts/deploy/install_release.sh --check     # changes nothing
+bash basira-full-1408d1b/app/scripts/deploy/install_release.sh --install   # backs up 5c3664a first
+```
+`--check` reports a running service as a problem, so stop it first. If `--check` fails, nothing was changed: `sudo systemctl start basira` brings 5c3664a back.
+
+**3. Start with the health check.** It rolls back to 5c3664a by itself if the new release is unhealthy.
+```bash
+bash ~/basira/release-tool.sh --start
+cat ~/basira/app/RELEASE                                       # source_revision=1408d1b
+ls ~/basira/data/faces                                         # the enrolled faces are still there
+```
+
+**4. Check the name.** Wait until the log says the announcements are ready, then stand in front of the glasses:
+```bash
+journalctl -u basira -f | grep --line-buffered -E 'Announcements of enrolled|Face|between processed'
+```
+Expected: "Mohanad is in front of you" in the headphones. The app's diagnostics view lists the sentence only when it was played to the end.
+
+**5. Measure cloud reading on the Pi** (about 2 minutes, nothing is sent to Railway or OpenAI). Close the Basira app and wait 30 s first. Aim the glasses at something with detail: photographs of a blank or dark scene are refused.
+```bash
+cd ~/basira/app
+export BASIRA_API_TOKEN=$(sed -n 's/^BASIRA_API_TOKEN=//p' ~/basira/.env | tr -d "\"'")
+~/basira/venv/bin/python scripts/benchmarks/benchmark_ocr_recovery.py \
+    --environment "Pi 5, release 1408d1b" --out ~/basira/data/ocr_recovery_1408d1b.json
+unset BASIRA_API_TOKEN
+journalctl -u basira --since "1 hour ago" --no-pager | grep "between processed"       # every long gap and its cause
+```
+The report holds numbers only: no pictures, no names, no token.
+
+**6. Update the Android app.** Open `dist\basira-android-1408d1b.apk` on the phone and choose *Update*. Do not uninstall the old app first: that would delete the pairing and the reading token. The old app also works with the new release, but it lacks the fixes for lost connections and the new camera states.
+
+**Roll back by hand at any time:**
+```bash
+bash ~/basira/release-tool.sh --list-backups                   # the newest one should say: release 5c3664a
+sudo systemctl stop basira
+bash ~/basira/release-tool.sh --rollback                       # or --rollback <stamp from the list>
+cat ~/basira/app/RELEASE                                       # source_revision=5c3664a
+sudo systemctl start basira && bash ~/basira/health-gate.sh     # not --start: it could undo the rollback
+```
+The rollback keeps `.env`, faces, pairing and SOS data as they are, and saves 1408d1b as a `*-before-rollback` backup.
+
 ## On the day (no terminal)
 
 1. Switch on the phone's hotspot (or be on the demo Wi-Fi). Power the glasses.
