@@ -11,7 +11,8 @@
 //
 // 2. The READ FLOW for the app's own "Read text" button: ask the glasses, then follow the job.
 
-import { CLOUD_PROVIDER_ID, CloudError, cloudConfigured, recognizeImages } from './cloudOcr.js';
+import { CLOUD_PROVIDER_ID, CloudError, classifyCloudFailure, cloudConfigured, probeService,
+  recognizeImages } from './cloudOcr.js';
 
 export const TERMINAL_OCR_STATES = ['completed', 'no_text', 'failed', 'cancelled', 'expired'];
 export const DEFAULT_OCR_SETTINGS = Object.freeze({
@@ -19,7 +20,9 @@ export const DEFAULT_OCR_SETTINGS = Object.freeze({
   preferredLanguage: 'auto', // 'auto', 'en' or 'ar': a hint, sent with the request
   cloudEndpoint: '',
 });
-const SUBMIT_ATTEMPTS = 3;
+// The result is retried for this long: a Wi-Fi gap of a few seconds must not lose a reading
+// whose answer is already on the phone (the glasses accept the same body once).
+const SUBMIT_WINDOW_MS = 12000;
 
 export function isTerminal(job) {
   return Boolean(job && TERMINAL_OCR_STATES.includes(job.state));
@@ -53,13 +56,31 @@ function trace(...parts) {
 
 const IMAGE_ATTEMPTS = 3;
 
+// A photograph that did not arrive because the phone could not reach the glasses (no connection,
+// a dropped connection, no answer in time) -> glasses_unreachable. Anything the glasses answered
+// (a refusal, a damaged picture) stays images_unusable.
+export function downloadFailureCode(error) {
+  if (error?.status || error?.kind === 'malformed') return 'images_unusable';
+  return 'glasses_unreachable';
+}
+
+// The reading's stage timings that the glasses keep (perception/ocr_jobs.py PHONE_TIMINGS):
+// milliseconds (image_retries is a count), never an image, a token or any text.
+function stageTimings(stages) {
+  const out = {};
+  for (const [key, value] of Object.entries(stages)) {
+    if (Number.isFinite(value) && value >= 0) out[key] = Math.min(600000, Math.round(value));
+  }
+  return out;
+}
+
 // The worker. getSettings() and getToken() are read for every job, so a changed setting applies
 // at once. Events (onEvent): online, offline, idle, claimed, downloading, sending, submitted,
 // skipped, error. recognize is injectable for tests.
 export function createOcrWorker({
   client, getSettings, getToken, workerId, platform = null, appVersion = null,
   onEvent = () => {}, waitS = 10, cloudTimeoutMs = 30000, cloudFetch = fetch, recognize = recognizeImages,
-  now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  probeCloud = probeService, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   let stopped = false;
   let running = null;
@@ -67,39 +88,66 @@ export function createOcrWorker({
   const reader = () => describeReader(getSettings(), getToken());
 
   async function submit(job, token, body) {
+    const started = now();
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await client.ocrResult(job.id, token, body);
+        const reply = await client.ocrResult(job.id, token, body);
+        if (attempt > 1) trace('result delivered', job.id, `attempt ${attempt}`, `${now() - started} ms`);
+        return reply;
       } catch (error) {
         // 4xx: the glasses decided (job ended, claim lapsed, malformed): retrying changes nothing.
         if (error.status >= 400 && error.status < 500) {
           onEvent({ type: 'skipped', job, reason: error.code ?? error.message });
           return null;
         }
-        if (attempt >= SUBMIT_ATTEMPTS || stopped) throw error;
-        await sleep(300 * attempt);    // same token and body: the glasses accept it once
+        if (stopped || now() - started >= SUBMIT_WINDOW_MS) {
+          trace('result not delivered', job.id, error.kind ?? '', `attempt ${attempt}`, `${now() - started} ms`);
+          throw error;
+        }
+        await sleep(Math.min(2000, 300 * attempt));   // same token and body: the glasses accept it once
       }
     }
   }
 
   // A broken transfer (a stream that ends early, a reset connection) is retried twice; a refusal
   // from the glasses (4xx: the job ended, the claim lapsed) is not.
-  async function downloadWithRetry(job, claimToken, index) {
+  async function downloadWithRetry(job, claimToken, index, stats) {
+    const started = now();
     for (let attempt = 1; ; attempt += 1) {
+      const tried = now();
       try {
-        return await client.ocrImageBytes(job.id, claimToken, index);
+        const bytes = await client.ocrImageBytes(job.id, claimToken, index);
+        stats.slowest = Math.max(stats.slowest, now() - started);
+        trace('image', job.id, index, `${bytes.length} bytes`, `${now() - tried} ms`, `attempt ${attempt}`);
+        return bytes;
       } catch (error) {
+        stats.retries += 1;
+        stats.slowest = Math.max(stats.slowest, now() - started);
+        trace('image failed', job.id, index, error.status ?? 0, error.kind ?? String(error?.name ?? ''),
+          `${now() - tried} ms`, `attempt ${attempt}`);
         if ((error.status >= 400 && error.status < 500) || attempt >= IMAGE_ATTEMPTS || stopped) throw error;
-        trace('retrying image', job.id, index, String(error?.message ?? '').slice(0, 80));
         await sleep(150 * attempt);
       }
     }
+  }
+
+  // Can the phone still reach the glasses and the service? Both asked at once, a few seconds each.
+  async function probe(settings, token) {
+    const glasses = Promise.resolve().then(() => client.health()).then(() => 'ok',
+      (error) => (error?.status ? 'ok' : (error?.kind === 'timeout' ? 'timeout' : 'unreachable')));
+    const service = Promise.resolve()
+      .then(() => probeCloud({ endpoint: settings.cloudEndpoint, token, fetchImpl: cloudFetch }))
+      .catch(() => 'unreachable');
+    const [g, s] = await Promise.all([glasses, service]);
+    return { glasses: g, service: s };
   }
 
   async function handle(job) {
     const settings = getSettings();
     const token = getToken();
     let claim;
+    const stages = {};
+    const claimStarted = now();
     try {
       claim = await client.ocrClaim(job.id, workerId);
     } catch (error) {
@@ -110,6 +158,7 @@ export function createOcrWorker({
       throw error;
     }
     const claimToken = claim.claim_token;
+    stages.claim = now() - claimStarted;
     onEvent({ type: 'claimed', job: claim.job ?? job });
     const started = now();
     let body;
@@ -119,11 +168,13 @@ export function createOcrWorker({
     } else {
       let images = [];
       let downloadError = null;
+      const stats = { slowest: 0, retries: 0 };
       try {
         onEvent({ type: 'downloading', job });
-        trace('downloading', job.id);
+        trace('downloading', job.id, `claim ${stages.claim} ms`);
         const listing = await client.ocrImages(job.id, claimToken);
-        images = await Promise.all((listing.images ?? []).map((image) => downloadWithRetry(job, claimToken, image.index)));
+        stages.list = now() - started;
+        images = await Promise.all((listing.images ?? []).map((image) => downloadWithRetry(job, claimToken, image.index, stats)));
       } catch (error) {
         if (error.status === 409 || error.status === 410) {
           onEvent({ type: 'skipped', job, reason: 'ended' });   // cancelled or expired meanwhile
@@ -133,28 +184,49 @@ export function createOcrWorker({
       }
       if (downloadError) {
         // Tell the glasses at once, so they speak now rather than after their deadline.
-        trace('download failed', job.id, downloadError.status ?? '', String(downloadError.name ?? ''),
-          String(downloadError.message ?? '').slice(0, 120), `${now() - started} ms`);
+        const code = downloadFailureCode(downloadError);
+        trace('download failed', job.id, code, downloadError.status ?? 0, downloadError.kind ?? String(downloadError.name ?? ''),
+          String(downloadError.message ?? '').slice(0, 120), `${now() - started} ms`, `${stats.retries} retries`);
         const reply = await submit(job, claimToken, { status: 'failed', provider: CLOUD_PROVIDER_ID,
-          error_code: 'images_unusable', error: 'The phone could not collect the photographs from the glasses',
-          timings_ms: { download: now() - started } });
+          error_code: code,
+          error: code === 'glasses_unreachable'
+            ? 'The phone lost its connection to the glasses while collecting the photographs'
+            : 'The phone could not use the photographs from the glasses',
+          timings_ms: stageTimings({ ...stages, download: now() - started, image_max: stats.slowest,
+            image_retries: stats.retries }) });
         if (reply) onEvent({ type: 'submitted', job: reply.job ?? job, duplicate: Boolean(reply.duplicate) });
         return;
       }
       const download = now() - started;
+      Object.assign(stages, { download, image_max: stats.slowest, image_retries: stats.retries });
       onEvent({ type: 'sending', job, count: images.length, bytes: images.reduce((n, i) => n + i.length, 0) });
       trace('sending', job.id, `${images.length} images`, `${images.reduce((n, i) => n + i.length, 0)} bytes`, `download ${download} ms`);
       const language = job.language_hint ?? (settings.preferredLanguage === 'auto' ? null : settings.preferredLanguage);
       try {
         const { result, cloudMs } = await recognize({ endpoint: settings.cloudEndpoint, token, images, language,
           jobId: job.id, fetchImpl: cloudFetch, timeoutMs: cloudTimeoutMs, now });
-        body = toGlassesResult(result, { download, cloud: cloudMs, model: result.modelMs ?? undefined });
+        body = toGlassesResult(result, stageTimings({ ...stages, cloud: cloudMs, model: result.modelMs ?? undefined }));
         trace('answer', job.id, result.status, `cloud ${cloudMs} ms`);
       } catch (error) {
-        const code = error instanceof CloudError ? error.code : 'provider_error';
-        trace('failed', job.id, code, error instanceof CloudError ? '' : String(error?.name ?? 'Error'));
-        body = { status: 'failed', provider: CLOUD_PROVIDER_ID, error_code: code,
-          error: String(error?.message ?? 'Reading failed').slice(0, 200), timings_ms: { download } };
+        images = [];            // not needed for the probes
+        let code = error instanceof CloudError ? error.code : 'provider_error';
+        let message = String(error?.message ?? 'Reading failed').slice(0, 200);
+        const timings = { ...stages, cloud: error?.elapsedMs };
+        if (error instanceof CloudError && error.phase) {
+          // No answer from the service. Which link broke? Ask the glasses and the free status page.
+          const probeStarted = now();
+          const seen = await probe(settings, token);
+          timings.probe = now() - probeStarted;
+          const named = classifyCloudFailure(code, seen);
+          trace('no answer', job.id, code, error.phase, `${error.attempts} attempt(s)`, `${error.uploadBytes} bytes`,
+            `${error.elapsedMs} ms`, `glasses ${seen.glasses}`, `service ${seen.service}`, '->', named);
+          if (named !== code) message = WHY[named] ?? message;
+          code = named;
+        } else {
+          trace('failed', job.id, code, error instanceof CloudError ? (error.status ?? '') : String(error?.name ?? 'Error'));
+        }
+        body = { status: 'failed', provider: CLOUD_PROVIDER_ID, error_code: code, error: message,
+          timings_ms: stageTimings(timings) };
       } finally {
         images = [];            // the only references to the photographs: gone
       }
@@ -202,6 +274,13 @@ export function createOcrWorker({
     reader,
   };
 }
+
+// The message the glasses keep with a classified failure (shown in the app's job details).
+const WHY = {
+  wifi_lost: 'The phone lost its network connection: it could reach neither the glasses nor the reading service',
+  no_internet: 'The phone reaches the glasses but not the reading service: the internet connection is down',
+  cloud_upload_failed: 'The reading service is reachable, but sending the photographs to it failed',
+};
 
 // The app's "Read text" button: ask the glasses, then follow the job to its end.
 // onUpdate(job) for every state seen. Resolves to { job } or { refused: message }.
@@ -258,6 +337,9 @@ const TEXT = {
     errors: {
       camera_failed: 'The glasses could not take the photographs.',
       images_unusable: 'The photographs are unclear (almost black or blank). Please try again.',
+      glasses_unreachable: 'The phone lost its connection to the glasses while collecting the photographs. Check the Wi-Fi and try again.',
+      wifi_lost: 'The phone lost its network connection during the reading. Check the Wi-Fi and try again.',
+      cloud_upload_failed: 'Sending the photographs to the reading service failed. The service is reachable; try again.',
       timeout: 'The reading request timed out. Try again.',
       worker_timeout: 'The phone stopped responding during the reading. Keep the app open and try again.',
       backend_timeout: 'The reading service took too long. Try again.',
@@ -311,6 +393,9 @@ const TEXT = {
     errors: {
       camera_failed: 'لم تتمكن النظارة من التقاط الصور.',
       images_unusable: 'الصور غير واضحة (شبه سوداء أو فارغة). حاول مرة أخرى.',
+      glasses_unreachable: 'انقطع اتصال الهاتف بالنظارة أثناء استلام الصور. تحقق من شبكة Wi-Fi وحاول مرة أخرى.',
+      wifi_lost: 'فقد الهاتف اتصاله بالشبكة أثناء القراءة. تحقق من شبكة Wi-Fi وحاول مرة أخرى.',
+      cloud_upload_failed: 'فشل إرسال الصور إلى خدمة القراءة. الخدمة متاحة؛ حاول مرة أخرى.',
       timeout: 'انتهت مهلة طلب القراءة. حاول مرة أخرى.',
       worker_timeout: 'توقف الهاتف عن الاستجابة أثناء القراءة. أبقِ التطبيق مفتوحاً وحاول مرة أخرى.',
       backend_timeout: 'استغرقت خدمة القراءة وقتاً طويلاً. حاول مرة أخرى.',

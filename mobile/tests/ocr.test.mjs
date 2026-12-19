@@ -6,10 +6,12 @@ import test from 'node:test';
 
 import { ApiError, createClient } from '../src/api.js';
 import {
-  CloudError, buildMultipart, cloudConfigured, normaliseEndpoint, recognizeImages, validateCloudResult,
+  CloudError, buildMultipart, classifyCloudFailure, cloudConfigured, normaliseEndpoint, probeService,
+  recognizeImages, validateCloudResult,
 } from '../src/cloudOcr.js';
 import {
-  DEFAULT_OCR_SETTINGS, createOcrWorker, describeJob, describeReader, isRtl, ocrText, readText, toGlassesResult,
+  DEFAULT_OCR_SETTINGS, createOcrWorker, describeJob, describeReader, downloadFailureCode, isRtl, ocrText, readText,
+  toGlassesResult,
 } from '../src/ocr.js';
 import { createOcrSettingsStore, sanitiseOcrSettings } from '../src/ocrSettings.js';
 
@@ -173,11 +175,16 @@ test('glasses result keeps the recognition status and measured times, invents no
 
 // ── The worker ──────────────────────────────────────────────────────────────
 
-function fakeGlasses({ jobs = [job()], listing, bytes, result, claim } = {}) {
+function fakeGlasses({ jobs = [job()], listing, bytes, result, claim, health } = {}) {
   const calls = [];
   let queue = [...jobs];
   return {
     calls,
+    health: async () => {
+      calls.push(['health']);
+      if (health) return health();
+      return { ok: true };
+    },
     ocrPoll: async (worker, waitS) => {
       calls.push(['poll', worker, waitS]);
       const out = queue;
@@ -207,13 +214,16 @@ function fakeGlasses({ jobs = [job()], listing, bytes, result, claim } = {}) {
   };
 }
 
-async function runWorker(client, { settings = ON, token = TOKEN, recognize, keepGoing = false } = {}) {
+async function runWorker(client, { settings = ON, token = TOKEN, recognize, keepGoing = false,
+  service = 'ok', probes = [] } = {}) {
   const events = [];
   const recognized = [];
   let worker;
   const done = new Promise((resolve) => {
     worker = createOcrWorker({
       client, workerId: 'phone-1', getSettings: () => settings, getToken: () => token,
+      // Never the real internet in tests: the free status probe is a stand-in.
+      probeCloud: async (args) => { probes.push(args); return typeof service === 'function' ? service() : service; },
       recognize: async (args) => {
         recognized.push(args);
         return recognize ? recognize(args) : { result: validateCloudResult(okResult), cloudMs: 2500 };
@@ -259,6 +269,7 @@ test('worker with cloud reading off still polls, and answers a job without uploa
 test('worker: no internet or a failing service is reported to the glasses with its code', async () => {
   for (const code of ['no_internet', 'backend_timeout', 'cloud_unavailable', 'rate_limited', 'malformed_response']) {
     const glasses = fakeGlasses();
+    // A failure without the request phase (an answer arrived) is passed on as it is.
     await runWorker(glasses, { recognize: async () => { throw new CloudError(code, 'x'); } });
     const body = glasses.calls.at(-1)[3];
     assert.equal(body.status, 'failed');
@@ -428,7 +439,9 @@ test('photographs that cannot be collected are reported to the glasses at once, 
   assert.equal(recognized.length, 0);
   const result = glasses.calls.find((c) => c[0] === 'result');
   assert.equal(result[3].status, 'failed');
-  assert.equal(result[3].error_code, 'images_unusable');
+  // A transfer that broke is a lost link to the glasses, not an unclear photograph.
+  assert.equal(result[3].error_code, 'glasses_unreachable');
+  assert.equal(result[3].timings_ms.image_retries, 9);
   assert.equal(glasses.calls.filter((c) => c[0] === 'bytes').length, 9);     // 3 images x 3 attempts
 });
 
@@ -440,4 +453,201 @@ test('a photograph body that never ends fails at its deadline instead of hanging
   const started = Date.now();
   await assert.rejects(client.ocrImageBytes('a', 'b', 0, 80), /did not arrive in time/);
   assert.ok(Date.now() - started < 1000);
+});
+
+// ── Connectivity diagnostics: which link broke ─────────────────────────────
+
+function noAnswer(code, phase = 'request') {
+  return Object.assign(new CloudError(code, 'x'), { phase, attempts: 2, elapsedMs: 21000, uploadBytes: 2_000_000 });
+}
+
+test('download failures: a lost link is glasses_unreachable; anything the glasses answered stays images_unusable', () => {
+  assert.equal(downloadFailureCode(new ApiError('Cannot reach the glasses', 0, 'network')), 'glasses_unreachable');
+  assert.equal(downloadFailureCode(new ApiError('The picture did not arrive in time', 0, 'timeout')), 'glasses_unreachable');
+  assert.equal(downloadFailureCode(new Error('unexpected end of stream')), 'glasses_unreachable');
+  assert.equal(downloadFailureCode(new ApiError('not a JPEG', 502)), 'images_unusable');
+  assert.equal(downloadFailureCode(new ApiError('too large', 413)), 'images_unusable');
+  assert.equal(downloadFailureCode(new ApiError('unreadable', 0, 'malformed')), 'images_unusable');
+});
+
+test('a picture whose body stops part-way is a network failure, not an unreadable picture', async () => {
+  const broken = { ok: true, status: 200, headers: new Headers({ 'content-type': 'image/jpeg' }),
+    arrayBuffer: async () => { throw new TypeError('Network request failed'); } };
+  const client = createClient({ baseUrl: 'http://glasses:8765', token: 'api', fetchImpl: async () => broken,
+    binaryFetchImpl: async () => broken });
+  await assert.rejects(client.ocrImageBytes('a', 'b', 0, 500), (e) => e.kind === 'network' && e.status === 0);
+  const refused = createClient({ baseUrl: 'http://glasses:8765', token: 'api',
+    fetchImpl: async () => { throw new TypeError('Network request failed'); } });
+  await assert.rejects(refused.status(), (e) => e.kind === 'network');
+});
+
+test('classification: local Wi-Fi loss, internet outage, failed upload and slow service are told apart', () => {
+  assert.equal(classifyCloudFailure('no_internet', { glasses: 'unreachable', service: 'unreachable' }), 'wifi_lost');
+  assert.equal(classifyCloudFailure('no_internet', { glasses: 'timeout', service: 'timeout' }), 'wifi_lost');
+  assert.equal(classifyCloudFailure('no_internet', { glasses: 'ok', service: 'unreachable' }), 'no_internet');
+  assert.equal(classifyCloudFailure('no_internet', { glasses: 'ok', service: 'ok' }), 'cloud_upload_failed');
+  assert.equal(classifyCloudFailure('no_internet', { glasses: 'unreachable', service: 'ok' }), 'cloud_upload_failed');
+  assert.equal(classifyCloudFailure('backend_timeout', { glasses: 'ok', service: 'ok' }), 'backend_timeout');
+  assert.equal(classifyCloudFailure('backend_timeout', { glasses: 'ok', service: 'timeout' }), 'no_internet');
+  assert.equal(classifyCloudFailure('backend_timeout', { glasses: 'unreachable', service: 'unreachable' }), 'wifi_lost');
+  // Codes from an answer the service gave are never reclassified.
+  assert.equal(classifyCloudFailure('rate_limited', { glasses: 'unreachable', service: 'unreachable' }), 'rate_limited');
+});
+
+test('worker: a cloud request with no answer probes both links once and reports the named failure', async () => {
+  const cases = [
+    ['no_internet', 'ok', () => ({ ok: true }), 'cloud_upload_failed'],
+    ['no_internet', 'unreachable', () => ({ ok: true }), 'no_internet'],
+    ['no_internet', 'unreachable', () => { throw new ApiError('Cannot reach the glasses', 0, 'network'); }, 'wifi_lost'],
+    ['backend_timeout', 'ok', () => ({ ok: true }), 'backend_timeout'],
+  ];
+  for (const [thrown, service, health, expected] of cases) {
+    const probes = [];
+    const glasses = fakeGlasses({ health });
+    await runWorker(glasses, { recognize: async () => { throw noAnswer(thrown); }, service, probes, keepGoing: true });
+    const body = glasses.calls.find((c) => c[0] === 'result')[3];
+    assert.equal(body.error_code, expected, `${thrown}/${service}`);
+    assert.equal(probes.length, 1);
+    assert.equal(probes[0].endpoint, ON.cloudEndpoint);
+    assert.equal(glasses.calls.filter((c) => c[0] === 'health').length, 1);
+    assert.ok(Number.isFinite(body.timings_ms.probe));
+    assert.equal(body.timings_ms.cloud, 21000);
+  }
+});
+
+test('worker: a service that answered with an error is not probed', async () => {
+  const probes = [];
+  const glasses = fakeGlasses();
+  await runWorker(glasses, { recognize: async () => { throw new CloudError('cloud_unavailable', 'x', 503); }, probes });
+  assert.equal(probes.length, 0);
+  assert.ok(!glasses.calls.some((c) => c[0] === 'health'));
+});
+
+test('worker: stage timings reach the glasses as numbers only', async () => {
+  const glasses = fakeGlasses();
+  await runWorker(glasses);
+  const timings = glasses.calls.at(-1)[3].timings_ms;
+  for (const key of ['claim', 'list', 'download', 'image_max', 'image_retries', 'cloud']) {
+    assert.ok(Number.isInteger(timings[key]) && timings[key] >= 0, key);
+  }
+  assert.equal(timings.image_retries, 0);
+  assert.ok(Object.values(timings).every((v) => typeof v === 'number'));
+});
+
+test('worker: a result is retried through a Wi-Fi gap of several seconds, then given up', async () => {
+  let clock = 0;
+  let attempts = 0;
+  const flaky = fakeGlasses({ result: (body) => {
+    attempts += 1;
+    if (attempts < 6) throw new ApiError('Cannot reach the glasses', 0, 'network');
+    return { accepted: true, job: { id: 'x', state: body.status } };
+  } });
+  const events = [];
+  await new Promise((resolve) => {
+    const worker = createOcrWorker({
+      client: flaky, workerId: 'p', getSettings: () => ON, getToken: () => TOKEN, now: () => clock,
+      probeCloud: async () => 'ok',
+      recognize: async () => ({ result: validateCloudResult(okResult), cloudMs: 1 }),
+      sleep: async (ms) => { clock += ms; },
+      onEvent: (e) => { events.push(e); if (e.type === 'submitted') { worker.stop(); resolve(); } },
+    });
+    worker.start();
+  });
+  assert.equal(attempts, 6);                      // 300+600+900+1200+1500 ms of waiting: under 12 s
+  assert.ok(clock < 12000);
+
+  clock = 0;
+  let tries = 0;
+  const gone = fakeGlasses({ result: () => { tries += 1; throw new ApiError('Cannot reach the glasses', 0, 'network'); } });
+  await new Promise((resolve) => {
+    const worker = createOcrWorker({
+      client: gone, workerId: 'p', getSettings: () => ON, getToken: () => TOKEN, now: () => clock,
+      probeCloud: async () => 'ok',
+      recognize: async () => ({ result: validateCloudResult(okResult), cloudMs: 1 }),
+      sleep: async (ms) => { clock += ms; if (clock > 20000) { worker.stop(); resolve(); } },
+      onEvent: (e) => { if (e.type === 'error' || e.type === 'offline') { worker.stop(); resolve(); } },
+    });
+    worker.start();
+  });
+  assert.ok(tries > 3 && tries < 15, `bounded: ${tries}`);
+});
+
+test('the new failure codes have English and Arabic explanations', () => {
+  for (const code of ['glasses_unreachable', 'wifi_lost', 'cloud_upload_failed']) {
+    assert.ok(ocrText('en').errors[code]);
+    assert.ok(ocrText('ar').errors[code]);
+    assert.ok(isRtl(ocrText('ar').errors[code]));
+    assert.equal(describeJob({ state: 'failed', error_code: code }, 'en'), ocrText('en').errors[code]);
+  }
+});
+
+test('the cloud call says how a request without an answer failed', async () => {
+  const fetchImpl = async () => { throw new TypeError('Network request failed'); };
+  let clock = 0;
+  await assert.rejects(recognizeImages({ endpoint: 'https://ocr.example.org', token: TOKEN, images: [jpeg(1)],
+    fetchImpl, now: () => clock }), (e) => e.code === 'no_internet' && e.phase === 'request' && e.attempts === 2
+      && e.uploadBytes > 0 && Number.isFinite(e.elapsedMs));
+});
+
+test('the free service probe names reachability and spends no reading', async () => {
+  const urls = [];
+  const ok = async (url) => { urls.push(url); return new Response(JSON.stringify({ service: 'basira-cloud-ocr', configured: true, ready: true }), { status: 200 }); };
+  assert.equal(await probeService({ endpoint: 'https://ocr.example.org', token: TOKEN, fetchImpl: ok }), 'ok');
+  assert.deepEqual(urls, ['https://ocr.example.org/api/v1/status']);
+  assert.equal(await probeService({ endpoint: 'https://ocr.example.org', token: TOKEN,
+    fetchImpl: async () => { throw new TypeError('failed'); } }), 'unreachable');
+  assert.equal(await probeService({ endpoint: 'https://ocr.example.org', token: TOKEN,
+    fetchImpl: async () => new Response('{}', { status: 401 }) }), 'refused');
+  assert.equal(await probeService({ endpoint: 'https://ocr.example.org', token: TOKEN, timeoutMs: 30,
+    fetchImpl: (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('a'), { name: 'AbortError' })))) }), 'timeout');
+});
+
+// ── Safety of the retries and the diagnostics ──────────────────────────────
+
+test('result retries go only to the glasses: the paid cloud request is made once', async () => {
+  let attempts = 0;
+  const flaky = fakeGlasses({ result: (body) => {
+    attempts += 1;
+    if (attempts < 4) throw new ApiError('Cannot reach the glasses', 0, 'network');
+    return { accepted: true, job: { id: 'x', state: body.status } };
+  } });
+  const { recognized } = await runWorker(flaky, { keepGoing: true });
+  assert.equal(recognized.length, 1);
+  const bodies = flaky.calls.filter((c) => c[0] === 'result').map((c) => JSON.stringify(c[3]));
+  assert.equal(bodies.length, 4);
+  assert.equal(new Set(bodies).size, 1);        // byte-identical: the glasses accept it once
+});
+
+test('the probes after a failed upload carry no photographs', async () => {
+  const probes = [];
+  const glasses = fakeGlasses();
+  await runWorker(glasses, { recognize: async () => { throw noAnswer('no_internet'); }, probes, keepGoing: true });
+  assert.deepEqual(Object.keys(probes[0]).sort(), ['endpoint', 'fetchImpl', 'token']);
+});
+
+test('device log lines carry no token, claim token, photograph bytes or recognised text', async () => {
+  const lines = [];
+  const original = console.log;
+  console.log = (...parts) => lines.push(parts.map(String).join(' '));
+  try {
+    await runWorker(fakeGlasses());                                                     // success
+    await runWorker(fakeGlasses({ bytes: () => { throw new Error('unexpected end of stream'); } }), { keepGoing: true });
+    await runWorker(fakeGlasses({ health: () => { throw new ApiError('x', 0, 'network'); } }),
+      { recognize: async () => { throw noAnswer('no_internet'); }, service: 'unreachable', keepGoing: true });
+  } finally {
+    console.log = original;
+  }
+  const log = lines.filter((l) => l.startsWith('[basira ocr]')).join('\n');
+  assert.ok(log.includes('answer') && log.includes('download failed') && log.includes('wifi_lost'));
+  for (const secret of [TOKEN, 'claim-1', 'play good', 'Bearer']) assert.ok(!log.includes(secret), secret);
+  assert.ok(!/255,216|\\xff\\xd8|ÿØ/.test(log));
+});
+
+test('failure bodies sent to the glasses hold codes, fixed messages and numbers only', async () => {
+  const glasses = fakeGlasses();
+  await runWorker(glasses, { recognize: async () => { throw noAnswer('no_internet'); }, service: 'ok', keepGoing: true });
+  const body = glasses.calls.find((c) => c[0] === 'result')[3];
+  assert.deepEqual(Object.keys(body).sort(), ['error', 'error_code', 'provider', 'status', 'timings_ms']);
+  assert.ok(!JSON.stringify(body).includes(TOKEN));
+  assert.ok(Object.values(body.timings_ms).every((v) => Number.isInteger(v)));
 });

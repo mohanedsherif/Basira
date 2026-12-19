@@ -60,6 +60,11 @@ READ_INCONSISTENT  = ("The photographs did not show the same text. Hold still an
                       "الصور لم تُظهر النص نفسه. ثبّت رأسك وحاول مرة أخرى")
 READ_UNCERTAIN     = ("Some text could not be read clearly", "تعذرت قراءة بعض النص بوضوح")
 READ_RATE_LIMITED  = ("Too many reading requests. Please wait a moment", "طلبات قراءة كثيرة. انتظر قليلاً")
+# Connectivity failures the phone tells apart (mobile/src/ocr.js): which link broke.
+READ_PHONE_LINK    = ("The phone lost its connection to the glasses. Check the Wi-Fi and try again",
+                      "انقطع اتصال الهاتف بالنظارة. تحقق من شبكة الواي فاي وحاول مرة أخرى")
+READ_UPLOAD_FAILED = ("Sending the photographs to the reading service failed. Please try again",
+                      "فشل إرسال الصور إلى خدمة القراءة. حاول مرة أخرى")
 # Spoken in place of a word the reader marked as unreadable ("[?]").
 UNCLEAR_WORD       = ("unclear word", "كلمة غير واضحة")
 # Said after the text when it was longer than BASIRA_OCR_MAX_SPOKEN_CHARS.
@@ -71,7 +76,7 @@ READ_SKIPPED_OTHER = ("Some text that is not in English was not read. It is show
 READ_PHRASES = (READ_NO_PHONE, READ_CLOUD_OFF, READ_TIMEOUT, READ_CAMERA_FAILED, READ_CANCELLED, READ_LANGUAGE,
                 READ_TOO_DARK, READ_HOLD_STILL, READ_PHONE_FAILED, READ_NO_INTERNET, READ_CLOUD_DOWN,
                 READ_UNCLEAR, READ_INCONSISTENT, READ_UNCERTAIN, READ_RATE_LIMITED, READ_TRUNCATED,
-                READ_SKIPPED_OTHER)
+                READ_SKIPPED_OTHER, READ_PHONE_LINK, READ_UPLOAD_FAILED)
 # Provider acceptance is NOT delivery: only an acknowledgement (the contact replied with the
 # alert's code) may be spoken as "seen".
 SOS_SENT           = ("Emergency alert sent to Telegram. Delivery to your contact's phone is not confirmed",

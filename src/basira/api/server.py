@@ -234,6 +234,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
         return _SENT
 
+    def _send_photo(self, jobs, job_id, index, data):
+        """Write one OCR photograph and record how long the socket took and whether it broke."""
+        started = time.monotonic()
+        ok = False
+        try:
+            self._reply_jpeg(data)
+            ok = True
+        finally:
+            recorder = getattr(jobs, "image_sent", None)
+            if recorder:
+                recorder(job_id, index, time.monotonic() - started, len(data), ok)
+        return _SENT
+
     def _preflight(self):
         """Answer a trusted browser's CORS preflight without weakening API auth."""
         if not client_allowed(self.client_address[0]):
@@ -293,6 +306,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reply(200, self._pair(self._read_json()))
             if not self._authorised():
                 return self._reply(401, {"error": "unauthorized"})
+            seen = getattr(getattr(self.controller, "ocr_jobs", None), "phone_seen", None)
+            if seen:
+                seen()                  # OCR diagnostics: the longest silence from the phone
             result = self._route(method, path)
             if result is not _SENT:
                 self._reply(200, result)
@@ -398,13 +414,14 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "POST" and action == ["claim"]:
                     return jobs.claim(job_id, self._read_json().get("worker_id"))
                 if method == "GET" and action == ["image"]:
-                    return self._reply_jpeg(jobs.image(job_id, self.headers.get("X-Basira-Claim")))
+                    return self._send_photo(jobs, job_id, 0, jobs.image(job_id, self.headers.get("X-Basira-Claim")))
                 if method == "GET" and action == ["images"]:
                     return {"images": jobs.images(job_id, self.headers.get("X-Basira-Claim"))}
                 if method == "GET" and len(action) == 2 and action[0] == "images":
                     if not re.fullmatch(r"[0-9]", action[1]):
                         raise ApiError(404, "no such image", "not_found")
-                    return self._reply_jpeg(jobs.image(job_id, self.headers.get("X-Basira-Claim"), int(action[1])))
+                    return self._send_photo(jobs, job_id, int(action[1]),
+                                            jobs.image(job_id, self.headers.get("X-Basira-Claim"), int(action[1])))
                 if method == "POST" and action == ["result"]:
                     body = self._read_json()
                     token = body.pop("claim_token", None)

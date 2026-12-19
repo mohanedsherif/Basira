@@ -40,6 +40,7 @@ test('worker: after readings that failed or lost the internet, the next one stil
   const jobs = ['a', 'b', 'c', 'd'].map((id) => ({ id }));
   let worker;
   const client = {
+    health: async () => ({ ok: true }),
     ocrPoll: async () => ({ jobs: jobs.splice(0, 1) }),
     ocrClaim: async (id) => ({ claim_token: `claim-${id}` }),
     ocrImages: async () => ({ images: [{ index: 0 }] }),
@@ -57,16 +58,22 @@ test('worker: after readings that failed or lost the internet, the next one stil
     c: async () => ({ ok: false, status: 502, json: async () => ({ error: { code: 'x' } }) }),  // upload failed
     d: async () => ({ ok: true, status: 200, json: async () => answer }),
   };
+  const probes = [];
   const order = ['a', 'a', 'b', 'c', 'd'];        // the first one is tried twice (one retry)
   worker = createOcrWorker({
     client, workerId: 'w', getToken: () => TOKEN, cloudTimeoutMs: 9000, sleep: async () => {},
     getSettings: () => ({ cloudEnabled: true, preferredLanguage: 'auto', cloudEndpoint: ENDPOINT }),
     recognize: (args) => recognizeImages({ ...args, timeoutMs: args.jobId === 'b' ? 30 : args.timeoutMs }),
     cloudFetch: (...args) => replies[order.shift()](...args),
+    // After a request without an answer the phone checks both links (free status page stand-in):
+    // a: the service is unreachable while the glasses answer -> still no_internet;
+    // b: the service answers its status page -> the reading was just too slow (backend_timeout).
+    probeCloud: async () => (probes.push(1) === 1 ? 'unreachable' : 'ok'),
   });
   await worker.start();
   assert.deepEqual(bodies, [['a', 'failed', 'no_internet'], ['b', 'failed', 'backend_timeout'],
     ['c', 'failed', 'cloud_unavailable'], ['d', 'completed', null]]);
+  assert.equal(probes.length, 2);           // only the two readings that got no answer
 });
 
 test('health panel: the camera row says what the camera is doing', () => {
