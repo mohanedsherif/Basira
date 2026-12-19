@@ -211,3 +211,43 @@ and never before the stop warning has started.
 - A name that coincides with a danger warning is said about 1 s after it, not at once.
 - A description that was cut off is said again later if the vehicle is still there. This is extra
   speech, bounded by the retry rules.
+
+### After the change (eca5612), on the same machine
+
+| | 1408d1b | 4af6bf8 | eca5612 |
+|---|---|---|---|
+| Full suites | n/a | Python 1398 / mobile 200 | **Python 1406 passed, 5 skipped / mobile 200, 0 failed** |
+| Longest wait for "stop immediately" (benchmark) | 2.32 s | 0.47 s | **1.2 ms** |
+| Detection FPS (cap 7.58), inference per frame median | 7.58, 26.7 ms | 7.58, 27.1 ms | 7.58, 27.3 ms |
+| CPU / memory (warm) | 20% / 902 MB | 20% / 904 MB | 20% / 904 MB |
+
+- **Combined scenario on eca5612:** the same seven OCR outcomes as 4af6bf8. The name expired
+  once behind the stop warning and was then heard. "Stop immediately" waited 154 ms. No detection
+  failures.
+
+## Release candidate artifacts (built from eca5612)
+
+| File | SHA-256 |
+|---|---|
+| `dist/basira-full-eca5612.tar.gz` (496 MB, full edition) | `ed05045a9ed3908dd1fb617b4035330457affd1ccf3d4fdb790b003ae800886e` |
+| `dist/basira-android-eca5612.apk` | `0fe9d9b484f69ac45c2bac6cd5d3416606574d5881370bd9deece902c9448f24` |
+
+**Archive verification**
+- `sha256sum -c` gives OK.
+- All 188 app files are byte-identical to commit eca5612, apart from line endings.
+- Only `MANIFEST.sha256` and `RELEASE` are added. `RELEASE` reads source_revision=eca5612.
+- Contains no `.env`, faces, databases or keys.
+- Shell scripts have Linux line endings.
+- The shipped tests, run from the extracted copy with the installer's `app/models` link, gave
+  1357 passed, 43 skipped.
+- Without that link, or from a path longer than Windows allows, 8 tests fail for those reasons
+  only.
+
+**APK verification**
+- Not marked dirty, so the mobile code is the committed code.
+- Signing certificate SHA-256 `fac61745…3b9c`, identical to the installed 1408d1b and bde2700 APKs.
+- Package `org.basira.glasses`, versionCode 1, so it updates in place.
+- The bundle contains the new OCR failure codes and the built-in reading-service address.
+
+Existing release files (1408d1b, 5c3664a, bde2700, d36d8e0) are unchanged. Install, rollback and
+the hardware checklist are in `GRADUATION_DEMO_RUNBOOK.md`, Part F.

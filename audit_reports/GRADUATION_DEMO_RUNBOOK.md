@@ -264,6 +264,95 @@ sudo systemctl start basira && bash ~/basira/health-gate.sh     # not --start: i
 ```
 The rollback keeps `.env`, faces, pairing and SOS data as they are, and saves 1408d1b as a `*-before-rollback` backup.
 
+## Part F — install release candidate eca5612 (1408d1b + obstacle delivery + OCR connectivity)
+
+What it contains and how it was tested: `RELEASE_CANDIDATE_INTEGRATION.md`. **Not deployed yet.**
+It replaces whatever the Pi runs now (5c3664a, or 1408d1b if Part E was done). Part E is not needed
+first.
+
+Facts for this update:
+- Models, pinned packages, profile and service files are the same as in 5c3664a and 1408d1b, so no
+  package step is needed.
+- `~/basira/.env`, `~/basira/data` (faces, settings, SOS database) and the pairing token are not
+  touched, so phones stay paired.
+- One optional new setting: `BASIRA_ALERT_RETRY_SECONDS` (default 1). Don't add it.
+- Obstacle warnings are off from `stop` (step 2) until the service is healthy again (step 3). Do it
+  sitting down.
+
+**1. Copy and verify (Windows, CMD).** Use the Pi's current address.
+```bat
+cd /d "C:\Users\Mohanad sherif\dev\basira-demo\dist"
+certutil -hashfile basira-full-eca5612.tar.gz SHA256
+ssh mohaned@192.168.100.193 "df -h ~ && mkdir -p ~/basira-staging"
+scp basira-full-eca5612.tar.gz basira-full-eca5612.tar.gz.sha256 mohaned@192.168.100.193:basira-staging/
+```
+SHA-256: `ed05045a9ed3908dd1fb617b4035330457affd1ccf3d4fdb790b003ae800886e`. Step 2 checks it again.
+
+**2. On the Pi: check, stop, install.**
+```bash
+cd ~/basira-staging
+sha256sum -c basira-full-eca5612.tar.gz.sha256                 # must print: OK
+tar -xzf basira-full-eca5612.tar.gz
+cat ~/basira/app/RELEASE                                       # note the current source_revision
+sudo systemctl stop basira
+bash basira-full-eca5612/app/scripts/deploy/install_release.sh --check     # changes nothing
+bash basira-full-eca5612/app/scripts/deploy/install_release.sh --install   # backs up the current release first
+```
+If `--check` fails, nothing was changed, and `sudo systemctl start basira` brings the old release back.
+
+**3. Start with the health check.** It rolls back by itself if the new release is unhealthy.
+```bash
+bash ~/basira/release-tool.sh --start
+cat ~/basira/app/RELEASE                                       # source_revision=eca5612
+ls ~/basira/data/faces                                         # the enrolled faces are still there
+```
+
+**4. Update the phone.** Open `dist\basira-android-eca5612.apk` on the phone and choose **Update**.
+Don't uninstall first: that deletes the pairing and the reading token. It has the same signing key
+as the installed app.
+
+**Roll back by hand at any time:**
+```bash
+bash ~/basira/release-tool.sh --list-backups                   # the newest one names the release you had
+sudo systemctl stop basira
+bash ~/basira/release-tool.sh --rollback                       # or --rollback <stamp from the list>
+cat ~/basira/app/RELEASE                                       # the previous source_revision
+sudo systemctl start basira && bash ~/basira/health-gate.sh     # not --start: it could undo the rollback
+```
+The rollback keeps `.env`, faces, pairing and SOS data, and saves eca5612 as a `*-before-rollback`
+backup. To roll the phone back, install the previous APK over it with **Update**. All the APKs share
+one signing key.
+
+**Hardware checklist** (about 20 minutes; keep the log open):
+```bash
+journalctl -u basira -f | grep --line-buffered -E 'Announcements of enrolled|\[OCR\]|between processed|Voice'
+```
+1. **Health:** the app's health panel shows Glasses Connected, Camera Working, Obstacle detection
+   Active and Voice on.
+2. **Detection speed:** run
+   `journalctl -u basira --since "10 min ago" | grep -c "between processed"`. A few lines during
+   readings are normal; many lines outside readings are not.
+3. **Face name:** stand in front of the glasses. Expected: "Mohanad is in front of you" once. If a
+   danger warning plays at the same moment, the name follows about 1 s after it.
+4. **Urgent warning:** walk towards a parked car or bicycle until "Danger! … very close, stop
+   immediately". It should start at once, even while "Warning, car, …" is playing (that sentence is
+   cut off).
+5. **Repetition:** stand still in front of one object for 1 minute and count how often it is
+   announced. Report it if it is more than about once every 10 s.
+6. **Reading:** press Read text 3 times with good Wi-Fi. All three should complete. The log shows
+   `[OCR] Job … completed […]` with the stage times.
+7. **Cancel:** press Read text, then Cancel. Expected: "Reading cancelled", and the next reading
+   works.
+8. **Wi-Fi drop:** during a reading, switch the phone's Wi-Fi off for about 5 s and on again.
+   Expected: "The phone lost its connection to the glasses…", or the reading completes. The next
+   reading must not be refused.
+9. **Live preview:** open the preview in the app during detection. It resumes about 2 s after each
+   reading.
+10. **Wi-Fi power saving:** run `iw dev wlan0 get power_save`, and note `phone_gap_max` from any
+    failed reading.
+
+Send back the `[OCR] Job` and `between processed` lines, and the answers to items 3–5 and 8.
+
 ## On the day (no terminal)
 
 1. Switch on the phone's hotspot (or be on the demo Wi-Fi). Power the glasses.
