@@ -54,6 +54,44 @@ Two boxes of one class at the same moment wait `DANGER_MIN_GAP` (1 s) for the se
 alert (often one object seen twice); the alert stays due and is said then. A different class is
 never held back. Stale frames never speak (unchanged).
 
+## Delivery: queued is not heard
+
+`GET /diagnostics` gives every entry of `alerts` a `status`, an `outcome` (the voice engine's reason)
+and `attempts`; `alert_policy.delivery` and `alert_policy.discarded` hold the totals.
+
+| Status | Meaning |
+|---|---|
+| queued | handed to the voice engine, not yet audible |
+| started | its audio began |
+| completed | played to the end; the only one that counts as said |
+| interrupted | cut off by a more urgent message |
+| expired | too old before it could start (2 s; danger 5 s) |
+| discarded | never played: superseded, queue_full, muted, invalid (no longer true) or failed (no audio) |
+
+An alert is marked as said when it is queued, so it is not queued twice. If it is not completed, the
+object goes back to what was last heard about it and the rules above decide again. A retry is
+therefore worded from the current frame, never a replay, and needs all of:
+
+* the object detected in a fresh frame (captured at most `BASIRA_MAX_FRAME_AGE` ago);
+* the same rule still met: still close, still approaching, or still not described;
+* the pause over: `BASIRA_ALERT_RETRY_SECONDS` (1 s), doubling to 4 s for descriptions. Danger and
+  approach warnings keep the short pause. A changed object (moved, other class) does not wait.
+
+An ordinary sentence cut off three times counts as said. Two objects with the same sentence share one
+playing, and both stay due if it is lost. The colour and emotion details follow only after the object
+itself was heard. Only one repeated description is on its way at a time, over all objects. Priorities, queue
+size and expiry times are unchanged.
+
+Right before playback the voice engine asks again whether the sentence is still true. A description is
+dropped when the object moved, changed class or was not seen in a fresh frame. A **first** danger or
+approach warning is dropped only on evidence (seen to be away, approach over, or replaced by the danger
+warning), never because the object was not detected: something that fills the view is easily lost. A
+**repeated** one also needs a fresh sighting. Descriptions queued before a close-range warning that is
+still waiting are dropped and decided again, so "stop immediately" does not wait behind them.
+
+While muted, ordinary alerts are discarded, so after unmuting, objects still in view are described,
+one at a time. Measurements and limitations: `audit_reports/OBSTACLE_ALERT_DELIVERY.md`. The timer rules (`BASIRA_EVENT_ALERTS=0`) report a status but do not retry.
+
 ## Safety trade-offs (explicit)
 
 * **No timed repeat of an unchanged close object (default).** The user asked for one alert per

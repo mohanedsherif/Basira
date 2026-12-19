@@ -9,7 +9,8 @@ those items survive alerts and resume afterwards.
 
 Queued is not spoken: an item can be dropped by the queue cap, drained by a more urgent alert,
 expire during a slow synthesis, be interrupted, or meet a dead audio output. A caller that must
-know passes on_done to say(); it is told exactly once what happened (SPOKEN or a reason).
+know passes on_done to say(); it is told exactly once what happened (SPOKEN or a reason). on_start
+tells it when the audio begins.
 """
 
 import argparse
@@ -21,7 +22,7 @@ import queue
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..config import Config
 from ..inference.metrics import latency_summary
@@ -37,13 +38,31 @@ SPOKEN, INTERRUPTED, EXPIRED, SUPERSEDED = "spoken", "interrupted", "expired", "
 QUEUE_FULL, DUPLICATE, MUTED, INVALID, FAILED = "queue_full", "duplicate", "muted", "invalid", "failed"
 
 
+# The same, as the life of an announcement: queued -> (started) -> one of these four.
+QUEUED, STARTED, COMPLETED, DISCARDED = "queued", "started", "completed", "discarded"
+
+
+def delivery_status(outcome):
+    """COMPLETED (heard to the end), INTERRUPTED (cut off), EXPIRED (too old before it could start)
+    or DISCARDED (never played for another reason; the outcome names it)."""
+    return {SPOKEN: COMPLETED, INTERRUPTED: INTERRUPTED, EXPIRED: EXPIRED}.get(outcome, DISCARDED)
+
+
 class Delivery:
     """Reports the outcome of one say() once, when all its messages (one per language) are over.
     It counts as spoken when at least one language was played to the end."""
 
-    def __init__(self, messages, callback):
+    def __init__(self, messages, callback, on_start=None):
         self._left, self._callback, self._spoken = messages, callback, False
+        self._on_start = on_start
         self._lock = threading.Lock()
+
+    def started(self):
+        """The audio of one message begins. Told once, for the first language."""
+        with self._lock:
+            callback, self._on_start = self._on_start, None
+        if callback is not None:
+            self._tell(callback)
 
     def settle(self, outcome):
         with self._lock:
@@ -51,10 +70,15 @@ class Delivery:
             self._spoken = self._spoken or outcome == SPOKEN
             if self._left != 0:
                 return
+        if self._callback is not None:
+            self._tell(self._callback, SPOKEN if self._spoken else outcome)
+
+    @staticmethod
+    def _tell(callback, *args):
         try:
-            self._callback(SPOKEN if self._spoken else outcome)
+            callback(*args)
         except Exception as e:                  # a caller's bookkeeping must never stop the voice
-            print(f"[Voice] on_done failed: {type(e).__name__}: {e}")
+            print(f"[Voice] delivery callback failed: {type(e).__name__}: {e}")
 
 
 @dataclass
@@ -70,6 +94,9 @@ class Speech:
     keep: bool = True          # False: a one-off file, deleted after playing
     delivery: Delivery = None  # told once what became of this item
     valid: object = None       # callable: False = no longer true, do not say it
+    # Expiry uses this clock: the Pi's wall clock jumps when it gets the time from the network, which
+    # could keep an old warning alive (or drop a new one).
+    queued_mono: float = field(default_factory=time.monotonic)
 
 
 URGENT_PRIORITY = PRIORITY_ORDER["high"]   # danger and high are synthesised on their own lane
@@ -193,9 +220,10 @@ class VoiceEngine:
             "last_reading_start": self.last_reading_start,
         }
 
-    def say(self, en_text, ar_text=None, priority="medium", on_done=None, valid=None):
+    def say(self, en_text, ar_text=None, priority="medium", on_done=None, valid=None, on_start=None):
         """Queue a sentence. on_done(outcome) is called exactly once, from any thread (possibly
-        before say() returns), and must not block. valid() is asked again just before synthesis and
+        before say() returns), and must not block; on_start() at most once before it, when the audio
+        begins. valid() is asked again just before synthesis and
         before playback: when it has become False the sentence is dropped (INVALID)."""
         if self._muted and priority != "danger" and en_text not in phrases.MUTE_EXEMPT:
             if on_done:
@@ -228,7 +256,7 @@ class VoiceEngine:
         else:
             messages = [(en_text, Config.VOICE_EN, None), (ar_text, Config.VOICE_AR, None)]
 
-        delivery = Delivery(len(messages), on_done) if on_done else None
+        delivery = Delivery(len(messages), on_done, on_start) if on_done or on_start else None
         for text, voice, alt in messages:
             item = Speech(text, voice, p, time.time(), ttl, alt_text=alt, delivery=delivery, valid=valid)
             if not self._enqueue(item):
@@ -273,7 +301,7 @@ class VoiceEngine:
                                         for p, t in list(self._drain_marks))
 
     def _expired(self, item):
-        return time.time() - item.queued_at > item.ttl
+        return time.monotonic() - item.queued_mono > item.ttl
 
     def _why_not(self, item):
         """The reason this item must not be said any more, or None."""
@@ -511,6 +539,8 @@ class VoiceEngine:
         if item.priority == PRIORITY_ORDER["reading"]:
             self.last_reading_start = {"at": round(now, 3), "queued_at": round(item.queued_at, 3),
                                        "latency_ms": round((now - item.queued_at) * 1000)}
+        if item.delivery is not None:
+            item.delivery.started()
         result = self._play(item.audio, item.priority)
         # The callback comes last, so a caller that reacts to it sees the counters already updated.
         outcome = {"done": SPOKEN, "interrupted": INTERRUPTED}.get(result, FAILED)
@@ -601,6 +631,8 @@ class VoiceEngine:
                     # Simulation: no speech engine by design, so this is not a failure.
                     self.spoken_log.append(item.text)
                     self.spoken_count += 1
+                    if item.delivery is not None:
+                        item.delivery.started()
                     self._discard(item, SPOKEN)
                     continue
                 if item.audio is None:

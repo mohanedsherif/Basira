@@ -80,7 +80,7 @@ class RecordingVoice:
     def __init__(self, clock):
         self.clock, self.said = clock, []
 
-    def say(self, en, ar=None, priority="medium"):
+    def say(self, en, ar=None, priority="medium", on_done=None, valid=None, on_start=None):
         self.said.append({"t": round(self.clock.now, 3), "text": en, "priority": priority})
 
 
