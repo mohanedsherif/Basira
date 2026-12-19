@@ -293,7 +293,7 @@ def test_policy_close_hysteresis_unit():
     policy = AlertPolicy(AlertParams(exit_factor=0.8, exit_seconds=1.0))
     s = policy.observe(_track(1), 0.0)
     assert policy.close_update(s, 0.35, 0.30, 0.0) == "new"
-    policy.close_announced(s, 0.35, 0.0, "new")
+    policy.begin("close", s, _track(1), 0.0, "new", ratio=0.35)
     assert policy.close_update(s, 0.20, 0.30, 0.1) is None       # below exit, timer starts
     assert policy.close_update(s, 0.26, 0.30, 0.6) is None       # back above exit: timer reset
     assert policy.close_update(s, 0.20, 0.30, 0.7) is None

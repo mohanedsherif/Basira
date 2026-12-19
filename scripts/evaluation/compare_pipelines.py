@@ -53,7 +53,7 @@ class Voice:
     def __init__(self, clock):
         self.clock, self.said = clock, []
 
-    def say(self, en, ar=None, priority="medium"):
+    def say(self, en, ar=None, priority="medium", on_done=None, valid=None, on_start=None):
         self.said.append((round(self.clock.now - 1000.0, 3), en, priority))
 
 

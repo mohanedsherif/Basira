@@ -246,6 +246,10 @@ class Config:
     # Timed reminder for an unchanged close object. 0 = none (the user asked for one alert per
     # unchanged scene; walking towards the object grows its box, which IS spoken again).
     DANGER_REMINDER_SECONDS  = _env_float("BASIRA_DANGER_REMINDER_SECONDS", 0.0)
+    # An obstacle announcement that was not heard to the end (interrupted, expired, discarded) is due
+    # again after this pause, and only on a fresh frame that still shows the object and still calls
+    # for the same alert. Ordinary announcements double the pause up to 4 s; warnings do not.
+    ALERT_RETRY_SECONDS      = _env_float("BASIRA_ALERT_RETRY_SECONDS", 1.0)
     DIRECTION_DWELL_SECONDS  = 0.6   # a new side must hold this long before it is announced
     DIRECTION_UPDATE_GAP     = 4.0   # at most one side update per object per this many seconds
     LABEL_DWELL_SECONDS      = 0.4   # a new class must hold this long (no person/dog ping-pong)
@@ -618,6 +622,8 @@ class Config:
             problems.append("BASIRA_MAX_DETECTIONS must be >= 1")
         if not 1 <= cls.FACE_CONFIRM_REQUIRED <= cls.FACE_CONFIRM_WINDOW <= 10:
             problems.append("BASIRA_FACE_CONFIRM_REQUIRED must be 1..BASIRA_FACE_CONFIRM_WINDOW (<= 10)")
+        if not 0.2 <= cls.ALERT_RETRY_SECONDS <= 30.0:
+            problems.append("BASIRA_ALERT_RETRY_SECONDS must be 0.2..30 seconds")
         if not 0.2 <= cls.FACE_ANNOUNCEMENT_RETRY <= 30.0:
             problems.append("BASIRA_FACE_ANNOUNCEMENT_RETRY must be 0.2..30 seconds")
         if not 0.0 <= cls.FACE_MATCH_MARGIN < 1.0:

@@ -105,7 +105,7 @@ def test_coco_danger_is_spoken_even_when_the_specialist_fails(run):
 def test_coco_alert_is_queued_before_the_specialist_runs(run):
     order = []
     real_say = run.detector.voice.say
-    run.detector.voice.say = lambda en, ar=None, p="medium": (order.append(en), real_say(en, ar, p))
+    run.detector.voice.say = lambda en, ar=None, p="medium", **kw: (order.append(en), real_say(en, ar, p, **kw))
     run.hazard_models.predict = (lambda image, conf=0.25, classes=None, max_det=100:
                                  (order.append("HAZARD RAN"), FakeModels.predict(run.hazard_models, image, conf))[1])
     run([([det("car", 0, 0, W, int(H * 0.8))], [hz("stairs")])])

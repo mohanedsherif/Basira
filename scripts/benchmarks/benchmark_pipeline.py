@@ -55,7 +55,7 @@ class TimingVoice:
     def __init__(self):
         self.calls = []
 
-    def say(self, en, ar=None, priority="medium"):
+    def say(self, en, ar=None, priority="medium", on_done=None, valid=None, on_start=None):
         self.calls.append((time.monotonic(), en, priority))
 
     def status(self):

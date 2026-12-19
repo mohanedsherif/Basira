@@ -12,10 +12,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from ..config import Config
 from ..speech import phrases
-from ..speech.voice import SPOKEN
+from ..speech.voice import COMPLETED, DUPLICATE, QUEUED, SPOKEN, STARTED, delivery_status
 from ..camera.frames import camera_state
 from .alerts import PRIORITY_RANK, rank_key
-from .alert_policy import AlertParams, AlertPolicy
+from .alert_policy import APPROACH, CLOSE, DESCRIBE, IDENTITY, AlertParams, AlertPolicy, Announcement
 from .hazard_specialist import HazardSpecialist
 from .tracking import ObjectTracker, merge_cross_class_duplicates
 
@@ -103,7 +103,13 @@ class DetectorThread:
         self._hazard_policy   = self._new_policy()
         self._last_danger_mono = {}       # label -> monotonic time of its last close-range alert
         self.last_frame_info  = None                 # timings of the last processed frame
-        self.recent_alerts    = deque(maxlen=50)     # what was said, for the status API
+        # What was queued for speech, for the status API. "status" says whether it was heard.
+        self.recent_alerts    = deque(maxlen=50)
+        # What the voice threads report about those alerts; applied by the detector thread only
+        # (_settle_announcements), so the alert state needs no lock and speech never waits for it.
+        self._outcomes        = deque()    # (announcement, outcome or STARTED, monotonic time)
+        self._in_flight       = {}         # sentence -> the announcement carrying it
+        self._frame_ts        = None       # capture time of the frame being processed
         self._started_at      = time.monotonic()
         self._last_tick       = self._started_at
         self._camera_down     = False
@@ -726,12 +732,19 @@ class DetectorThread:
             if bx1 <= px <= bx2 and by1 <= py <= by2:
                 return
 
+        def settled(status, at):          # not heard: the next map that still shows it may say it
+            if status != COMPLETED and self._last_obstacle == mono_now:
+                self._last_obstacle = at + Config.ALERT_RETRY_SECONDS - Config.DEPTH_OBSTACLE_COOLDOWN
+
+        ann = Announcement(None, None, "obstacle")
+        ann.on_settled = settled
+        self._last_obstacle = mono_now
         en_msg, ar_msg = phrases.obstacle_phrase(phrases.DIRECTIONS[col])
         self._say(en_msg, ar_msg, "high", "obstacle", phrases.DIRECTIONS[col][0],
                   reason=f"EXPERIMENTAL depth: map from frame {result.frame_id}, "
-                         f"{result.age(mono_now) * 1000:.0f} ms old, {Config.DEPTH_CONFIRM_RUNS} maps in a row")
+                         f"{result.age(mono_now) * 1000:.0f} ms old, {Config.DEPTH_CONFIRM_RUNS} maps in a row",
+                  ann=ann, valid=lambda: self._obstacle_hits > 0)
         self._depth_stats["obstacle_spoken"] += 1
-        self._last_obstacle = mono_now
 
     def depth_diagnostics(self):
         from ..inference.metrics import latency_summary
@@ -795,18 +808,94 @@ class DetectorThread:
         return True
 
     def _say(self, en_msg, ar_msg, priority, label, where, reason=None, track_id=None, source="coco",
-             on_done=None):
-        if on_done is None:
-            self.voice.say(en_msg, ar_msg, priority)
+             ann=None, on_done=None, valid=None):
+        """Queue an alert and list it. `ann` (AlertPolicy.begin) ties it to the state of its object:
+        an alert that is not heard to the end becomes due again there. Never waits for speech."""
+        if ann is None:
+            ann = Announcement(None, None, label)
+        if ann.state is None:             # else AlertPolicy.begin counted it
+            self._policy.delivery["queued"] += 1
+        policy = self._hazard_policy if source == "hazard" else self._policy
+        if ann.state is not None:
+            def relevant():
+                return policy.relevant(ann, time.monotonic(), Config.MAX_FRAME_AGE) and (valid is None or valid())
+            ann.valid = relevant
         else:
-            self.voice.say(en_msg, ar_msg, priority, on_done=on_done)
-        self._log_alert(en_msg, priority, label, where, reason, track_id, source)
+            ann.valid = valid
+        ann.text = en_msg
+        if ann.entry is None:
+            ann.entry = self._log_alert(en_msg, priority, label, where, reason, track_id, source)
+        else:                             # another attempt at the same alert: one line in the list
+            ann.entry.update(text=en_msg, where=where, track_id=track_id)
+        ann.entry.update(status=QUEUED, outcome=None, attempts=ann.attempt)
+        self._queue_speech(ann, en_msg, ar_msg, priority, on_done)
+
+    def _queue_speech(self, ann, en_msg, ar_msg, priority, on_done=None):
+        ann.lead = self._in_flight.get(en_msg)
+        self._in_flight[en_msg] = ann
+
+        def done(outcome):                # voice thread
+            self._outcomes.append((ann, outcome, time.monotonic()))
+            if on_done is not None:
+                on_done(outcome)
+        self.voice.say(en_msg, ar_msg, priority, on_done=done, valid=ann.valid,
+                       on_start=lambda: self._outcomes.append((ann, STARTED, time.monotonic())))
+        self._settle_announcements()
+        ann.lead = None                   # DUPLICATE is reported from inside say(), so it is dealt with
+
+    def _settle_announcements(self):
+        """Apply what the voice reported since the last call. Detector thread only."""
+        while self._outcomes:
+            ann, outcome, at = self._outcomes.popleft()
+            if outcome == STARTED:
+                self._delivery_policy(ann).delivery[STARTED] += 1
+                for one in (ann, *ann.followers):
+                    self._delivery_policy(one).started(one)
+                    if one.entry is not None:
+                        one.entry["status"] = STARTED
+                continue
+            if outcome == DUPLICATE and ann.lead is not None and not ann.lead.settled:
+                # The same sentence is already on its way for another object: one playing serves
+                # both, and if it is not heard, both are still to be said.
+                self._in_flight[ann.text] = ann.lead
+                ann.lead.followers.append(ann)
+                if ann.entry is not None and ann.lead.entry is not None:
+                    ann.entry["status"] = ann.lead.entry["status"]
+                ann.lead = None
+                continue
+            if self._in_flight.get(ann.text) is ann:
+                del self._in_flight[ann.text]
+            waiting = [ann]
+            while waiting:
+                one = waiting.pop()
+                waiting += one.followers
+                self._settle_one(one, outcome, at)
+
+    def _delivery_policy(self, ann):
+        return self._hazard_policy if ann.entry is not None and ann.entry["experimental"] else self._policy
+
+    def _settle_one(self, ann, outcome, at):
+        status = delivery_status(outcome)
+        ann.settled, ann.lead, ann.followers = True, None, []
+        if ann.entry is not None:
+            ann.entry.update(status=status, outcome=outcome)
+        self._delivery_policy(ann).settle(ann, status, outcome, at)
+        if ann.on_settled is not None:
+            ann.on_settled(status, at)
+        if outcome == SPOKEN and (ann.valid is None or ann.valid()):
+            for en, ar in ann.follow_ups:
+                self.voice.say(en, ar, "low")
 
     def _log_alert(self, en_msg, priority, label, where, reason, track_id, source="coco"):
-        self.recent_alerts.append({"time": time.time(), "label": label, "where": where,
-                                   "priority": priority, "text": en_msg, "reason": reason,
-                                   "track_id": track_id, "source": source,
-                                   "experimental": source == "hazard"})
+        entry = {"time": time.time(), "label": label, "where": where,
+                 "priority": priority, "text": en_msg, "reason": reason,
+                 "track_id": track_id, "source": source,
+                 "experimental": source == "hazard",
+                 "status": QUEUED,        # queued, started, completed, interrupted, expired, discarded
+                 "outcome": None,         # the voice engine's reason, once it is over
+                 "attempts": 1}
+        self.recent_alerts.append(entry)
+        return entry
 
     @staticmethod
     def _new_policy():
@@ -822,7 +911,8 @@ class DetectorThread:
             approach_min_gap=Config.DANGER_COOLDOWN,
             distance_change_m=Config.DISTANCE_CHANGE_M,
             distance_change_share=Config.DISTANCE_CHANGE_SHARE,
-            distance_dwell=Config.DISTANCE_DWELL_SECONDS)
+            distance_dwell=Config.DISTANCE_DWELL_SECONDS,
+            retry_seconds=Config.ALERT_RETRY_SECONDS)
         return AlertPolicy(params, lambda label: Config.OBJECTS.get(label, ("low",))[0])
 
     def _priority_rank(self, label):
@@ -852,13 +942,13 @@ class DetectorThread:
         spoken = alerts_allowed and label in self._spoken_objects and confirmed and speakable
         in_danger = False
         policy = self._hazard_policy if experimental else self._policy
-        state = policy.observe(track, mono_now) if Config.EVENT_ALERTS else None
+        state = policy.observe(track, mono_now, self._frame_ts) if Config.EVENT_ALERTS else None
         if spoken and not experimental and state is not None:
             in_danger = self._check_close_event(state, label, (x1, y1, x2, y2), orig_w, orig_h,
-                                                priority, track, mono_now)
+                                                priority, track, mono_now, dist)
             if not in_danger:
                 in_danger = self._check_approach_event(state, track, label, priority, direction,
-                                                       (x1, y1, x2, y2), orig_w, orig_h, mono_now)
+                                                       (x1, y1, x2, y2), orig_w, orig_h, mono_now, dist)
         elif spoken and not experimental:
             in_danger = self._check_danger_zone(
                 label, cx1, cy1, cx2, cy2, orig_w, orig_h, priority, dir_en, track)
@@ -896,7 +986,7 @@ class DetectorThread:
                                   (name_en, name_ar), (color_en, color_ar), (emotion_en, emotion_ar),
                                   spoken, in_danger, experimental, object_key, now)
         if name_en and spoken and not in_danger:
-            self._announce_identity(track, direction, mono_now)
+            self._announce_identity(track, direction, mono_now, state)
 
         return {
             "label":      label,
@@ -916,12 +1006,12 @@ class DetectorThread:
         }
 
     def _speak_object(self, track, label, priority, direction, dist, names, colors, emotions,
-                      reason, experimental, now):
+                      reason, experimental, ann=None):
         """The descriptive announcement for one object: core phrase, then colour and emotion as
         short standalone phrases (pre-warmed, so they never cause a cache miss)."""
         name_en, name_ar = names
-        color_en, color_ar = colors
-        emotion_en, emotion_ar = emotions
+        ann = ann or Announcement(None, None, label)
+        ann.follow_ups = self._details(names, colors, emotions)
         # Core phrase — always in prewarm cache → instant playback
         if label == "person":
             # Only a name confirmed for this very track; unknown faces stay anonymous.
@@ -933,13 +1023,23 @@ class DetectorThread:
         token = self._faces.begin_announcement(track.id, time.monotonic(), position_news=True) if name_en else None
         self._say(en_msg, ar_msg, priority, label, direction[0], reason=reason, track_id=track.id,
                   source="hazard" if experimental else "coco",
-                  on_done=self._name_outcome(token) if token else None)
+                  ann=ann, on_done=self._name_outcome(token) if token else None,
+                  valid=(lambda: self._faces.announcement_valid(token, time.monotonic())) if token else None)
+
+    @staticmethod
+    def _details(names, colors, emotions):
+        """Said only after the object itself was heard: "It's red" alone means nothing."""
+        name_en, name_ar = names
+        color_en, color_ar = colors
+        emotion_en, emotion_ar = emotions
+        details = []
         if color_en:
-            self.voice.say(f"It's {color_en}", f"لونه {color_ar}", "low")
+            details.append((f"It's {color_en}", f"لونه {color_ar}"))
         if emotion_en:
             en_subject = f"{name_en}, looks" if name_en else "Looks"
             ar_subject = f"{name_ar} يبدو" if name_ar else "يبدو"
-            self.voice.say(f"{en_subject} {emotion_en}", f"{ar_subject} {emotion_ar}", "low")
+            details.append((f"{en_subject} {emotion_en}", f"{ar_subject} {emotion_ar}"))
+        return details
 
     def _announce_legacy(self, track, tracker, label, conf, priority, cooldown, direction, dist,
                          names, colors, emotions, spoken, in_danger, experimental, object_key, now):
@@ -957,7 +1057,7 @@ class DetectorThread:
         if spoken and not in_danger and not already_said and ((now - last) >= cooldown or moved_ahead):
             reason = self._announce_reason(track, tracker, label, conf, moved_ahead, experimental)
             self._speak_object(track, label, priority, direction, dist, names, colors, emotions,
-                               reason, experimental, now)
+                               reason, experimental)
             self._last_spoken[object_key] = now
             track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
         elif in_danger:
@@ -967,17 +1067,14 @@ class DetectorThread:
     # or drops a warning; a warning that drops the name only postpones it (begin_announcement).
     IDENTITY_PRIORITY = "medium"
 
-    def _name_outcome(self, token, on_heard=None):
+    def _name_outcome(self, token):
         """The voice engine's on_done for a sentence with a name in it: only a sentence that was
         played to the end counts as announced. Runs on the voice thread; does not block."""
         def done(outcome):
-            heard = outcome == SPOKEN
-            if heard and on_heard:
-                on_heard()
-            self._faces.finish_announcement(token, heard, time.monotonic(), outcome)
+            self._faces.finish_announcement(token, outcome == SPOKEN, time.monotonic(), outcome)
         return done
 
-    def _announce_identity(self, track, direction, mono_now):
+    def _announce_identity(self, track, direction, mono_now, state=None):
         """Say who a recognised person is, until it was heard once for this track. Called on every
         frame that shows the person with a confirmed name; begin_announcement() decides whether the
         name is due. The same name is not repeated within FACE_ANNOUNCEMENT_COOLDOWN even if the
@@ -989,11 +1086,19 @@ class DetectorThread:
         reason = (f"face recognised in {Config.FACE_CONFIRM_REQUIRED} of the last "
                   f"{Config.FACE_CONFIRM_WINDOW} checks of this tracked person")
 
-        def heard():         # the app's alert list shows what was said, not every attempt
-            self._log_alert(en_msg, self.IDENTITY_PRIORITY, "person", direction[0], reason, track.id)
+        def heard(status, at):   # the app's alert list shows what was said, not every attempt
+            if status == COMPLETED:
+                entry = self._log_alert(en_msg, self.IDENTITY_PRIORITY, "person", direction[0], reason, track.id)
+                entry.update(status=status, outcome=SPOKEN)
 
-        self.voice.say(en_msg, ar_msg, self.IDENTITY_PRIORITY, on_done=self._name_outcome(token, heard),
-                       valid=lambda: self._faces.announcement_valid(token, time.monotonic()))
+        # The name sentence also says where the person is, so it stands in for the description.
+        ann = (self._policy.begin(IDENTITY, state, track, mono_now, dist=state.spoken_dist)
+               if state is not None else Announcement(IDENTITY, None, "person"))
+        if state is None:
+            self._policy.delivery["queued"] += 1
+        ann.entry, ann.text, ann.on_settled = None, en_msg, heard
+        ann.valid = lambda: self._faces.announcement_valid(token, time.monotonic())
+        self._queue_speech(ann, en_msg, ar_msg, self.IDENTITY_PRIORITY, self._name_outcome(token))
 
     _EVENT_REASONS = {
         "relabel_urgent": "re-recognised as a more urgent class ({label}, was {was})",
@@ -1008,8 +1113,7 @@ class DetectorThread:
         """BASIRA_EVENT_ALERTS=1: announce an object once, then again only on a change the
         policy recognises (never because a timer ran out)."""
         if in_danger:
-            # The close-range or approach alert already named this object here.
-            policy.described(state, track, mono_now, dist=dist)
+            # The close-range or approach alert names this object here (AlertPolicy.begin).
             track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
             return
         if not spoken:
@@ -1026,11 +1130,10 @@ class DetectorThread:
             if experimental:
                 reason = f"EXPERIMENTAL hazard model; {reason}"
         self._speak_object(track, label, priority, direction, dist, names, colors, emotions,
-                           reason, experimental, now)
-        policy.described(state, track, mono_now, kind, dist)
+                           reason, experimental, policy.begin(DESCRIBE, state, track, mono_now, kind, dist))
         track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
 
-    def _check_close_event(self, state, label, box, frame_w, frame_h, priority, track, mono_now):
+    def _check_close_event(self, state, label, box, frame_w, frame_h, priority, track, mono_now, dist=None):
         """Close range from the box's share of the view (a proxy, NOT a distance): said once per
         episode, again on marked growth (escalation). Returns True if an alert was queued."""
         threshold = Config.DANGER_ZONE_RATIOS.get(priority)
@@ -1052,15 +1155,15 @@ class DetectorThread:
         reason = {"new": f"entered close range: {rule}",
                   "escalation": f"box grew from {was:.0%} to {ratio:.0%} while close",
                   "reminder": f"reminder after {Config.DANGER_REMINDER_SECONDS:g} s: {rule}"}[kind]
-        self._say(en_msg, ar_msg, "danger", label, "very close", reason=reason, track_id=track.id)
-        self._policy.close_announced(state, ratio, mono_now, kind)
+        self._say(en_msg, ar_msg, "danger", label, "very close", reason=reason, track_id=track.id,
+                  ann=self._policy.begin(CLOSE, state, track, mono_now, kind, dist, ratio))
         self._last_danger_mono[label] = mono_now
         self._last_danger = time.time()
         track.danger_warned_at = mono_now
         return True
 
     def _check_approach_event(self, state, track, label, priority, direction, box, frame_w, frame_h,
-                              mono_now):
+                              mono_now, dist=None):
         """The time-to-contact rule of _check_approach, said once per approach episode."""
         if not Config.APPROACH_WARNINGS or priority not in Config.APPROACH_PRIORITIES:
             return False
@@ -1076,8 +1179,8 @@ class DetectorThread:
         en_msg, ar_msg = phrases.approach_phrase(label, direction)
         self._say(en_msg, ar_msg, priority, label, f"approaching {direction[0]}",
                   reason=f"box growing in the walking path: time to contact {ttc:.1f} s "
-                         f"(rule: <= {Config.APPROACH_TTC_SECONDS:g} s)", track_id=track.id)
-        self._policy.approach_announced(state, mono_now)
+                         f"(rule: <= {Config.APPROACH_TTC_SECONDS:g} s)", track_id=track.id,
+                  ann=self._policy.begin(APPROACH, state, track, mono_now, dist=dist))
         track.approach_warned_at = mono_now
         return True
 
@@ -1256,6 +1359,7 @@ class DetectorThread:
         self._process_frame(frame, frame_id, frame_ts)
 
     def _process_frame(self, frame, frame_id, frame_ts):
+        self._frame_ts = frame_ts
         orig_h, orig_w = frame.shape[:2]
         # Squashing beats letterboxing at 224-320 px on 4:3 frames: no input pixels are spent
         # on padding (measured, see docs/performance_report.md). Re-measure for 16:9 capture.
@@ -1317,6 +1421,7 @@ class DetectorThread:
         mono_now = time.monotonic()
         tracks = self._tracker.update(
             [(d.label, d.confidence, d.bbox_xyxy) for d in detections], orig_w, orig_h, mono_now)
+        self._settle_announcements()
         self._policy.begin_frame(mono_now, {t.id for t in self._tracker.tracks})
         if Config.FACE_RECOGNITION or Config.EMOTION_DETECTION:
             self._plan_faces(detections, tracks, mono_now)
