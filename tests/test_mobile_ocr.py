@@ -4,6 +4,7 @@ Every OCR "provider" here is a deterministic stand-in written in this file. Thes
 the glasses-side logic; they say nothing about the accuracy of any real OCR engine.
 """
 
+import json
 import threading
 import time
 
@@ -924,3 +925,145 @@ def test_slow_local_reading_is_not_expired_by_the_phone_deadline():
     assert m.complete_local(job["id"], ["EXIT"], 49000)
     assert finished[0]["state"] == J.COMPLETED and finished[0]["timings_ms"]["processing"] == 49000
 
+
+
+# ── Connectivity diagnostics (audit_reports/OCR_CONNECTIVITY.md) ─────────────
+
+@pytest.mark.parametrize("code, pair", [
+    ("glasses_unreachable", phrases.READ_PHONE_LINK),
+    ("wifi_lost", phrases.READ_PHONE_LINK),
+    ("cloud_upload_failed", phrases.READ_UPLOAD_FAILED),
+    ("no_internet", phrases.READ_NO_INTERNET),
+    ("backend_timeout", phrases.READ_TIMEOUT),
+])
+def test_connectivity_failures_are_spoken_by_which_link_broke(mobile, code, pair):
+    base, http, controller = mobile
+    register(base, http)
+    http.post(f"{base}/ocr/request", json={})
+    phone_reads(base, http, {"status": "failed", "provider": "cloud_openai", "error_code": code})
+    assert controller.voice.said[-1] == (pair[0], "medium")
+    # A lost link is never described as unclear photographs any more.
+    assert controller.voice.said[-1][0] != phrases.READ_UNCLEAR[0]
+
+
+def test_connectivity_phrases_exist_in_both_languages():
+    for pair in (phrases.READ_PHONE_LINK, phrases.READ_UPLOAD_FAILED):
+        assert pair in phrases.READ_PHRASES
+        assert pair[0] and any("\u0600" <= c <= "\u06ff" for c in pair[1])
+
+
+def test_phone_stage_timings_are_kept_and_unknown_ones_ignored():
+    parsed = J.parse_result(result(timings_ms={"claim": 40, "list": 30, "download": 900, "image_max": 850,
+                                                "image_retries": 2, "cloud": 4100, "model": 3000, "probe": 1200,
+                                                "secret": 5}))
+    assert parsed["timings"] == {"claim": 40, "list": 30, "download": 900, "image_max": 850, "image_retries": 2,
+                                 "cloud": 4100, "model": 3000, "probe": 1200}
+    with pytest.raises(J.JobError):
+        J.parse_result(result(timings_ms={"probe": "slow"}))
+
+
+def test_photograph_sends_and_the_longest_phone_silence_are_measured():
+    m, clock, finished = manager()
+    job_id = ready_job(m)
+    clock.now += 1.0
+    m.phone_seen()
+    claim = m.claim(job_id, "phone-1")
+    m.image(job_id, claim["claim_token"])
+    m.image_sent(job_id, 0, 0.25, len(JPEG), True)
+    m.image_sent(job_id, 1, 2.5, len(JPEG), False)
+    clock.now += 7.0                       # the phone says nothing for 7 s (Wi-Fi gone)
+    m.phone_seen()
+    clock.now += 0.5
+    m.submit(job_id, claim["claim_token"], result())
+    timings = finished[-1]["timings_ms"]
+    assert timings["send_max"] == 2500 and timings["send_failures"] == 1
+    assert timings["phone_gap_max"] == 7000
+    assert m.status()["counters"]["image_send_failures"] == 1
+    # Only times and sizes: never image bytes in what is kept.
+    assert "sends" not in finished[-1]
+
+
+def test_local_jobs_report_no_phone_silence():
+    m, clock, finished = manager()
+    job = m.create("button", "pi_easyocr", context={})
+    m.attach_image(job["id"], JPEG, {"width": 640, "height": 480}, {"hints": []}, 12)
+    clock.now += 30
+    m.cancel(job["id"])
+    assert "phone_gap_max" not in finished[-1]["timings_ms"]
+
+
+def test_the_api_records_each_photograph_written_and_the_job_log_line_names_the_stages(mobile, capsys):
+    base, http, controller = mobile
+    register(base, http)
+    http.post(f"{base}/ocr/request", json={})
+    timings = {"claim": 12, "list": 8, "download": 300, "image_max": 280, "image_retries": 0, "cloud": 4000}
+    phone_reads(base, http, {"status": "failed", "provider": "cloud_openai", "error_code": "cloud_upload_failed",
+                             "timings_ms": timings})
+    job = http.get(f"{base}/ocr/jobs").json()["recent"][-1]
+    assert job["timings_ms"]["send_failures"] == 0 and "send_max" in job["timings_ms"]
+    assert "phone_gap_max" in job["timings_ms"]
+    assert job["timings_ms"]["cloud"] == 4000
+    out = capsys.readouterr().out
+    assert "(cloud_upload_failed)" in out and "claim=12" in out and "send_failures=0" in out
+
+
+def test_a_retried_result_is_spoken_once_and_a_stale_retry_never_reopens_the_job():
+    m, clock, finished = manager()
+    job_id = ready_job(m)
+    claim = m.claim(job_id, "phone-1")
+    m.image(job_id, claim["claim_token"])
+    body = result(timings_ms={"claim": 10, "download": 300, "cloud": 4000, "probe": 0})
+    m.submit(job_id, claim["claim_token"], body)
+    for _ in range(3):                         # the phone retried through a Wi-Fi gap
+        view, duplicate = m.submit(job_id, claim["claim_token"], dict(body))
+        assert duplicate and view["state"] == J.COMPLETED
+    assert len(finished) == 1
+
+
+def test_a_claim_that_lapses_during_result_retries_ends_the_job_once_and_drops_the_photographs():
+    m, clock, finished = manager(max_attempts=1)
+    job_id = ready_job(m)
+    claim = m.claim(job_id, "phone-1")
+    m.image(job_id, claim["claim_token"])
+    m.image_sent(job_id, 0, 0.1, len(JPEG), True)
+    clock.now += m.claim_seconds + 1           # the phone is cut off past its claim
+    m.reap()
+    assert len(finished) == 1 and finished[0]["state"] == J.FAILED
+    assert finished[0]["error_code"] == "worker_timeout"
+    assert m.active_job() is None              # not stuck: the next reading can start
+    with pytest.raises(J.JobError) as e:       # the late result is refused, never spoken
+        m.submit(job_id, claim["claim_token"], result())
+    assert e.value.status == 409 and len(finished) == 1
+    record = json.dumps(m.jobs(), default=str)
+    assert "jpeg" not in record and "sends" not in record and claim["claim_token"] not in record
+
+
+def test_cancelled_and_expired_jobs_keep_no_photograph_or_send_record():
+    for end in ("cancel", "expire"):
+        m, clock, finished = manager()
+        job_id = ready_job(m)
+        claim = m.claim(job_id, "phone-1")
+        m.image(job_id, claim["claim_token"])
+        m.image_sent(job_id, 0, 0.1, len(JPEG), False)
+        if end == "cancel":
+            m.cancel(job_id)
+        else:
+            clock.now += m.timeout + 1
+            m.reap()
+        assert len(finished) == 1
+        with pytest.raises(J.JobError):
+            m.image(job_id, claim["claim_token"])
+        assert m._jobs == {}                   # the photographs went with the job
+        assert all("jpeg" not in json.dumps(entry, default=str) for entry in m._history)
+
+
+def test_the_job_log_line_has_no_text_or_token(mobile, capsys):
+    base, http, controller = mobile
+    register(base, http)
+    http.post(f"{base}/ocr/request", json={})
+    job_id, token, _, reply = phone_reads(base, http, result(text="Secret label 42",
+                                                             timings_ms={"claim": 5, "download": 50}))
+    assert reply.status_code == 200
+    line = [l for l in capsys.readouterr().out.splitlines() if l.startswith("[OCR] Job")][-1]
+    assert "Secret label" not in line and token not in line and TOKEN not in line
+    assert "claim=5" in line

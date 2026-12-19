@@ -299,6 +299,10 @@ class Controller:
         "no_internet": phrases.READ_NO_INTERNET, "cloud_unavailable": phrases.READ_CLOUD_DOWN,
         "rate_limited": phrases.READ_RATE_LIMITED, "cloud_disabled": phrases.READ_CLOUD_OFF,
         "unreadable": phrases.READ_UNCLEAR, "images_unusable": phrases.READ_UNCLEAR,
+        # The phone could not collect the photographs (glasses_unreachable), or lost its whole
+        # network during the reading (wifi_lost); the service was reachable but the upload broke.
+        "glasses_unreachable": phrases.READ_PHONE_LINK, "wifi_lost": phrases.READ_PHONE_LINK,
+        "cloud_upload_failed": phrases.READ_UPLOAD_FAILED,
         "inconsistent_images": phrases.READ_INCONSISTENT,
     }
     UNREADABLE_MARK = "[?]"
@@ -353,8 +357,12 @@ class Controller:
         english = bool(context.get("english"))
         cloud = bool(context.get("cloud"))
         job_id, state, code = job["id"], job["state"], job.get("error_code")
+        timings = job.get("timings_ms") or {}
+        stages = " ".join(f"{k}={timings[k]}" for k in ("capture", "queue", "claim", "list", "download", "image_max",
+                                                         "image_retries", "send_max", "send_failures", "cloud",
+                                                         "model", "probe", "phone_gap_max") if k in timings)
         print(f"[OCR] Job {job_id} {state}" + (f" ({code})" if code else "") +
-              f", {len(job.get('lines') or [])} line(s), {job.get('timings_ms', {}).get('total')} ms")
+              f", {len(job.get('lines') or [])} line(s), {timings.get('total')} ms" + (f" [{stages}]" if stages else ""))
         if state == J.COMPLETED:
             lines = job["lines"]
             # The cloud reader reads Arabic and English: each line is spoken by the Piper voice of

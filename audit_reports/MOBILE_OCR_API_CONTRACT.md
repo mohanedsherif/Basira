@@ -120,7 +120,8 @@ valid code is accepted and spoken as a generic failure.
 | `no_text` | `no_text` | "No readable text found" (+ a quality hint shared by all photographs) |
 | `unreadable` | `failed`, code `unreadable` | "The photographs are unclear. Please try again" |
 | `inconsistent_images` | `failed`, code `inconsistent_images` | "The photographs did not show the same text…" |
-| `failed` + `error_code` | `failed` | `no_internet`, `cloud_unavailable`, `backend_timeout`, `rate_limited`, `cloud_disabled` have their own phrase; anything else "I could not read the text. Please try again" |
+| `failed` + `error_code` | `failed` | `no_internet`, `cloud_unavailable`, `backend_timeout`, `rate_limited`, `cloud_disabled` have their own phrase; so do the connectivity codes `glasses_unreachable` and `wifi_lost` ("The phone lost its connection to the glasses…") and `cloud_upload_failed` ("Sending the photographs to the reading service failed…"); anything else "I could not read the text. Please try again" |
+| `timings_ms` | stage measures | `claim`, `list`, `download`, `image_max`, `image_retries` (a count), `upload`, `cloud`, `model`, `probe`; others are ignored. The glasses add `send_max`, `send_failures` and `phone_gap_max` themselves |
 
 `timings_ms` may carry `download`, `upload`, `cloud`, `model` (integers, 0..600000 ms); unknown keys
 are ignored. `uncertain` must be a boolean. A job also records `capture` (Pi burst), `queue`,

@@ -47,7 +47,9 @@ MAX_IMAGES = 5
 # What a reader may report. partial, unreadable and inconsistent_images come from the cloud model:
 # partial ends as completed with uncertain=True; the other two end as failed with that code.
 RESULT_STATUSES = (COMPLETED, "partial", NO_TEXT, "unreadable", "inconsistent_images", FAILED)
-PHONE_TIMINGS = ("download", "upload", "cloud", "model")
+# Stage measures a phone may report (milliseconds; image_retries is a count). claim, list, image_max,
+# image_retries and probe are the connectivity diagnostics (mobile/src/ocr.js); older apps send fewer.
+PHONE_TIMINGS = ("claim", "list", "download", "image_max", "image_retries", "upload", "cloud", "model", "probe")
 WORKER_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 MAX_LINES = 200
 MAX_LINE_CHARS = 1000
@@ -399,6 +401,9 @@ class OcrJobManager:
                 "result_token": None, "result_digest": None, "result_worker": None,
                 "lines": [], "error_code": None, "error": None,
                 "timings": {}, "notified": False,
+                # Connectivity diagnostics: photographs written to the phone, and the longest
+                # silence from the phone while the job is open (measured here, not reported).
+                "sends": [], "phone_last": None, "phone_gap": 0.0,
             }
             self.counters["created"] += 1
             return self._view(self._jobs[job_id])
@@ -438,6 +443,7 @@ class OcrJobManager:
             if capture_ms is not None:
                 job["timings"]["capture"] = int(capture_ms)
             job["published"] = self._clock()
+            job["phone_last"], job["phone_gap"] = job["published"], 0.0   # silence counted from here
             self._lock.notify_all()
             return True
 
@@ -574,12 +580,39 @@ class OcrJobManager:
         return {k: v for k, v in entry.items() if not k.startswith("_")}
 
     # ── Ending ────────────────────────────────────────
+    def phone_seen(self):
+        """Any authenticated request from a phone arrived (api/server.py). While a job is open this
+        measures the longest silence from the phone: a Wi-Fi drop shows up here even when the
+        phone never manages to report it."""
+        now = self._clock()
+        with self._lock:
+            for job in self._jobs.values():
+                if job["state"] in (PENDING, CLAIMED, PROCESSING) and job.get("phone_last") is not None:
+                    job["phone_gap"] = max(job["phone_gap"], now - job["phone_last"])
+                    job["phone_last"] = now
+
+    def image_sent(self, job_id, index, seconds, size, ok):
+        """How writing one photograph to the phone went: time, bytes, whether the socket accepted it."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None and len(job.get("sends", ())) < 20:
+                job["sends"].append({"index": index, "ms": int(seconds * 1000), "bytes": int(size), "ok": bool(ok)})
+                if not ok:
+                    self.counters["image_send_failures"] = self.counters.get("image_send_failures", 0) + 1
+
     def _finish(self, job_id, state, lines=(), code=None, message=None, provider=None, timings=None,
                 allowed=ACTIVE, token=None, digest=None, uncertain=False, recognition=None):
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None or job["state"] not in allowed:
                 return False
+            sends = job.get("sends") or []
+            if sends:
+                job["timings"]["send_max"] = max(s["ms"] for s in sends)
+                job["timings"]["send_failures"] = sum(1 for s in sends if not s["ok"])
+            if job.get("phone_last") is not None and job.get("attempts"):   # a phone's job
+                gap = max(job["phone_gap"], self._clock() - job["phone_last"])
+                job["timings"]["phone_gap_max"] = int(gap * 1000)
             job.update(state=state, lines=list(lines), error_code=code, error=message,
                        images=[], claim_token=None,           # the pictures are gone from here on
                        uncertain=bool(uncertain), recognition=recognition)

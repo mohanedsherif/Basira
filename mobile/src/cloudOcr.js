@@ -126,6 +126,9 @@ export async function recognizeImages({ endpoint, token, images, language = null
   let response;
   let payload = null;
   let retried = false;
+  // What a failure without an answer looks like, for the diagnostics (never any image or text).
+  const fail = (code, message, phase) => Object.assign(new CloudError(code, message), {
+    phase, attempts: retried ? 2 : 1, elapsedMs: now() - started, uploadBytes: body.length });
   try {
     for (;;) {
       try {
@@ -144,16 +147,18 @@ export async function recognizeImages({ endpoint, token, images, language = null
           retried = true;
           continue;
         }
+        // phase 'request': nothing came back, not even the headers (the upload, or the wait for
+        // the answer, failed or timed out).
         throw error?.name === 'AbortError'
-          ? new CloudError('backend_timeout', 'The reading service took too long.')
-          : new CloudError('no_internet', 'The phone cannot reach the reading service. Check its internet connection.');
+          ? fail('backend_timeout', 'The reading service took too long.', 'request')
+          : fail('no_internet', 'The phone cannot reach the reading service. Check its internet connection.', 'request');
       }
     }
     // The answer's body is under the same deadline: the internet can vanish after the headers.
     try {
       payload = await untilAborted(response.json(), controller.signal);
     } catch {
-      if (controller.signal.aborted) throw new CloudError('backend_timeout', 'The reading service took too long.');
+      if (controller.signal.aborted) throw fail('backend_timeout', 'The reading service took too long.', 'answer');
       payload = null;
     }
   } finally {
@@ -189,6 +194,33 @@ export const SERVICE_HEALTH_TEXT = {
   not_basira: { level: 'danger', text: 'That address is not a BASIRA reading service.' },
   unavailable: { level: 'danger', text: 'The reading service is unavailable right now.' },
 };
+
+// After a reading that got no answer from the service, the phone asks two cheap questions at once:
+// can it still reach the glasses, and can it still reach the service's free status page? The
+// answers name the failure (classifyCloudFailure). Resolves to 'ok', 'timeout', 'unreachable' or
+// 'refused'; never throws, never spends a paid reading.
+export async function probeService({ endpoint, token, fetchImpl = fetch, timeoutMs = 4000 }) {
+  const { state } = await checkServiceOnce({ endpoint, token, enabled: true, fetchImpl, timeoutMs });
+  if (state === 'no_internet') return 'unreachable';
+  if (state === 'timeout') return 'timeout';
+  if (state === 'token_refused' || state === 'not_set_up' || state === 'not_basira') return 'refused';
+  return 'ok';                // it answered: the internet path to the service works
+}
+
+// code: the CloudError code of a request that got no answer (no_internet or backend_timeout).
+// glasses / service: 'ok', 'timeout', 'unreachable' or 'refused' from the probes after it.
+//   both unreachable       -> wifi_lost            the phone's own network went away
+//   glasses ok, service not -> no_internet          the local Wi-Fi works, the internet does not
+//   service ok              -> cloud_upload_failed  the service is reachable: the upload itself broke
+//                              (or backend_timeout:  the service was too slow to answer)
+export function classifyCloudFailure(code, { glasses, service }) {
+  if (code !== 'no_internet' && code !== 'backend_timeout') return code;
+  if (service === 'ok' || service === 'refused') {
+    return code === 'backend_timeout' ? 'backend_timeout' : 'cloud_upload_failed';
+  }
+  if (glasses !== 'ok') return 'wifi_lost';
+  return 'no_internet';
+}
 
 export function describeServiceHealth(state) {
   return SERVICE_HEALTH_TEXT[state] ?? SERVICE_HEALTH_TEXT.unavailable;

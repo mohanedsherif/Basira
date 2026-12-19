@@ -22,10 +22,14 @@ export function describeSosStatus(status) {
 
 import { untilAborted } from './abort.js';
 
+// kind says why a request without an HTTP answer failed, for the reading diagnostics:
+// 'timeout' (no answer before the deadline), 'network' (no connection, or it dropped) or
+// 'cancelled'. A request the glasses answered has kind 'http'.
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, kind = status ? 'http' : 'network') {
     super(message);
     this.status = status;
+    this.kind = kind;
   }
 }
 
@@ -70,11 +74,13 @@ async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken, signal }
     }
   } catch (error) {
     if (signal?.aborted) {
-      const cancelled = new ApiError('Cancelled', 0);
+      const cancelled = new ApiError('Cancelled', 0, 'cancelled');
       cancelled.cancelled = true;
       throw cancelled;
     }
-    throw new ApiError(error.name === 'AbortError' ? 'The glasses did not answer in time' : 'Cannot reach the glasses', 0);
+    throw error.name === 'AbortError'
+      ? new ApiError('The glasses did not answer in time', 0, 'timeout')
+      : new ApiError('Cannot reach the glasses', 0, 'network');
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener?.('abort', cancel);
@@ -87,7 +93,7 @@ async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken, signal }
   // A success the app cannot read is a failure, never an empty object that later screens
   // would mistake for "no data" (or crash on).
   if (!parsed || payload === null || typeof payload !== 'object') {
-    throw new ApiError('The glasses sent an unreadable answer', 0);
+    throw new ApiError('The glasses sent an unreadable answer', 0, 'malformed');
   }
   return payload;
 }
@@ -109,7 +115,9 @@ async function fetchJpeg({ baseUrl, token, fetchImpl, timeoutMs }, path, claimTo
         signal: controller.signal,
       });
     } catch (error) {
-      throw new ApiError(error.name === 'AbortError' ? 'The picture did not arrive in time' : 'Cannot reach the glasses', 0);
+      throw error.name === 'AbortError'
+        ? new ApiError('The picture did not arrive in time', 0, 'timeout')
+        : new ApiError('Cannot reach the glasses', 0, 'network');
     }
     if (!response.ok) {
       let payload = {};
@@ -125,11 +133,15 @@ async function fetchJpeg({ baseUrl, token, fetchImpl, timeoutMs }, path, claimTo
     // The body has its own deadline: a read that never ends must fail, not hang the reading.
     let bodyTimer;
     const deadline = new Promise((_, reject) => {
-      bodyTimer = setTimeout(() => reject(new ApiError('The picture did not arrive in time', 0)), timeoutMs);
+      bodyTimer = setTimeout(() => reject(new ApiError('The picture did not arrive in time', 0, 'timeout')), timeoutMs);
     });
     let bytes;
     try {
       bytes = new Uint8Array(await Promise.race([response.arrayBuffer(), deadline]));
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      // The connection dropped part-way through the picture.
+      throw new ApiError('The picture stopped arriving', 0, 'network');
     } finally {
       clearTimeout(bodyTimer);
     }
