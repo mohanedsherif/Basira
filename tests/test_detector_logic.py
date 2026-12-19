@@ -10,6 +10,7 @@ import pytest
 from basira.config import Config
 from basira.speech import phrases
 from basira.perception.alerts import TemporalConfirmer, rank_key
+from basira.perception import detector as detector_module
 from basira.perception.detector import DetectorThread
 from basira.inference.detection import Detection, InferenceResult, scale_box
 from basira.inference.model_manager import InferenceError
@@ -34,11 +35,20 @@ class FakeCamera:
 
 
 class FakeVoice:
+    """Plays everything at once, unless a test sets `outcome`. With outcome=None the callback is
+    kept in `waiting`, like a sentence that is still being synthesised or played."""
+
     def __init__(self):
         self.said = []
+        self.outcome = "spoken"
+        self.waiting = []
 
-    def say(self, en, ar=None, priority="medium"):
+    def say(self, en, ar=None, priority="medium", on_done=None, valid=None):
         self.said.append((en, ar, priority))
+        if on_done and self.outcome is None:
+            self.waiting.append((en, on_done, valid))
+        elif on_done:
+            on_done(self.outcome)
 
     def texts(self):
         return [s[0] for s in self.said]
@@ -414,3 +424,66 @@ def test_status_separates_skipped_frames_from_camera_problems(detector, monkeypa
     status = detector.status()
     assert status["camera_stalls"] == 2
     assert status["capture_failures"] == 1 and status["camera_reconnects"] == 1
+
+
+# ── Gaps between processed frames (what the live preview shows as stale) ──
+
+def test_a_slow_system_probe_never_holds_up_the_detector(detector, monkeypatch):
+    """Regression: vcgencmd (up to 1 s on a busy Pi) ran on the detector thread every 2 s."""
+    from basira.utils import performance_monitor as pm
+    probes = []
+
+    def slow():
+        probes.append(threading.current_thread() is threading.main_thread())
+        time.sleep(0.5)
+        return 50.0
+    monkeypatch.setattr(pm, "read_cpu_temperature", slow)
+    started = time.monotonic()
+    for _ in range(20):
+        detector._monitor.thermal_state()
+        detector.status(system_max_age=float("inf"))
+    assert time.monotonic() - started < 0.3
+    deadline = time.monotonic() + 3
+    while detector._monitor.thermal_state() == "unknown" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert detector._monitor.thermal_state() == "ok" and probes == [False], "one probe, on another thread"
+
+
+def test_setting_the_wall_clock_back_does_not_stop_detection(detector, monkeypatch):
+    """Regression: the Pi has no battery clock; a correction backwards froze the detector."""
+    detector._tick()
+    real = time.time
+    monkeypatch.setattr(detector_module.time, "time", lambda: real() - 3600)
+    before = detector._monitor.frames_processed
+    deadline = time.monotonic() + 3
+    while detector._monitor.frames_processed < before + 3 and time.monotonic() < deadline:
+        detector._tick()
+        time.sleep(0.01)
+    assert detector._monitor.frames_processed >= before + 3
+    assert 0 <= detector.diagnostics()["frame"]["age_s"] < 1
+    assert "processed_mono" not in detector.diagnostics()["frame"]
+
+
+def test_long_gaps_are_recorded_with_their_cause(detector):
+    from types import SimpleNamespace
+    camera = SimpleNamespace(take_max_gap=lambda: camera.gap, still_captures=50, gap=0.03, connected=True)
+    detector.streamer = camera
+
+    def gap(camera_gap, inference_ms, stills=0):
+        camera.gap = camera_gap
+        camera.still_captures += stills
+        detector._record_gap(30.0)
+        now, *rest = detector._last_processed
+        detector._last_processed = (now - 2.0, *rest)
+        detector._record_gap(inference_ms)
+        return detector.frame_gaps()["long_gaps"][-1]["cause"]
+    assert gap(1.9, 30) == "camera"
+    assert gap(0.03, 1900) == "inference"
+    assert gap(0.03, 30) == "detector_thread"
+    detector._record_gap(30.0)
+    camera.still_captures += 1
+    now, stills, failures = detector._last_processed
+    detector._last_processed = (now - 2.0, stills, failures)
+    detector._record_gap(30.0)
+    assert detector.frame_gaps()["long_gaps"][-1]["cause"] == "text_capture"
+    assert detector.frame_gaps()["max_gap_s_60s"] >= 2.0

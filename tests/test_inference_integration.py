@@ -63,7 +63,7 @@ class RecordingVoice:
     def __init__(self):
         self.calls, self._running, self._muted = [], True, False
 
-    def say(self, en, ar=None, priority="medium"):
+    def say(self, en, ar=None, priority="medium", on_done=None, valid=None):
         self.calls.append((priority, en, ar))
 
 

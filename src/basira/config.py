@@ -328,6 +328,8 @@ class Config:
     FACE_DATABASE_DIR = RUNTIME_DIR / "faces"
     FACE_MATCH_THRESHOLD = _env_float("BASIRA_FACE_MATCH_THRESHOLD", 0.363)
     FACE_ANNOUNCEMENT_COOLDOWN = _env_float("BASIRA_FACE_ANNOUNCEMENT_COOLDOWN", 30.0)
+    # A name that was not heard (dropped, expired, interrupted) is due again after this pause.
+    FACE_ANNOUNCEMENT_RETRY = _env_float("BASIRA_FACE_ANNOUNCEMENT_RETRY", 1.0)
     FACE_MIN_SIZE = _env_int("BASIRA_FACE_MIN_SIZE", 20)
     # A match must lead the next enrolled person by this much, else it is "ambiguous" (no name).
     FACE_MATCH_MARGIN = _env_float("BASIRA_FACE_MATCH_MARGIN", 0.06)
@@ -616,6 +618,8 @@ class Config:
             problems.append("BASIRA_MAX_DETECTIONS must be >= 1")
         if not 1 <= cls.FACE_CONFIRM_REQUIRED <= cls.FACE_CONFIRM_WINDOW <= 10:
             problems.append("BASIRA_FACE_CONFIRM_REQUIRED must be 1..BASIRA_FACE_CONFIRM_WINDOW (<= 10)")
+        if not 0.2 <= cls.FACE_ANNOUNCEMENT_RETRY <= 30.0:
+            problems.append("BASIRA_FACE_ANNOUNCEMENT_RETRY must be 0.2..30 seconds")
         if not 0.0 <= cls.FACE_MATCH_MARGIN < 1.0:
             problems.append("BASIRA_FACE_MATCH_MARGIN must be 0..1")
         if not cls.INFERENCE_INTERVAL < cls.FACE_REASSIGN_GAP <= 1.0:

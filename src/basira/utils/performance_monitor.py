@@ -234,7 +234,8 @@ class PerformanceMonitor:
         self.failures = 0
         self._last_frame_id = None
         self._last_log = time.monotonic()
-        self._last_system_sample = 0.0
+        self._last_system_sample = float("-inf")
+        self._sampling = threading.Lock()           # one probe at a time
         self._cpu = CpuSampler()
         self._system = {"temperature_c": None, "throttled": None, "rss_mb": None,
                         "cpu_count_logical": self._cpu.cores, **{k: None for k in CpuSampler.KEYS}}
@@ -265,21 +266,40 @@ class PerformanceMonitor:
         return (len(t) - 1) / (t[-1] - t[0])
 
     def sample_system(self, max_age=2.0) -> dict:
-        now = time.monotonic()
-        if now - self._last_system_sample >= max_age:
-            self._last_system_sample = now
-            self._system = {
-                "temperature_c": read_cpu_temperature(),
-                "throttled": read_throttled() if os.name == "posix" else None,
-                "rss_mb": process_rss_mb(),
-                "cpu_count_logical": self._cpu.cores,
-                **self._cpu.sample(),
-            }
+        """Temperature, throttling, memory and CPU, at most max_age old. May start a process
+        (vcgencmd, up to 1 s when the Pi is busy): never call it on the detector thread with a
+        finite max_age."""
+        if time.monotonic() - self._last_system_sample > max_age:
+            with self._sampling:
+                if time.monotonic() - self._last_system_sample > max_age:     # not done meanwhile
+                    self._system = {
+                        "temperature_c": read_cpu_temperature(),
+                        "throttled": read_throttled() if os.name == "posix" else None,
+                        "rss_mb": process_rss_mb(),
+                        "cpu_count_logical": self._cpu.cores,
+                        **self._cpu.sample(),
+                    }
+                    self._last_system_sample = time.monotonic()
         return self._system
 
+    def refresh_in_background(self, max_age=2.0):
+        """Probe on another thread when the figures are older than max_age and no probe is running.
+        Returns at once; readers get the previous figures until it finishes."""
+        if time.monotonic() - self._last_system_sample > max_age and not self._sampling.locked():
+            threading.Thread(target=self._background_probe, args=(max_age,), daemon=True,
+                             name="system-probe").start()
+
+    def _background_probe(self, max_age):
+        try:
+            self.sample_system(max_age)
+        except Exception as e:                      # a probe must never matter to detection
+            print(f"[Monitor] System probe failed: {type(e).__name__}: {e}")
+
     def thermal_state(self) -> str:
-        """'ok', 'hot' (above the soft limit or firmware throttling now) or 'unknown'."""
-        s = self.sample_system()
+        """'ok', 'hot' (above the soft limit or firmware throttling now) or 'unknown'. Called on
+        every detector tick: answers from the last probe and renews it in the background."""
+        self.refresh_in_background()
+        s = self._system
         throttled = s["throttled"] or {}
         if throttled.get("throttled_now") or throttled.get("soft_temp_limit_now"):
             return "hot"
@@ -288,7 +308,7 @@ class PerformanceMonitor:
             return "unknown"
         return "hot" if temp >= self.thermal_soft_limit else "ok"
 
-    def snapshot(self, **extra) -> dict:
+    def snapshot(self, system_max_age=2.0, **extra) -> dict:
         with self._lock:
             lat = latency_summary(self._latency)
             e2e = latency_summary(self._e2e)
@@ -307,7 +327,7 @@ class PerformanceMonitor:
             "e2e_median_ms": e2e["median_ms"],
             "e2e_p95_ms": e2e["p95_ms"],
             **counters,
-            **self.sample_system(),
+            **self.sample_system(system_max_age),
             "environment": environment_label(),
         }
         snap.update(extra)

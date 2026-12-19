@@ -21,7 +21,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node --test tests/api.test.mjs tests/connection.test.mjs tests/credentials.test.mjs tests/voice.test.mjs tests/diagnostics.test.mjs tests/ocr.test.mjs tests/preview.test.mjs tests/components.test.mjs tests/sos.test.mjs tests/discovery.test.mjs tests/reconnect.test.mjs tests/health.test.mjs",
+    "test": "node --test tests/api.test.mjs tests/connection.test.mjs tests/credentials.test.mjs tests/voice.test.mjs tests/diagnostics.test.mjs tests/ocr.test.mjs tests/preview.test.mjs tests/components.test.mjs tests/sos.test.mjs tests/discovery.test.mjs tests/reconnect.test.mjs tests/health.test.mjs tests/deadlines.test.mjs",
     "start:tunnel": "expo start --tunnel",
     "start:offline": "expo start --offline"
   },

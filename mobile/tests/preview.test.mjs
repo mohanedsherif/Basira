@@ -166,6 +166,9 @@ test('availability tells older glasses, a disabled preview and a disconnection a
   assert.equal(previewAvailability({ client: null, diag: {}, error: '' }).kind, 'disconnected');
   assert.equal(previewAvailability({ client, diag: null, error: '' }).kind, 'disconnected');
   assert.equal(previewAvailability({ client, diag: { preview: { enabled: true } }, error: 'No answer' }).kind, 'disconnected');
+  for (const [failures, kind] of [[1, 'available'], [2, 'available'], [3, 'disconnected']]) {
+    assert.equal(previewAvailability({ client, diag: { preview: { enabled: true } }, error: 'No answer', failures }).kind, kind);
+  }
   assert.equal(previewAvailability({ client, diag: {}, error: '' }).kind, 'unsupported');
   const off = previewAvailability({ client, diag: { preview: { enabled: false } }, error: '' });
   assert.equal(off.kind, 'disabled');
@@ -195,7 +198,7 @@ test('paused while the glasses read text: no frame, slower retry, says why', asy
   await t.runNext();
   assert.equal(frames.length, 0);
   assert.equal(states[0].kind, 'paused');
-  assert.match(states[0].message, /read text/);
+  assert.match(states[0].message, /photographs for a reading/);
   assert.equal(t.queue[0].delay, PAUSED_RETRY_MS);
 });
 

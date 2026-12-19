@@ -6,6 +6,10 @@ Callers never wait: say() only queues. The voice thread picks the most urgent it
 it from cache or synthesises it offline, and any more urgent item interrupts playback.
 Alerts expire quickly, because a late warning is misleading. Reading text aloud does not:
 those items survive alerts and resume afterwards.
+
+Queued is not spoken: an item can be dropped by the queue cap, drained by a more urgent alert,
+expire during a slow synthesis, be interrupted, or meet a dead audio output. A caller that must
+know passes on_done to say(); it is told exactly once what happened (SPOKEN or a reason).
 """
 
 import argparse
@@ -28,6 +32,30 @@ PRIORITY_ORDER = {"danger": 0, "high": 1, "medium": 2, "reading": 2.5, "low": 3}
 MAX_QUEUE_SIZE = 2
 LANG_OF_VOICE = {Config.VOICE_EN: "en", Config.VOICE_AR: "ar"}
 
+# What became of a say(), as told to its on_done callback. Only SPOKEN means it was played to the end.
+SPOKEN, INTERRUPTED, EXPIRED, SUPERSEDED = "spoken", "interrupted", "expired", "superseded"
+QUEUE_FULL, DUPLICATE, MUTED, INVALID, FAILED = "queue_full", "duplicate", "muted", "invalid", "failed"
+
+
+class Delivery:
+    """Reports the outcome of one say() once, when all its messages (one per language) are over.
+    It counts as spoken when at least one language was played to the end."""
+
+    def __init__(self, messages, callback):
+        self._left, self._callback, self._spoken = messages, callback, False
+        self._lock = threading.Lock()
+
+    def settle(self, outcome):
+        with self._lock:
+            self._left -= 1
+            self._spoken = self._spoken or outcome == SPOKEN
+            if self._left != 0:
+                return
+        try:
+            self._callback(SPOKEN if self._spoken else outcome)
+        except Exception as e:                  # a caller's bookkeeping must never stop the voice
+            print(f"[Voice] on_done failed: {type(e).__name__}: {e}")
+
 
 @dataclass
 class Speech:
@@ -40,6 +68,8 @@ class Speech:
     alt_text: str = None       # English wording if this language cannot be synthesised
     audio: str = None          # path of ready-to-play audio, once found or synthesised
     keep: bool = True          # False: a one-off file, deleted after playing
+    delivery: Delivery = None  # told once what became of this item
+    valid: object = None       # callable: False = no longer true, do not say it
 
 
 URGENT_PRIORITY = PRIORITY_ORDER["high"]   # danger and high are synthesised on their own lane
@@ -70,6 +100,7 @@ class VoiceEngine:
         self._in_queue         = set()  # texts queued, being synthesised or ready to play
         self._prewarming       = False  # one background prewarm at a time
         self._prewarm_again    = False  # the language changed during a prewarm
+        self._name_phrases     = frozenset()   # (text, voice) for enrolled people, see prepare_names
         self._muted            = False
         self._playing_priority = 999
         self._interrupt        = threading.Event()
@@ -162,8 +193,13 @@ class VoiceEngine:
             "last_reading_start": self.last_reading_start,
         }
 
-    def say(self, en_text, ar_text=None, priority="medium"):
+    def say(self, en_text, ar_text=None, priority="medium", on_done=None, valid=None):
+        """Queue a sentence. on_done(outcome) is called exactly once, from any thread (possibly
+        before say() returns), and must not block. valid() is asked again just before synthesis and
+        before playback: when it has become False the sentence is dropped (INVALID)."""
         if self._muted and priority != "danger" and en_text not in phrases.MUTE_EXEMPT:
+            if on_done:
+                Delivery(1, on_done).settle(MUTED)
             return
 
         p = PRIORITY_ORDER.get(priority, 2)
@@ -177,6 +213,8 @@ class VoiceEngine:
         # warning the way a stale "chair ahead" should.
         system = en_text in phrases.MUTE_EXEMPT
         if priority != "danger" and not system and self._alerts_waiting() >= MAX_QUEUE_SIZE:
+            if on_done:
+                Delivery(1, on_done).settle(QUEUE_FULL)
             return
 
         if priority == "danger":
@@ -190,8 +228,11 @@ class VoiceEngine:
         else:
             messages = [(en_text, Config.VOICE_EN, None), (ar_text, Config.VOICE_AR, None)]
 
+        delivery = Delivery(len(messages), on_done) if on_done else None
         for text, voice, alt in messages:
-            self._enqueue(Speech(text, voice, p, time.time(), ttl, alt_text=alt))
+            item = Speech(text, voice, p, time.time(), ttl, alt_text=alt, delivery=delivery, valid=valid)
+            if not self._enqueue(item):
+                self._settle(item, DUPLICATE)
 
     def say_en_only(self, text, priority="medium", persist=False):
         self._say_one(text, Config.VOICE_EN, priority, persist)
@@ -234,11 +275,29 @@ class VoiceEngine:
     def _expired(self, item):
         return time.time() - item.queued_at > item.ttl
 
-    def _discard(self, item):
+    def _why_not(self, item):
+        """The reason this item must not be said any more, or None."""
+        if self._expired(item):
+            return EXPIRED
+        if self._superseded(item):
+            return SUPERSEDED
+        if item.valid is not None and not item.valid():
+            return INVALID
+        return None
+
+    @staticmethod
+    def _settle(item, outcome):
+        """Tell the caller what became of the item, once. Never called with self._lock held."""
+        delivery, item.delivery = item.delivery, None
+        if delivery is not None:
+            delivery.settle(outcome)
+
+    def _discard(self, item, outcome):
         """Forget an item that will not be played, and delete its one-off audio."""
         with self._lock:
             self._in_queue.discard(item.text)
         self._delete_unkept(item)
+        self._settle(item, outcome)
 
     @staticmethod
     def _delete_unkept(item):
@@ -249,6 +308,7 @@ class VoiceEngine:
                 pass
 
     def _drain_lower_priority(self, threshold_p):
+        dropped = []
         with self._lock:
             self._drain_marks.append((threshold_p, time.time()))
             kept = []
@@ -262,8 +322,11 @@ class VoiceEngine:
                 else:
                     self._in_queue.discard(entry[2].text)
                     self._delete_unkept(entry[2])
+                    dropped.append(entry[2])
             for entry in kept:
                 self._queue.put(entry)
+        for item in dropped:
+            self._settle(item, SUPERSEDED)
 
     def _cache_path(self, text, voice):
         key = hashlib.md5(f"{voice}:{text}".encode()).hexdigest()
@@ -310,7 +373,7 @@ class VoiceEngine:
     def _should_cache(self, text, voice):
         if not hasattr(self, "_cacheable"):
             self._cacheable = self._cacheable_phrases()
-        return (text, voice) in self._cacheable
+        return (text, voice) in self._cacheable or (text, voice) in self._name_phrases
 
     def _prune_cache(self):
         max_files = max(0, int(Config.AUDIO_CACHE_MAX_FILES))
@@ -449,6 +512,8 @@ class VoiceEngine:
             self.last_reading_start = {"at": round(now, 3), "queued_at": round(item.queued_at, 3),
                                        "latency_ms": round((now - item.queued_at) * 1000)}
         result = self._play(item.audio, item.priority)
+        # The callback comes last, so a caller that reacts to it sees the counters already updated.
+        outcome = {"done": SPOKEN, "interrupted": INTERRUPTED}.get(result, FAILED)
         if result in ("done", "interrupted"):
             self.spoken_count += 1
             self.spoken_log.append(item.text)
@@ -460,6 +525,7 @@ class VoiceEngine:
         if result == "interrupted" and item.persist and self._running and self._enqueue(item):
             return                                  # resumes later with the same audio
         self._delete_unkept(item)
+        self._settle(item, outcome)
 
     # ── Synthesis lanes ───────────────────────────────────────
 
@@ -479,10 +545,12 @@ class VoiceEngine:
                 _, _, item = work.get(timeout=0.2)
             except queue.Empty:
                 continue
-            ready = False
+            ready, outcome = False, FAILED
             try:
-                if self._expired(item) or self._superseded(item):
+                outcome = self._why_not(item)
+                if outcome:
                     continue
+                outcome = FAILED
                 path, keep = self._audio_file(item.text, item.voice)
                 if path is None and item.alt_text:
                     path, keep = self._audio_file(item.alt_text, Config.VOICE_EN)
@@ -495,7 +563,8 @@ class VoiceEngine:
                     print(f"[Voice] {self.last_error}")
                     continue
                 item.audio, item.keep = path, keep
-                ready = not (self._expired(item) or self._superseded(item))
+                outcome = self._why_not(item)
+                ready = outcome is None
             except Exception as e:
                 self.failed_count += 1
                 self.last_error = f"{type(e).__name__}: {e}"
@@ -510,7 +579,7 @@ class VoiceEngine:
                         # Back to the playback queue; the text is still in _in_queue.
                         self._queue.put((item.priority, next(self._seq), item))
                 if not ready:
-                    self._discard(item)
+                    self._discard(item, outcome or FAILED)
             if ready and item.priority < self._playing_priority:
                 self._interrupt.set()               # e.g. a danger alert vs. a reading
 
@@ -524,14 +593,15 @@ class VoiceEngine:
                 continue
             item = entry[2]
             try:
-                if self._expired(item) or self._superseded(item):
-                    self._discard(item)
+                reason = self._why_not(item)
+                if reason:
+                    self._discard(item, reason)
                     continue
                 if not self._engines and not self._loop:
                     # Simulation: no speech engine by design, so this is not a failure.
-                    self._discard(item)
                     self.spoken_log.append(item.text)
                     self.spoken_count += 1
+                    self._discard(item, SPOKEN)
                     continue
                 if item.audio is None:
                     path = self._cached_audio(item.text, item.voice)
@@ -550,6 +620,7 @@ class VoiceEngine:
             except Exception as e:
                 self.last_error = f"{type(e).__name__}: {e}"
                 print(f"[Voice] Error: {self.last_error}")
+                self._discard(item, FAILED)
 
     # ── Prewarm cache ─────────────────────────────────────────
 
@@ -563,6 +634,40 @@ class VoiceEngine:
             self._prewarming = True
         threading.Thread(target=self._prewarm, daemon=True, name="voice-prewarm").start()
 
+    def prepare_names(self, people):
+        """`people`: [(name_en, name_ar)] enrolled for face recognition. Their announcements become
+        fixed phrases: synthesised now in the background (whatever PREWARM_AUDIO says) and kept, so a
+        recognised person is named at once instead of after a cold synthesis that outlives the
+        announcement. Audio of people who are no longer enrolled is deleted."""
+        wanted = set()
+        for name_en, name_ar in people:
+            for en, ar in phrases.name_phrases(name_en, name_ar):
+                wanted |= {(en, Config.VOICE_EN), (ar, Config.VOICE_AR)}
+        with self._lock:
+            removed, self._name_phrases = self._name_phrases - wanted, frozenset(wanted)
+        for text, voice in removed:
+            for path in (self._cache_path(text, voice), self._offline_cache_path(text, LANG_OF_VOICE.get(voice, "en"))):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        if wanted and self._engines:
+            threading.Thread(target=self._prepare_names, daemon=True, name="voice-names").start()
+
+    def _prepare_names(self):
+        started = time.monotonic()
+        try:
+            generated, total = self._synthesise_missing(self._names_in_use())
+            print(f"[Voice] Announcements of enrolled people ready: {generated} new of {total} "
+                  f"in {time.monotonic() - started:.1f} s")         # never the names
+        except Exception as e:
+            self.last_error = f"names: {type(e).__name__}: {e}"
+            print(f"[Voice] {self.last_error}")
+
+    def _names_in_use(self, languages=None):
+        languages = languages or self._languages_in_use()
+        return {(text, voice) for text, voice in self._name_phrases if LANG_OF_VOICE.get(voice, "en") in languages}
+
     def prewarm_offline(self, languages=None):
         """Synthesise every fixed phrase of the languages in use (or `languages`) now, so
         alerts play instantly. Returns (new, total)."""
@@ -570,6 +675,10 @@ class VoiceEngine:
         if Config.VOICE_ASSISTANT_ENABLED:
             # The voice assistant answers in English even when the glasses speak Arabic.
             phrase_set |= {(en, Config.VOICE_EN) for en, _ in phrases.VOICE_ASSISTANT_PHRASES}
+        return self._synthesise_missing(phrase_set | self._names_in_use(languages))
+
+    def _synthesise_missing(self, phrase_set):
+        """Synthesise the (text, voice) pairs that have no audio yet. Returns (new, total)."""
         phrase_list = sorted(phrase_set)
         generated = 0
         for text, voice in phrase_list:

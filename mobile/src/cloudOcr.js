@@ -10,6 +10,8 @@
 // expo/fetch in the app (part of Expo, so no native module and it runs in Expo Go), Node's fetch
 // in the tests. No image is written to the phone's storage.
 
+import { untilAborted } from './abort.js';
+
 export const CLOUD_PROVIDER_ID = 'cloud_openai';
 export const RECOGNITION_STATUSES = ['completed', 'partial', 'no_text', 'unreadable', 'inconsistent_images'];
 const MAX_LINES = 200;
@@ -122,6 +124,7 @@ export async function recognizeImages({ endpoint, token, images, language = null
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = now();
   let response;
+  let payload = null;
   let retried = false;
   try {
     for (;;) {
@@ -146,14 +149,15 @@ export async function recognizeImages({ endpoint, token, images, language = null
           : new CloudError('no_internet', 'The phone cannot reach the reading service. Check its internet connection.');
       }
     }
+    // The answer's body is under the same deadline: the internet can vanish after the headers.
+    try {
+      payload = await untilAborted(response.json(), controller.signal);
+    } catch {
+      if (controller.signal.aborted) throw new CloudError('backend_timeout', 'The reading service took too long.');
+      payload = null;
+    }
   } finally {
     clearTimeout(timer);
-  }
-  let payload = null;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
   }
   if (!response.ok) {
     if (retried && payload?.error?.code === 'duplicate_request') {
@@ -208,17 +212,22 @@ async function checkServiceOnce({ endpoint, token, enabled, fetchImpl, timeoutMs
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response;
+  let body = null;
   try {
     response = await fetchImpl(`${url}/api/v1/status`, {
       method: 'GET', headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
     });
+    try {
+      body = await untilAborted(response.json(), controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      body = null;
+    }
   } catch (error) {
     return { state: error?.name === 'AbortError' ? 'timeout' : 'no_internet' };
   } finally {
     clearTimeout(timer);
   }
-  let body = null;
-  try { body = await response.json(); } catch { body = null; }
   if (response.status === 401 || response.status === 403) return { state: 'token_refused' };
   if (!response.ok) return { state: 'unavailable' };
   if (!body || body.service !== 'basira-cloud-ocr') return { state: 'not_basira' };

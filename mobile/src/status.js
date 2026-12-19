@@ -83,6 +83,16 @@ export function sosHistoryRows(events, limit = 10) {
   }));
 }
 
+// camera.state comes from the glasses (camera/frames.py camera_state); older glasses send only
+// connected. "capturing": live pictures, and so obstacle warnings, pause for the photographs.
+function cameraHealth(camera) {
+  if (camera?.state === 'capturing') return { level: 'warning', text: 'Taking photographs for a reading' };
+  if (camera?.connected) return { level: 'ok', text: 'Working' };
+  if (camera?.state === 'starting') return { level: 'warning', text: 'Starting...' };
+  if (camera?.state === 'stalled') return { level: 'danger', text: 'No pictures arriving' };
+  return { level: 'danger', text: 'Lost' };
+}
+
 // The health panel at the top of the screen: one row per part the demonstration depends on.
 // level: ok | warning | danger | off. Every value comes from the glasses' /status or from the
 // reading service's /api/v1/status (src/cloudOcr.js checkService); nothing is assumed.
@@ -92,9 +102,7 @@ export function healthRows({ online, searching = false, status = null, reading =
   else if (searching) rows.push({ key: 'glasses', label: 'Glasses', level: 'warning', text: 'Searching the network...' });
   else rows.push({ key: 'glasses', label: 'Glasses', level: 'danger', text: 'Not connected' });
   if (online && status) {
-    rows.push(status.camera?.connected
-      ? { key: 'camera', label: 'Camera', level: 'ok', text: 'Working' }
-      : { key: 'camera', label: 'Camera', level: 'danger', text: 'Lost' });
+    rows.push({ key: 'camera', label: 'Camera', ...cameraHealth(status.camera) });
     rows.push(status.detector?.detection_state === 'ACTIVE'
       ? { key: 'detection', label: 'Obstacle detection', level: 'ok', text: 'Active (offline)' }
       : { key: 'detection', label: 'Obstacle detection', level: 'danger', text: 'Not working' });

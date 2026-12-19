@@ -12,6 +12,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from ..config import Config
 from ..speech import phrases
+from ..speech.voice import SPOKEN
+from ..camera.frames import camera_state
 from .alerts import PRIORITY_RANK, rank_key
 from .alert_policy import AlertParams, AlertPolicy
 from .hazard_specialist import HazardSpecialist
@@ -26,6 +28,7 @@ from ..inference.model_manager import (
 prepare_ultralytics_environment(Config.RUNTIME_DIR)
 
 from ..utils.performance_monitor import PerformanceMonitor, format_status
+from ..utils.threads import lower_thread_priority
 from .color_detector import get_dominant_color
 from .clothing_color import ClothingColorTracker, describe_clothing, illuminant_gains, scene_brightness
 from .emotion_detector import detect_emotion_from_face
@@ -54,6 +57,9 @@ class DepthResult:
 
 
 class DetectorThread:
+    GAP_REPORT_S = 1.0      # processed frames further apart than this are recorded with their cause
+    FACE_NICE = 5           # face recognition yields the CPU to detection (Linux, per thread)
+
     def __init__(self, streamer, voice):
         self.streamer     = streamer
         self.voice        = voice
@@ -69,7 +75,12 @@ class DetectorThread:
         self._thread      = None
         self._last_spoken     = {}
         self._last_frame_id   = -1
-        self._last_detect_ts  = 0
+        # Monotonic: with the wall clock, a correction backwards (the Pi sets its clock from the
+        # network after boot) stopped detection until the clock had caught up again.
+        self._last_detect_ts  = float("-inf")
+        self._last_processed  = None                 # (monotonic, still captures, failures) then
+        self._long_gaps       = deque(maxlen=20)     # long gaps between processed frames, with cause
+        self._recent_gaps     = deque(maxlen=600)    # (monotonic, gap s) of recent frames
         self._calibration     = load_calibration()   # None = no metres are ever spoken
         self._calibration_checked = False            # sensor area compared with the camera's
         self._calibration_warned  = False            # "no model recorded" printed once
@@ -132,16 +143,17 @@ class DetectorThread:
 
         # One face crop is shared between identity and optional emotion work. Results belong to
         # a person TRACK (perception/face_identity.py), never to a direction.
-        self._emotion_pool    = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face")
+        self._emotion_pool    = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face",
+                                                   initializer=lower_thread_priority, initargs=(self.FACE_NICE,))
         self._emotion_busy    = False
         self._faces           = FaceIdentityAssociator(
             Config.FACE_CONFIRM_REQUIRED, Config.FACE_CONFIRM_WINDOW, Config.FACE_RESULT_MAX_AGE,
-            recheck_confirmed=Config.FACE_RECHECK_SECONDS, reassign_gap=Config.FACE_REASSIGN_GAP)
+            recheck_confirmed=Config.FACE_RECHECK_SECONDS, reassign_gap=Config.FACE_REASSIGN_GAP,
+            announce_cooldown=Config.FACE_ANNOUNCEMENT_COOLDOWN, announce_retry=Config.FACE_ANNOUNCEMENT_RETRY)
         if Config.FACE_RECOGNITION and Config.FACE_EVAL_LOG:
             self._faces.on_event = FaceEvalLog(Path(Config.RUNTIME_DIR) / "face_eval")
         self._face_clear      = set()   # person tracks of this frame whose face crop is unshared
         self._face_recognizer = FaceRecognizer()
-        self._last_face_spoken = {}  # name -> monotonic time it was last spoken (any track)
 
         # Clothing colour of people (prototype, Config.CLOTHING_COLOR_ENABLED)
         self._clothing        = {}   # track id -> ClothingColorTracker
@@ -176,6 +188,8 @@ class DetectorThread:
         self._class_filter = self._select_class_filter()
         self._load_hazard_specialist()
         self._warn_unsupported_labels()
+        if Config.FACE_RECOGNITION:
+            self._warm_faces()
         if info.is_fallback:
             print(f"[YOLO] WARNING: running FALLBACK model {info.path} "
                   f"because {Config.MODEL_PATH} failed: {info.primary_error}")
@@ -207,6 +221,32 @@ class DetectorThread:
 
     def reload_faces(self):
         self._face_recognizer.reload_database()
+        self._prepare_names()
+
+    def _warm_faces(self):
+        """Load YuNet/SFace on the face worker now, not inside the first recognition (whose result
+        then came back too old to use), and have the enrolled names synthesised before they are
+        needed."""
+        self._emotion_busy = True
+
+        def task():
+            try:
+                if self._face_recognizer.available:
+                    self._prepare_names()
+                else:
+                    print(f"[Face] Recognition unavailable: {self._face_recognizer.unavailable_reason}")
+            except Exception as e:
+                print(f"[Face] Warm-up failed: {type(e).__name__}: {e}")
+            finally:
+                self._emotion_busy = False
+
+        self._emotion_pool.submit(task)
+
+    def _prepare_names(self):
+        prepare = getattr(self.voice, "prepare_names", None)
+        names = getattr(self._face_recognizer, "enrolled_names", None)
+        if Config.FACE_RECOGNITION and prepare and names:
+            prepare(names())
 
     def get_boxes(self):
         with self.lock:
@@ -270,21 +310,23 @@ class DetectorThread:
     def detection_healthy(self):
         return self._running and self._models.healthy
 
-    def status(self):
-        """Edge runtime snapshot (model, FPS, latency, CPU, RAM, temperature)."""
+    def status(self, system_max_age=2.0):
+        """Edge runtime snapshot (model, FPS, latency, CPU, RAM, temperature). `system_max_age`: the
+        detector thread passes infinity, so it never waits for a temperature or throttling probe."""
         info = self._models.info
         voice_state = "MUTED" if getattr(self.voice, "_muted", False) else (
             "ACTIVE" if getattr(self.voice, "_running", False) else "STOPPED")
         counters = getattr(self.streamer, "capture_counters", None)
         capture = counters() if callable(counters) else {"capture_failures": None, "camera_reconnects": None}
         return self._monitor.snapshot(
+            system_max_age=system_max_age,
             **capture,
             camera_stalls=self._camera_stalls,
             model=info.model_name if info else None,
             backend=info.format if info else None,
             input_size=info.input_size if info else None,
             fallback_active=bool(info and info.is_fallback),
-            camera="CONNECTED" if getattr(self.streamer, "connected", False) else "DISCONNECTED",
+            camera="CONNECTED" if camera_state(self.streamer)["connected"] else "DISCONNECTED",
             capture_fps=self._capture_fps,
             consecutive_failures=self._models.consecutive_failures,
             detection_state="ACTIVE" if self.detection_healthy else "UNAVAILABLE",
@@ -302,7 +344,9 @@ class DetectorThread:
         info = self._models.info
         frame = dict(self.last_frame_info) if self.last_frame_info else None
         if frame:
-            frame["age_s"] = round(time.time() - frame["processed_at"], 2)
+            mono = frame.pop("processed_mono", None)
+            frame["age_s"] = round(time.time() - frame["processed_at"] if mono is None
+                                   else time.monotonic() - mono, 2)
         objects = [self.object_view(b) for b in self.get_boxes()]
         if self._hazard is not None:
             hazard = self._hazard.describe()
@@ -312,6 +356,8 @@ class DetectorThread:
         return {
             "source": source_mode(self.streamer),
             "camera": status.get("camera"),
+            "camera_state": camera_state(self.streamer),
+            "frame_gaps": self.frame_gaps(),
             "detector": {
                 "state": status.get("detection_state"),
                 "model": info.model_name if info else None,
@@ -347,6 +393,46 @@ class DetectorThread:
                 "rss_mb", "temperature_c", "throttled", "frames_processed", "stale_results",
                 "failures", "environment") if k in status},
         }
+
+    def _record_gap(self, inference_ms):
+        """How long since the previous processed frame and, for a long gap, what held it up. The
+        live preview calls a picture stale after BASIRA_PREVIEW_STALE_S: this names the reason."""
+        now = time.monotonic()
+        take = getattr(self.streamer, "take_max_gap", None)
+        camera_gap = take() if callable(take) else None      # longest wait for a new camera frame
+        stills = getattr(self.streamer, "still_captures", 0)
+        failures = self._monitor.failures
+        previous, self._last_processed = self._last_processed, (now, stills, failures)
+        if previous is None:
+            return
+        gap = now - previous[0]
+        self._recent_gaps.append((now, gap))
+        if gap < self.GAP_REPORT_S:
+            return
+        if stills != previous[1]:
+            cause = "text_capture"                   # the camera was taking reading photographs
+        elif failures != previous[2]:
+            cause = "inference_failed"
+        elif camera_gap is not None and camera_gap >= 0.5 * gap:
+            cause = "camera"                         # no new frame arrived
+        elif inference_ms / 1000 >= 0.5 * gap:
+            cause = "inference"
+        else:
+            cause = "detector_thread"
+        waited = None if camera_gap is None else round(camera_gap, 2)
+        self._long_gaps.append({"time": time.time(), "gap_s": round(gap, 2), "camera_gap_s": waited,
+                                "inference_ms": round(inference_ms, 1), "cause": cause})
+        print(f"[YOLO] {gap:.1f} s between processed frames, cause: {cause} "
+              f"(camera gap {waited} s, inference {inference_ms:.0f} ms)")
+
+    def frame_gaps(self, window=60.0):
+        """For GET /diagnostics: the longest gap of the last minute and the recent long ones."""
+        now = time.monotonic()
+        recent = [gap for at, gap in list(self._recent_gaps) if now - at <= window]
+        last = self._last_processed
+        return {"max_gap_s_60s": round(max(recent), 2) if recent else None,
+                "since_last_s": round(now - last[0], 2) if last else None,
+                "long_gaps": list(self._long_gaps)}
 
     def _update_capture_fps(self, frame_id):
         t0, id0 = self._capture_ref
@@ -708,8 +794,15 @@ class DetectorThread:
         track.approach_warned_at = mono_now
         return True
 
-    def _say(self, en_msg, ar_msg, priority, label, where, reason=None, track_id=None, source="coco"):
-        self.voice.say(en_msg, ar_msg, priority)
+    def _say(self, en_msg, ar_msg, priority, label, where, reason=None, track_id=None, source="coco",
+             on_done=None):
+        if on_done is None:
+            self.voice.say(en_msg, ar_msg, priority)
+        else:
+            self.voice.say(en_msg, ar_msg, priority, on_done=on_done)
+        self._log_alert(en_msg, priority, label, where, reason, track_id, source)
+
+    def _log_alert(self, en_msg, priority, label, where, reason, track_id, source="coco"):
         self.recent_alerts.append({"time": time.time(), "label": label, "where": where,
                                    "priority": priority, "text": en_msg, "reason": reason,
                                    "track_id": track_id, "source": source,
@@ -803,7 +896,7 @@ class DetectorThread:
                                   (name_en, name_ar), (color_en, color_ar), (emotion_en, emotion_ar),
                                   spoken, in_danger, experimental, object_key, now)
         if name_en and spoken and not in_danger:
-            self._announce_identity(track, priority, direction, dist, name_en, name_ar, mono_now)
+            self._announce_identity(track, direction, mono_now)
 
         return {
             "label":      label,
@@ -837,11 +930,10 @@ class DetectorThread:
             en_msg, ar_msg = phrases.object_phrase(label, direction, dist)
         # The position of a person is always said when the alert policy says it is news. The
         # name cooldown no longer silences the whole person alert (BUG-012).
+        token = self._faces.begin_announcement(track.id, time.monotonic(), position_news=True) if name_en else None
         self._say(en_msg, ar_msg, priority, label, direction[0], reason=reason, track_id=track.id,
-                  source="hazard" if experimental else "coco")
-        if name_en:
-            self._faces.mark_announced(track.id, name_en)
-            self._last_face_spoken[name_en] = time.monotonic()
+                  source="hazard" if experimental else "coco",
+                  on_done=self._name_outcome(token) if token else None)
         if color_en:
             self.voice.say(f"It's {color_en}", f"لونه {color_ar}", "low")
         if emotion_en:
@@ -871,20 +963,37 @@ class DetectorThread:
         elif in_danger:
             track.announced_at, track.announced_direction, track.announced_label = now, track.direction, label
 
-    def _announce_identity(self, track, priority, direction, dist, name_en, name_ar, mono_now):
-        """A name confirmed for a person who was already announced anonymously: say who it is,
-        once per track. The same name is not repeated within FACE_ANNOUNCEMENT_COOLDOWN even if
-        the person was re-tracked (a new track id for the same person)."""
-        if track.announced_at is None or not self._faces.needs_announcement(track.id):
+    # Below "danger" and "high" on purpose: a name is information, not a hazard. It never interrupts
+    # or drops a warning; a warning that drops the name only postpones it (begin_announcement).
+    IDENTITY_PRIORITY = "medium"
+
+    def _name_outcome(self, token, on_heard=None):
+        """The voice engine's on_done for a sentence with a name in it: only a sentence that was
+        played to the end counts as announced. Runs on the voice thread; does not block."""
+        def done(outcome):
+            heard = outcome == SPOKEN
+            if heard and on_heard:
+                on_heard()
+            self._faces.finish_announcement(token, heard, time.monotonic(), outcome)
+        return done
+
+    def _announce_identity(self, track, direction, mono_now):
+        """Say who a recognised person is, until it was heard once for this track. Called on every
+        frame that shows the person with a confirmed name; begin_announcement() decides whether the
+        name is due. The same name is not repeated within FACE_ANNOUNCEMENT_COOLDOWN even if the
+        person was re-tracked. No distance: the sentence is then always a prepared one."""
+        token = self._faces.begin_announcement(track.id, mono_now)
+        if token is None:
             return
-        self._faces.mark_announced(track.id, name_en)
-        if mono_now - self._last_face_spoken.get(name_en, float("-inf")) < Config.FACE_ANNOUNCEMENT_COOLDOWN:
-            return
-        self._last_face_spoken[name_en] = mono_now
-        en_msg, ar_msg = phrases.person_phrase(direction, dist, name_en, name_ar)
-        self._say(en_msg, ar_msg, priority, "person", direction[0], track_id=track.id,
-                  reason=f"face recognised in {Config.FACE_CONFIRM_REQUIRED} of the last "
-                         f"{Config.FACE_CONFIRM_WINDOW} checks of this tracked person")
+        en_msg, ar_msg = phrases.person_phrase(direction, None, token.name_en, token.name_ar)
+        reason = (f"face recognised in {Config.FACE_CONFIRM_REQUIRED} of the last "
+                  f"{Config.FACE_CONFIRM_WINDOW} checks of this tracked person")
+
+        def heard():         # the app's alert list shows what was said, not every attempt
+            self._log_alert(en_msg, self.IDENTITY_PRIORITY, "person", direction[0], reason, track.id)
+
+        self.voice.say(en_msg, ar_msg, self.IDENTITY_PRIORITY, on_done=self._name_outcome(token, heard),
+                       valid=lambda: self._faces.announcement_valid(token, time.monotonic()))
 
     _EVENT_REASONS = {
         "relabel_urgent": "re-recognised as a more urgent class ({label}, was {was})",
@@ -1133,7 +1242,7 @@ class DetectorThread:
             time.sleep(0.01)
             return
 
-        now = time.time()
+        now = time.monotonic()
         interval = Config.INFERENCE_INTERVAL
         if self._monitor.thermal_state() == "hot":
             interval = max(2 * interval, 0.25)   # back off instead of hitting the firmware throttle
@@ -1176,7 +1285,7 @@ class DetectorThread:
             self.voice.say(*phrases.DETECTION_UP, "high")
             self._unhealthy_announced = False
         if self._monitor.log_due():
-            print(format_status(self.status()))
+            print(format_status(self.status(system_max_age=float("inf"))))
 
         boxes = []
         now   = time.time()
@@ -1238,8 +1347,10 @@ class DetectorThread:
         # Clothing colours last: every warning of this frame is already queued.
         self._update_clothing(frame, detections, tracks, boxes[:len(detections)], alerts_allowed)
 
+        self._record_gap(result.total_ms + (hazard_ms or 0.0))
         self.last_frame_info = {
             "frame_id": frame_id, "width": orig_w, "height": orig_h, "processed_at": time.time(),
+            "processed_mono": time.monotonic(),       # ages are measured with this, not the wall clock
             "frame_age_ms": round(frame_age_ms, 1), "inference_ms": round(result.total_ms, 1),
             "hazard_ran": hazard_ran, "hazard_ms": None if hazard_ms is None else round(hazard_ms, 1),
             "alerts_allowed": alerts_allowed,

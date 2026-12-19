@@ -18,6 +18,22 @@ class FakePicamera2:
     controls_available = {"AfMode": (0, 2, 0), "AfTrigger": (0, 1, 0), "LensPosition": (0.0, 32.0, 1.0),
                           "FrameRate": (1, 120, 30)}
 
+    # Operations that never complete, like a sensor that stopped delivering. The real library then
+    # waits for ever without `wait`, and with it leaves the job in its queue, where it blocks every
+    # later one (also stop()) until cancel_all_and_flush(). Both are failures here.
+    hang = frozenset()
+
+    def _job(self, operation, wait):
+        assert wait is not None and wait is not True, f"{operation} without a time limit can hang for ever"
+        assert not self.stuck_jobs, f"{operation} would wait for ever behind {self.stuck_jobs}"
+        if operation in self.hang:
+            self.stuck_jobs.append(operation)
+            raise TimeoutError
+
+    def cancel_all_and_flush(self):
+        self.flushes += 1
+        self.stuck_jobs.clear()
+
     @staticmethod
     def global_camera_info():
         return list(FakePicamera2.cameras)
@@ -28,6 +44,7 @@ class FakePicamera2:
         self.started = False
         self.closed = False
         self.captures = 0
+        self.stuck_jobs, self.flushes = [], 0
         self.set_controls_calls = []
         self.camera_controls = dict(self.controls_available)
         self.af_frames = None          # metadata frames since the last AfTrigger
@@ -66,6 +83,7 @@ class FakePicamera2:
 
     def capture_metadata(self, wait=None, signal_function=None):
         assert self.started and not self.closed, "metadata from a stopped camera"
+        self._job("capture_metadata", wait)
         x, y, w, h = self.SENSOR_MODES[self._sensor_mode()]
         out_w, out_h = self.configured["main"]["size"]
         crop_w = min(w, round(h * out_w / out_h))      # the ISP keeps the output aspect ratio
@@ -86,6 +104,7 @@ class FakePicamera2:
 
     def capture_array(self, name="main", wait=None, signal_function=None):
         assert self.started and not self.closed, "capture on a stopped camera"
+        self._job("capture_array", wait)
         self.captures += 1
         if self.fail_after is not None and self.captures > self.fail_after:
             raise RuntimeError("Device timeout detected")
@@ -98,12 +117,13 @@ class FakePicamera2:
 
     def switch_mode_and_capture_array(self, camera_config, name="main", wait=None,
                                       signal_function=None, delay=0):
+        self._job("switch_mode_and_capture", wait)
         self.still_configs = getattr(self, "still_configs", []) + [camera_config]
         w, h = camera_config["main"]["size"]
         return np.zeros((h, w, 3), np.uint8)
 
     def switch_mode_and_capture_request(self, camera_config, wait=None, signal_function=None, delay=0):
-        frame = self.switch_mode_and_capture_array(camera_config, "main")
+        frame = self.switch_mode_and_capture_array(camera_config, "main", wait=wait)
         controls = camera_config.get("controls") or {}
         return FakeRequest(frame, {"AfState": 2, "LensPosition": controls.get("LensPosition", 1.0),
                                    "ExposureTime": 20000, "AnalogueGain": 2.0, "SensorTimestamp": 123})
@@ -114,6 +134,7 @@ class FakePicamera2:
 
     def switch_mode(self, camera_config, wait=None, signal_function=None):
         assert self.started and not self.closed, "switch_mode on a stopped camera"
+        self._job(f"switch_mode:{camera_config.get('kind')}", wait)
         if camera_config.get("kind") == "video" and self.restore_fails:
             raise RuntimeError("Failed to start camera")
         self.mode_switches = getattr(self, "mode_switches", []) + [camera_config]
@@ -121,6 +142,7 @@ class FakePicamera2:
 
     def capture_request(self, wait=None, signal_function=None, flush=None):
         assert self.started and not self.closed, "capture on a stopped camera"
+        self._job("capture_request", wait)
         self.requests = getattr(self, "requests", 0) + 1
         w, h = self.configured["main"]["size"]
         frame = np.full((h, w, 3), 40 + 20 * self.requests % 200, np.uint8)   # each frame differs
@@ -130,6 +152,7 @@ class FakePicamera2:
                                    "ExposureTime": 20000, "AnalogueGain": 2.0, "SensorTimestamp": stamp})
 
     def stop(self):
+        assert not self.stuck_jobs, f"stop() would wait for ever behind {self.stuck_jobs}"
         self.started = False
 
     def close(self):
@@ -172,6 +195,7 @@ def install(monkeypatch):
     FakePicamera2.timeout_every = 0
     FakePicamera2.restore_fails = False
     FakePicamera2.repeat_timestamp = False
+    FakePicamera2.hang = frozenset()
     FakePicamera2.cameras = [{"Model": "imx708_wide", "Id": "/base/axi/csi", "Num": 0}]
     module = types.ModuleType("picamera2")
     module.Picamera2 = FakePicamera2

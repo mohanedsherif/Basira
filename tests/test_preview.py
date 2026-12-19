@@ -50,7 +50,7 @@ class CountingCamera:
     def capture_still(self, timeout=None):
         return self._record("capture_still"), {}
 
-    def capture_burst(self, count, interval_s, timeout=None):
+    def capture_burst(self, count, interval_s, timeout=None, cancelled=None):
         return [(self._record("capture_burst"), {})]
 
 
@@ -357,3 +357,44 @@ def test_diagnostics_reports_the_preview_state(api):
     s.get(f"{base}/preview")
     preview = s.get(f"{base}/diagnostics").json()["preview"]
     assert preview["active"] is True and preview["enabled"] is True and preview["encodes"] == 1
+
+
+# ── Stale frames and readings ─────────────────────────
+
+def test_the_age_of_a_frame_does_not_depend_on_the_wall_clock():
+    controller, clock = FakeController(), Clock()
+    service = PreviewService(controller, enabled=True, clock=clock, wall=lambda: time.time() + 3600)
+    controller.detector.advance()
+    controller.detector.source[3]["processed_mono"] = 99.5
+    reply = service.snapshot()
+    assert reply["paused"] is None and reply["age_s"] == 0.5 and "processed_mono" not in reply["frame"]
+    clock.now = 103.0
+    reply = service.snapshot()
+    assert reply["paused"] == "stale" and reply["image"] is None
+
+
+def test_a_camera_that_stopped_delivering_is_named_as_the_reason():
+    from basira.camera.frames import FrameBuffer
+    controller, clock = FakeController(), Clock()
+    service = PreviewService(controller, enabled=True, clock=clock)
+    controller.camera = FrameBuffer()
+    controller.camera._publish(np.zeros((4, 4, 3), np.uint8))
+    controller.detector.advance()
+    controller.detector.source[3]["processed_mono"] = 90.0
+    assert service.snapshot()["paused"] == "stale"      # the camera is fine, the detector is late
+    controller.camera._frame_ts -= 60                   # open, but no frames any more
+    assert service.snapshot()["paused"] == "camera"
+
+
+@pytest.mark.parametrize("job, paused", [
+    ({"photos_fetched": False, "cloud_allowed": True}, "ocr"),
+    ({"photos_fetched": True, "cloud_allowed": True}, None),
+    ({"photos_fetched": True, "cloud_allowed": False}, "ocr"),      # read by this device
+    ({}, "ocr"),                                                    # unknown: fail closed
+])
+def test_the_preview_waits_for_the_photographs_not_for_the_cloud(job, paused):
+    controller = FakeController()
+    service = PreviewService(controller, enabled=True)
+    controller.detector.advance()
+    controller.ocr_jobs.active = job
+    assert service.snapshot()["paused"] == paused

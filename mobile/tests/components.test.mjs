@@ -226,7 +226,7 @@ test('paused for OCR keeps the picture dimmed as PAUSED; stale/camera loss remov
   await advance(t, 200);
   await client.answer({ enabled: true, session: 's1', paused: 'ocr', image: null, objects: [] });
   assert.equal(badge(r), 'PAUSED');
-  assert.match(r.text(), /read text/);
+  assert.match(r.text(), /photographs for a reading/);
   assert.equal(style(r.byTestId('live-preview-frame')[0]).opacity, 0.45);
   await advance(t, 1000);
   await client.answer({ enabled: true, session: 's1', paused: 'camera', image: null, objects: [] });
@@ -358,8 +358,8 @@ test('panel: a disconnection unmounts the preview (no old picture stays) and rec
   assert.equal(r.byTestId('preview-image-shown').length, 1);
 
   client.diagError = Object.assign(new Error('Cannot reach the glasses'), { status: 0 });
-  await advance(t, 1000);                                 // next diagnostics poll fails
-  assert.equal(r.byTestId('live-preview-frame').length, 0, 'preview unmounted');
+  for (let i = 0; i < 6 && r.byTestId('live-preview-frame').length; i += 1) await advance(t, 1000);
+  assert.equal(r.byTestId('live-preview-frame').length, 0, 'preview unmounted after three lost polls');
   assert.equal(switchOf(r).props.value, false);
   assert.match(r.text(), /No answer from the glasses: the live preview is stopped/);
   const calls = client.calls.length;
@@ -370,6 +370,25 @@ test('panel: a disconnection unmounts the preview (no old picture stays) and rec
   await advance(t, 1000);
   assert.equal(r.byTestId('live-preview-frame').length, 1, 'resumes: the user had it on');
   assert.equal(r.byTestId('preview-image-shown').length, 0, 'starts from nothing, not the old picture');
+  r.unmount();
+});
+
+test('panel: one lost diagnostics answer does not close a working preview', async (t) => {
+  setup(t);
+  const client = fakeClient();
+  const r = await mountPanel(t, client);
+  switchOf(r).props.onValueChange(true);
+  await advance(t, 0);
+  await client.answer(frame(1));
+  r.byTestId('preview-image-pending')[0].props.onLoad();
+  client.diagError = Object.assign(new Error('The glasses did not answer in time'), { status: 0 });
+  await advance(t, 1000);
+  assert.match(r.text(), /Values below are NOT current/);
+  assert.equal(r.byTestId('preview-image-shown').length, 1, 'the picture stays');
+  client.diagError = null;
+  await advance(t, 1000);
+  assert.equal(r.byTestId('preview-image-shown').length, 1);
+  assert.doesNotMatch(r.text(), /NOT current/);
   r.unmount();
 });
 

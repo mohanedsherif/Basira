@@ -68,12 +68,12 @@ def test_thermal_state(monkeypatch):
     monkeypatch.setattr(pm, "read_throttled", lambda: None)
     for temp, expected in ((None, "unknown"), (55.0, "ok"), (82.5, "hot")):
         monkeypatch.setattr(pm, "read_cpu_temperature", lambda t=temp: t)
-        mon._last_system_sample = -1e9
+        mon.sample_system(max_age=-1)            # what the background probe does
         assert mon.thermal_state() == expected
     monkeypatch.setattr(pm, "read_cpu_temperature", lambda: 60.0)
     monkeypatch.setattr(pm, "read_throttled", lambda: pm.decode_throttled(0x4))
     monkeypatch.setattr(pm.os, "name", "posix")
-    mon._last_system_sample = -1e9
+    mon.sample_system(max_age=-1)
     assert mon.thermal_state() == "hot"
 
 

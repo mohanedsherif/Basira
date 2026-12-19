@@ -10,6 +10,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from ..camera.frames import camera_state
+from ..camera.sources import CaptureCancelled
 from ..config import Config
 from ..perception import ocr_jobs as J
 from ..perception.ocr_capture import assess_burst, encode_jpeg
@@ -196,18 +198,21 @@ class Controller:
         return True
 
     # ── Reading through the phone (mobile_cloud) ──────
-    def _capture_stills(self):
+    def _capture_stills(self, cancelled=None):
         """BASIRA_OCR_CAPTURE_COUNT fresh stills of the same target, BASIRA_OCR_CAPTURE_INTERVAL_MS
-        apart: [(frame, info)]. The CSI camera does it in one still-mode session (capture_burst)."""
+        apart: [(frame, info)]. The CSI camera does it in one still-mode session (capture_burst).
+        `cancelled`: once it returns True no further photograph is taken and live video resumes."""
         count, interval = Config.OCR_CAPTURE_COUNT, Config.OCR_CAPTURE_INTERVAL_MS / 1000.0
         burst = getattr(self.camera, "capture_burst", None)
         if burst is not None:
-            return burst(count, interval)
+            return burst(count, interval, cancelled=cancelled)
         shots = []                                  # adapters without one (ESP32 stream, test stubs)
         capture = getattr(self.camera, "capture_still", None)
         for index in range(count):
             if index:
                 time.sleep(interval)
+            if cancelled is not None and cancelled():
+                raise CaptureCancelled("the reading was cancelled")
             if capture is not None:
                 frame, info = capture()
             else:
@@ -237,7 +242,7 @@ class Controller:
         def task():
             started = time.monotonic()
             try:
-                shots = self._capture_stills()
+                shots = self._capture_stills(cancelled=lambda: not self.ocr_jobs.capturing(job_id))
                 if not shots:
                     raise RuntimeError("no photograph was taken")
                 per_frame, summary = assess_burst([frame for frame, _ in shots])
@@ -257,6 +262,8 @@ class Controller:
                                frames=per_frame)
                 self.ocr_jobs.attach_images(job_id, images, capture, summary,
                                             (time.monotonic() - started) * 1000)
+            except CaptureCancelled:
+                print(f"[OCR] Job {job_id}: capture stopped, the reading had already ended")
             except Exception as exc:
                 print(f"[OCR] Capture failed: {type(exc).__name__}: {exc}")
                 self.ocr_jobs.fail(job_id, "camera_failed", "the camera could not take a picture")
@@ -394,8 +401,11 @@ class Controller:
                    worker_presence=self.ocr_jobs.worker_presence(), capture_count=Config.OCR_CAPTURE_COUNT,
                    capture_interval_ms=Config.OCR_CAPTURE_INTERVAL_MS)
         pauses = list(getattr(self.camera, "still_interruptions_ms", ()) or ())
-        out["still_capture_pauses_ms"] = {"count": len(pauses), "last": pauses[-1] if pauses else None,
+        out["still_capture_pauses_ms"] = {"count": getattr(self.camera, "still_captures", len(pauses)), "last": pauses[-1] if pauses else None,
                                           "max": max(pauses) if pauses else None}
+        blind = list(getattr(self.camera, "still_recovery_ms", ()) or ())     # until the next live frame
+        out["live_video_recovery_ms"] = {"count": getattr(self.camera, "still_recoveries", len(blind)), "last": blind[-1] if blind else None,
+                                         "max": max(blind) if blind else None}
         return out
 
     def request_description(self, english=False):
@@ -475,7 +485,7 @@ class Controller:
             "profile": Config.PROFILE,
             "uptime_s": round(time.time() - self.started_at, 1),
             "camera": {
-                "connected": bool(self.camera.connected),
+                **camera_state(self.camera),
                 "last_error": getattr(self.camera, "last_error", None),
             },
             "detector": detector,

@@ -20,6 +20,8 @@ export function describeSosStatus(status) {
   return SOS_TEXT[status] ?? `Unknown status: ${status}`;
 }
 
+import { untilAborted } from './abort.js';
+
 export class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -51,6 +53,8 @@ async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken, signal }
   if (token) headers.Authorization = `Bearer ${token}`;
   if (claimToken) headers['X-Basira-Claim'] = claimToken;
   let response;
+  let payload = {};
+  let parsed = true;
   try {
     response = await fetchImpl(`${baseUrl}${path}`, {
       method,
@@ -58,6 +62,12 @@ async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken, signal }
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
+    try {
+      payload = await untilAborted(response.json(), controller.signal);   // same deadline as the request
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      parsed = false;         // an empty or non-JSON body
+    }
   } catch (error) {
     if (signal?.aborted) {
       const cancelled = new ApiError('Cancelled', 0);
@@ -68,13 +78,6 @@ async function send({ baseUrl, token, fetchImpl, timeoutMs, claimToken, signal }
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener?.('abort', cancel);
-  }
-  let payload = {};
-  let parsed = true;
-  try {
-    payload = await response.json();
-  } catch {
-    parsed = false;           // an empty or non-JSON body
   }
   if (!response.ok) {
     const error = new ApiError(payload?.error ?? `Request failed (${response.status})`, response.status);

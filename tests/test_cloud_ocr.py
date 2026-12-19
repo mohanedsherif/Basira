@@ -38,7 +38,7 @@ class BurstStub(StubCamera):
         super().__init__(**kw)
         self.bursts = []
 
-    def capture_burst(self, count, interval_s):
+    def capture_burst(self, count, interval_s, timeout=None, cancelled=None):
         self.bursts.append((count, interval_s))
         shots = []
         for index in range(count):

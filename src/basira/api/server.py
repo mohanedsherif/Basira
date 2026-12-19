@@ -184,6 +184,10 @@ _SENT = object()      # a route that has already written its own (non-JSON) repl
 class Handler(BaseHTTPRequestHandler):
     server_version = "Basira"
     sys_version = ""
+    # Socket time-out: a phone that left the Wi-Fi in the middle of a photograph would otherwise
+    # keep this request's thread, and the picture in memory, until TCP gives up (many minutes). It
+    # limits each read and write, not the long poll (which waits without touching the socket).
+    timeout = 30
 
     def log_message(self, fmt, *args):
         pass        # request lines can carry ids; the app logs what matters itself
@@ -294,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._reply(200, result)
         except ApiError as e:
             self._reply(e.status, {"error": str(e), **({"code": e.code} if e.code else {})})
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
             # The client left (a phone off the Wi-Fi during a long poll): nobody to answer.
             self.close_connection = True
         except Exception as e:

@@ -60,6 +60,11 @@ class FaceRecognizer:
         except (cv2.error, AttributeError) as exc:
             self._unavailable_reason = f"OpenCV YuNet/SFace unavailable: {exc}"
 
+    def enrolled_names(self):
+        """[(name_en, name_ar)] of everyone enrolled, once each."""
+        self._ensure_loaded()
+        return sorted({(name_en, name_ar) for name_en, name_ar, _ in self._people})
+
     def reload_database(self):
         # Built aside and swapped in one assignment: recognition runs on the face worker thread
         # while the API thread reloads, and must never see an empty or half-built list (BUG-023).

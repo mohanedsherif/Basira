@@ -638,3 +638,111 @@ def test_the_start_of_each_reading_is_recorded_and_alerts_do_not_overwrite_it(en
     engine.say("Chair ahead", priority="high")
     assert wait_for(lambda: engine.spoken_count == 2)
     assert engine.status()["last_reading_start"] == first
+
+
+# ── on_done: what really became of a sentence ────────────────────────────
+
+NAME = "Mohanad is in front of you"
+
+
+def test_on_done_reports_spoken_only_after_playback(engine):
+    engine._player = ScriptedPlayer(duration=0.2)
+    engine.start()
+    outcomes = []
+    engine.say(NAME, None, "medium", on_done=outcomes.append)
+    assert wait_for(lambda: engine._playing_priority == 2)
+    assert outcomes == [], "playing is not yet heard"
+    assert wait_for(lambda: outcomes == ["spoken"])
+
+
+def test_on_done_reports_an_interruption_by_danger(engine):
+    engine._player = ScriptedPlayer(duration=1.0)
+    engine.start()
+    outcomes = []
+    engine.say(NAME, None, "medium", on_done=outcomes.append)
+    assert wait_for(lambda: engine._playing_priority == 2)
+    engine.say("Danger! Car is very close", None, "danger")
+    assert wait_for(lambda: outcomes == ["interrupted"])
+    assert wait_for(lambda: len(engine._player.played) == 2), "the danger message is played"
+
+
+def test_on_done_reports_every_way_a_sentence_is_dropped(engine, monkeypatch):
+    got = {}
+
+    def say(key, text, priority="medium", **kw):
+        engine.say(text, None, priority, on_done=lambda outcome: got.setdefault(key, []).append(outcome), **kw)
+    say("first", "one")
+    say("duplicate", "one")
+    say("second", "two")
+    say("full", "three")
+    say("danger", "Danger!", "danger")                  # drains what waits below it
+    engine._muted = True
+    say("muted", "four")
+    engine._muted = False
+    assert got == {"duplicate": ["duplicate"], "full": ["queue_full"], "first": ["superseded"],
+                   "second": ["superseded"], "muted": ["muted"]}
+
+
+def test_on_done_reports_slow_synthesis_and_dead_audio(engine, monkeypatch):
+    monkeypatch.setattr(Config, "SPEECH_TTL", 0.1)
+    engine._engines = [SlowEngine({"slow": 0.3})]
+    engine.start()
+    outcomes = []
+    engine.say("slow name", None, "medium", on_done=outcomes.append)
+    assert wait_for(lambda: outcomes == ["expired"])
+    monkeypatch.setattr(Config, "SPEECH_TTL", 5.0)
+    engine._player = ScriptedPlayer(result="failed")
+    engine.say("no speaker", None, "medium", on_done=outcomes.append)
+    assert wait_for(lambda: outcomes == ["expired", "failed"])
+
+
+def test_a_sentence_that_is_no_longer_true_is_not_played(engine):
+    engine._engines = [SlowEngine({"Mohanad": 0.2})]
+    engine.start()
+    true, outcomes = [True], []
+    engine.say(NAME, None, "medium", on_done=outcomes.append, valid=lambda: true[0])
+    assert wait_for(lambda: engine._engines[0].calls)
+    true[0] = False                                     # the person left during the synthesis
+    assert wait_for(lambda: outcomes == ["invalid"])
+    assert spoken_files(engine) == 0
+
+
+def test_a_failing_callback_never_stops_the_voice(engine):
+    engine.start()
+    engine.say("one", None, "medium", on_done=lambda outcome: 1 / 0)
+    engine.say("two", None, "medium")
+    assert wait_for(lambda: engine.spoken_count == 2)
+
+
+def test_names_of_enrolled_people_are_synthesised_before_they_are_needed(engine):
+    """Regression: a name was synthesised when the person appeared; cold Piper took longer than the
+    sentence stays valid, so it was dropped every time and never cached."""
+    people = [("Mohanad", "مهند")]
+    engine.prepare_names(people)
+    assert wait_for(lambda: len(engine._engines[0].calls) == 3)
+    assert (NAME, "en") in engine._engines[0].calls
+    engine._engines[0].calls.clear()
+    engine.start()
+    outcomes = []
+    engine.say(*phrases.person_phrase(("ahead", "أمامك"), None, *people[0]), "medium", on_done=outcomes.append)
+    assert wait_for(lambda: outcomes == ["spoken"])
+    assert engine._engines[0].calls == [], "played from the cache"
+    files = set(os.listdir(Config.AUDIO_CACHE_DIR))
+    engine.prepare_names([])                            # no longer enrolled: the audio goes too
+    assert len(files) - len(os.listdir(Config.AUDIO_CACHE_DIR)) == 3
+
+
+def test_both_languages_count_as_heard_when_one_was(engine):
+    outcomes = []
+    delivery = voice_module.Delivery(2, outcomes.append)
+    delivery.settle("spoken")
+    assert outcomes == []
+    delivery.settle("expired")
+    assert outcomes == ["spoken"]
+
+
+def test_name_phrases_are_natural_and_strangers_stay_anonymous():
+    ahead, left = phrases.DIRECTIONS[1], phrases.DIRECTIONS[0]
+    assert phrases.person_phrase(ahead, None, "Mohanad", "مهند") == ("Mohanad is in front of you", "مهند أمامك")
+    assert phrases.person_phrase(left, None, "Mohanad", None) == ("Mohanad is on your left", "Mohanad على يسارك")
+    assert phrases.person_phrase(ahead)[0] == "Someone is ahead of you"

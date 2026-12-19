@@ -13,11 +13,13 @@ What it never does:
 - open, configure or read the camera. It only takes a reference to a frame the detector already
   holds (DetectorThread.preview_source). Published frames are read-only and own their memory
   (camera/frames.py), so nothing can overwrite the pixels while they are being encoded;
-- serve while a text-reading (OCR) job is active, or when the OCR state cannot be read (fail
-  closed): the reply then has no image and "paused": "ocr" / "ocr_unknown". OCR is checked on
-  admission, again before encoding and again after encoding; an encoding that overlapped the start
-  of an OCR job is thrown away and the cached picture is dropped, so the high-resolution capture,
-  its download to the phone and the cloud request have the CPU and the Wi-Fi to themselves;
+- serve while the photographs of a text reading (OCR) are being taken or sent to the phone, while
+  the glasses themselves read (pi_easyocr), or when the OCR state cannot be read (fail closed): the
+  reply then has no image and "paused": "ocr" / "ocr_unknown". OCR is checked on admission, again
+  before encoding and again after encoding; an encoding that overlapped the start of an OCR job is
+  thrown away and the cached picture is dropped, so the high-resolution capture and its download
+  have the CPU and the Wi-Fi to themselves. Once the phone has fetched every photograph the
+  preview runs again: the wait for the cloud (up to BASIRA_OCR_JOB_TIMEOUT) needs neither;
 - serve an old picture as if it were live: a frame older than BASIRA_PREVIEW_STALE_S (camera lost,
   detector stopped or failing) is not served ("paused": "camera" or "stale"), and the cached
   picture is dropped;
@@ -35,34 +37,19 @@ why it runs at a lowered priority and outside every lock the detector or OCR use
 """
 
 import base64
-import os
 import secrets
-import sys
 import threading
 import time
 
 import cv2
 
+from ..camera.frames import camera_state
 from ..config import Config
+from ..utils.threads import lower_thread_priority
 
 ACTIVE_WINDOW_S = 3.0       # a phone that asked within this many seconds is "watching"
 FIRST_ENCODE_WAIT_S = 0.5   # a request may wait this long for another request's encode
 MAX_WAITERS = 4             # requests waiting at once; more are told "busy" at once
-
-
-def lower_thread_priority(nice=10, thread_id=None):
-    """Best effort: make the calling thread (or `thread_id`) yield to detection and speech. Linux
-    applies nice per thread (a thread id is a valid PRIO_PROCESS target). Every API request runs
-    in its own short-lived thread (HTTP/1.0, one request per connection), so this never touches
-    the detector, the voice or the API listener."""
-    if not sys.platform.startswith("linux"):
-        return False
-    try:
-        target = threading.get_native_id() if thread_id is None else thread_id
-        os.setpriority(os.PRIO_PROCESS, target, nice)
-        return True
-    except (AttributeError, OSError):
-        return False
 
 
 class PreviewDisabled(Exception):
@@ -127,12 +114,13 @@ class PreviewService:
         except _Paused as p:
             return self._paused_reply(base, p.reason)
 
-        processed_at = cached["info"].get("processed_at")
-        age = None if processed_at is None else round(max(0.0, self._wall() - processed_at), 2)
+        age = self._age(cached["info"])
+        age = None if age is None else round(max(0.0, age), 2)
         reply = dict(base, paused=None, server_time=self._wall(), frame_id=cached["frame_id"],
                      width=cached["width"], height=cached["height"],
                      image_width=cached["image_width"], image_height=cached["image_height"],
-                     objects=cached["objects"], frame=cached["info"], age_s=age,
+                     objects=cached["objects"], age_s=age,
+                     frame={k: v for k, v in cached["info"].items() if k != "processed_mono"},
                      encode_ms=cached["encode_ms"], bytes=cached["bytes"])
         shown = after is not None and after == cached["frame_id"] and (session is None or session == self.session)
         if shown:
@@ -185,8 +173,20 @@ class PreviewService:
             active = jobs.active_job()
         except Exception:
             raise _Paused("ocr_unknown")
-        if active is not None:
-            raise _Paused("ocr")
+        if active is None:
+            return
+        if isinstance(active, dict) and active.get("photos_fetched") is True and active.get("cloud_allowed") is True:
+            return                          # only the cloud is working now
+        raise _Paused("ocr")
+
+    def _age(self, info):
+        """Seconds since the frame was processed, None when unknown. By the monotonic clock when the
+        detector gives it: a correction of the wall clock must not make a live picture look stale,
+        or a frozen one look live."""
+        if info.get("processed_mono") is not None:
+            return self._clock() - info["processed_mono"]
+        processed_at = info.get("processed_at")
+        return None if processed_at is None else self._wall() - processed_at
 
     def _fresh_source(self):
         """The detector's last processed frame, if it is recent enough to be called live."""
@@ -195,10 +195,10 @@ class PreviewService:
         source = getter() if callable(getter) else None
         if source is None:
             raise _Paused("no_frame")
-        processed_at = (source[3] or {}).get("processed_at")
-        if processed_at is None or self._wall() - processed_at > self.stale_s:
+        age = self._age(source[3] or {})
+        if age is None or age > self.stale_s:
             camera = getattr(self._controller, "camera", None)
-            lost = camera is not None and getattr(camera, "connected", True) is False
+            lost = camera is not None and not camera_state(camera)["connected"]
             raise _Paused("camera" if lost else "stale")
         return source
 

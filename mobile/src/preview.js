@@ -269,9 +269,13 @@ export function createPreviewSession({
 }
 
 // Whether the preview can be offered at all, from GET /diagnostics (polled by DiagnosticsPanel).
-export function previewAvailability({ client, diag, error }) {
+// One lost diagnostics answer does not close a preview that is still getting pictures (it labels
+// itself NOT LIVE when they stop); MAX_DIAGNOSTICS_FAILURES in a row does. failures: in a row so far.
+export const MAX_DIAGNOSTICS_FAILURES = 3;
+
+export function previewAvailability({ client, diag, error, failures = Infinity }) {
   if (!client || !diag) return { kind: 'disconnected', message: 'Not connected to the glasses.' };
-  if (error) return { kind: 'disconnected', message: 'No answer from the glasses: the live preview is stopped.' };
+  if (error && failures >= MAX_DIAGNOSTICS_FAILURES) return { kind: 'disconnected', message: 'No answer from the glasses: the live preview is stopped.' };
   if (diag.preview == null || typeof diag.preview !== 'object') {
     return { kind: 'unsupported', message: 'These glasses run an older BASIRA without the live preview.' };
   }
@@ -285,7 +289,7 @@ export function previewAvailability({ client, diag, error }) {
 }
 
 export function pausedText(reason) {
-  if (reason === 'ocr') return 'Preview paused while the glasses read text, so the reading gets the camera and Wi-Fi first.';
+  if (reason === 'ocr') return 'Preview paused while the photographs for a reading are taken and sent: they get the camera and Wi-Fi first.';
   if (reason === 'ocr_unknown') return 'Preview paused: the glasses could not tell whether text is being read.';
   if (reason === 'no_frame') return 'Waiting for the detector\'s first frame…';
   if (reason === 'stale') return 'No recent camera frame on the glasses (detector stopped or slow): nothing live to show.';

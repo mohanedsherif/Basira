@@ -149,7 +149,8 @@ export function detectorRows(diag) {
   const d = diag?.detector ?? {};
   const h = diag?.hazard_model ?? {};
   const rows = [
-    ['Camera', diag?.camera ?? 'unknown'],
+    ['Camera', diag?.camera_state?.state
+      ? `${diag.camera ?? 'unknown'} (${diag.camera_state.state})` : diag?.camera ?? 'unknown'],
     ['Detector', d.model ? `${d.model} (${d.format}, ${d.input_size} px)${d.fallback_active ? ' FALLBACK' : ''}` : 'not loaded'],
     ['Detector state', d.state ?? 'unknown'],
     ['Confidence threshold', Number.isFinite(d.confidence_threshold) ? d.confidence_threshold.toFixed(2) : '—'],

@@ -9,6 +9,8 @@ from ..config import Config
 
 DIRECTIONS = (("on your left", "على يسارك"), ("ahead", "أمامك"), ("on your right", "على يمينك"))
 _PERSON_DIRECTION = {"on your left": "to your left", "on your right": "to your right", "ahead": "ahead of you"}
+# A recognised person, by name: "Mohanad is in front of you", "Mohanad is on your left".
+_NAMED_DIRECTION = {"on your left": "on your left", "on your right": "on your right", "ahead": "in front of you"}
 
 COLORS = (("red", "أحمر"), ("blue", "أزرق"), ("green", "أخضر"), ("yellow", "أصفر"),
           ("orange", "برتقالي"), ("purple", "بنفسجي"), ("pink", "وردي"), ("white", "أبيض"),
@@ -141,11 +143,19 @@ def object_phrase(label, direction, dist=None):
 
 def person_phrase(direction, dist=None, name_en=None, name_ar=None):
     dir_en, dir_ar = direction
-    subject_en, subject_ar = name_en or "Someone", name_ar or "شخص"
-    where = _PERSON_DIRECTION[dir_en]
+    # A name with no Arabic spelling is still said, never replaced by "someone".
+    subject_en, subject_ar = name_en or "Someone", name_ar or name_en or "شخص"
+    where = (_NAMED_DIRECTION if name_en else _PERSON_DIRECTION)[dir_en]
     if dist:
         return f"{subject_en} is {dist:g} meters {where}", f"{subject_ar} يبعد {dist:g} متر {dir_ar}"
     return f"{subject_en} is {where}", f"{subject_ar} {dir_ar}"
+
+
+def name_phrases(name_en, name_ar):
+    """Every (en, ar) sentence that announces this person by name without a distance. The voice
+    engine synthesises them in advance: a name that is synthesised only when the person is already
+    there takes longer on the Pi than the announcement stays valid (Config.SPEECH_TTL)."""
+    return [person_phrase(direction, None, name_en, name_ar) for direction in DIRECTIONS]
 
 
 def danger_phrase(label):

@@ -37,6 +37,7 @@ function Rows({ rows }) {
 export default function DiagnosticsPanel({ client }) {
   const [diag, setDiag] = useState(null);
   const [error, setError] = useState('');
+  const [failures, setFailures] = useState(0);      // diagnostics answers lost in a row
   const [width, setWidth] = useState(0);
   // Off by default and kept only while this view is open: privacy, Wi-Fi and battery.
   const [previewOn, setPreviewOn] = useState(PREVIEW_DEFAULT_ENABLED);
@@ -47,16 +48,20 @@ export default function DiagnosticsPanel({ client }) {
     setPreviewOn(PREVIEW_DEFAULT_ENABLED);
     setDiag(null);
     setError('');
+    setFailures(0);
   }, [client]);
 
   useEffect(() => {
     if (!client) return undefined;
     const poller = startPolling({
       tick: () => client.diagnostics(),
-      onSuccess: (body) => { setDiag(body); setError(''); },
-      onFailure: (e) => setError(e.status === 404
-        ? 'These glasses run an older BASIRA without the diagnostics view.'
-        : `No answer from the glasses: ${e.message}. Values below are NOT current.`),
+      onSuccess: (body) => { setDiag(body); setError(''); setFailures(0); },
+      onFailure: (e, inARow) => {
+        setFailures(inARow);
+        setError(e.status === 404
+          ? 'These glasses run an older BASIRA without the diagnostics view.'
+          : `No answer from the glasses: ${e.message}. Values below are NOT current.`);
+      },
       intervalMs: DIAGNOSTICS_POLL_MS,
     });
     return () => poller.stop();
@@ -70,7 +75,7 @@ export default function DiagnosticsPanel({ client }) {
   const frame = frameState(diag);
   const layout = boxLayout(diag, width);
   // available | disabled (glasses opt-out) | unsupported (older glasses) | disconnected.
-  const preview = previewAvailability({ client, diag, error });
+  const preview = previewAvailability({ client, diag, error, failures });
   const previewAllowed = preview.kind === 'available';
   // Mounted only while switched on AND the glasses answer: a disconnection unmounts LivePreview,
   // which stops its requests, so no old picture stays on screen as if it were live.
@@ -125,7 +130,7 @@ export default function DiagnosticsPanel({ client }) {
       {previewShown ? (
         <Text style={styles.muted}>
           Live preview ON: camera pictures are sent from the glasses to this phone over the Wi-Fi, shown, and not
-          saved. It pauses while text is read and when the app is in the background. Turn it off when not needed.
+          saved. It pauses while the photographs for a reading are taken and sent, and when the app is in the background. Turn it off when not needed.
         </Text>
       ) : null}
 

@@ -237,6 +237,8 @@ class OcrJobManager:
             "image": self._image_meta(job["images"][0]) if job["images"] else None,
             "images": [self._image_meta(i) for i in job["images"]],
             "image_count": job["image_count"],
+            # The current claim holder has fetched every photograph: what remains is the cloud's work.
+            "photos_fetched": bool(job["image_count"]) and len(job["served"]) >= job["image_count"],
             "lines": list(job["lines"]), "text": "\n".join(l["text"] for l in job["lines"]),
             "uncertain": job["uncertain"], "recognition": job["recognition"],
             "error_code": job["error_code"], "error": job["error"],
@@ -266,6 +268,12 @@ class OcrJobManager:
         with self._lock:
             active = [self._view(j) for j in self._jobs.values()]
             return {"active": active, "recent": [dict(j) for j in reversed(self._history)]}
+
+    def capturing(self, job_id):
+        """The job still waits for its photographs (False once it was cancelled or expired)."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return job is not None and job["state"] == CAPTURING
 
     def active_job(self):
         with self._lock:
@@ -385,7 +393,7 @@ class OcrJobManager:
                 "cloud_allowed": bool(cloud_allowed), "context": dict(context or {}),
                 "created": now, "created_wall": self._wall(), "captured_wall": None,
                 "deadline": now + (self.timeout if timeout is None else float(timeout)),
-                "images": [], "image_count": 0, "capture": {}, "quality": None,
+                "images": [], "image_count": 0, "served": set(), "capture": {}, "quality": None,
                 "uncertain": False, "recognition": None,
                 "attempts": 0, "claim_token": None, "claim_worker": None, "claim_expires": 0.0,
                 "result_token": None, "result_digest": None, "result_worker": None,
@@ -477,6 +485,7 @@ class OcrJobManager:
             job.update(state=CLAIMED, claim_token=token, claim_worker=worker_id,
                        claim_expires=min(now + self.claim_seconds, job["deadline"]))
             job["attempts"] += 1
+            job["served"] = set()                 # this worker has to download them itself
             job["timings"]["queue"] = int((now - job.get("published", now)) * 1000)
             job["claimed_at"] = now
             self.counters["claims"] += 1
@@ -512,6 +521,7 @@ class OcrJobManager:
             if job["state"] == CLAIMED:
                 job["state"] = PROCESSING
                 job["download_started"] = self._clock()
+            job["served"].add(index)
             return images[index]["jpeg"]
 
     def submit(self, job_id, token, body):
@@ -611,7 +621,8 @@ class OcrJobManager:
                     self.counters["claim_timeouts"] += 1
                     if job["attempts"] < self.max_attempts and job["images"]:
                         # Give another phone (or the same one, back on Wi-Fi) a chance.
-                        job.update(state=PENDING, claim_token=None, claim_worker=None, claim_expires=0.0)
+                        job.update(state=PENDING, claim_token=None, claim_worker=None, claim_expires=0.0,
+                                   served=set())
                         job["published"] = now
                         self._lock.notify_all()
                     else:

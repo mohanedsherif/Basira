@@ -72,8 +72,10 @@ phone ── GET /preview?after=<id>&session=<s> (Bearer token) ──▶ Previe
   - When there is no cache yet, at most 4 requests wait (for up to 0.5 s). Any other request is
     answered `"paused": "busy"` straight away.
 - **OCR comes first.**
-  - While any OCR job is active, `/preview` returns `"paused": "ocr"` with no image. If the job
-    state cannot be read, it returns `"ocr_unknown"` (fail closed).
+  - While the photographs of a reading are taken and fetched by the phone, `/preview` returns
+    `"paused": "ocr"` with no image. Once the phone has fetched every photograph, the preview runs
+    again while the cloud is working. A reading done on the glasses (`pi_easyocr`) pauses it to the
+    end. If the job state cannot be read, it returns `"ocr_unknown"` (fail closed).
   - The OCR state is checked when a request is admitted, before the encode, after the encode and
     before the reply. An encode that overlapped the start of a reading is thrown away.
   - The cached picture is dropped, so a pre-OCR picture never returns after OCR.
@@ -129,11 +131,11 @@ phone ── GET /preview?after=<id>&session=<s> (Bearer token) ──▶ Previe
 
   | `paused` | Meaning |
   |---|---|
-  | `ocr` | an OCR job is active |
+  | `ocr` | reading photographs are being taken or fetched, or the glasses themselves are reading |
   | `ocr_unknown` | the OCR state could not be read (fail closed) |
   | `no_frame` | the detector has not processed a frame yet |
   | `stale` | the last processed frame is older than `BASIRA_PREVIEW_STALE_S` |
-  | `camera` | the camera reports it is disconnected |
+  | `camera` | the camera is disconnected, or open but no longer delivering frames |
   | `busy` | another phone's first encode is running; ask again |
   | `invalidated` | the picture was dropped during this encode; ask again |
 

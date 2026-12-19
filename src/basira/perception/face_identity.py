@@ -20,16 +20,22 @@ Rules (pure logic, no model, no camera, tested frame by frame in tests/test_face
   * A result that contradicts the confirmed name (a different enrolled person, or a face that
     matches nobody) removes the name at once. Wrongly naming someone is worse than not naming.
   * "No face found" (turned away, too small) is neutral: it neither confirms nor removes.
+  * A name counts as ANNOUNCED only when its audio was played to the end. begin_announcement()
+    hands out a token; finish_announcement() is told by the voice engine what became of it. A name
+    that was dropped, expired, interrupted or could not be played is due again after a short
+    pause, but only while the same track still carries the same confirmed name.
 
 Evaluation: `on_event`, when set, receives one dict per identity event (track_new, observation,
-confirmed, cleared), for the hardware evaluation log (BASIRA_FACE_EVAL_LOG; off by default).
-Events are delivered after the lock is released, so a slow writer cannot stall the detector's
-locked section.
+confirmed, cleared, announcement), for the hardware evaluation log (BASIRA_FACE_EVAL_LOG; off by
+default). Events are delivered after the lock is released, and the log writes them on its own
+thread: observe() runs on the detector thread, and one SD-card write can take seconds.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
+import queue
 import threading
 import time
 from collections import deque
@@ -70,6 +76,17 @@ class FaceJob:
     submitted: float      # monotonic
 
 
+@dataclass(frozen=True)
+class NameToken:
+    """One attempt to say the confirmed name of one track."""
+    seq: int
+    track_id: object
+    epoch: int
+    name_en: str
+    name_ar: str
+    begun: float          # monotonic
+
+
 @dataclass
 class _TrackFaces:
     last_seen: float
@@ -77,30 +94,67 @@ class _TrackFaces:
     votes: deque = field(default_factory=deque)
     confirmed: Optional[tuple] = None          # (name_en, name_ar)
     last_request: float = float("-inf")
-    announced_name: Optional[str] = None       # the confirmed name already spoken for this track
+    announced_name: Optional[str] = None       # the confirmed name already HEARD for this track
+    announce_failures: int = 0                 # attempts in a row that were not heard
+    announce_retry_at: float = float("-inf")
     emotion: Optional[tuple] = None            # (en, ar, monotonic time)
 
 
 class FaceEvalLog:
     """Appends identity events as JSON lines (with wall-clock time) for the hardware evaluation.
-    Thread-safe; each line is flushed so a power cut loses at most the line being written."""
 
-    def __init__(self, directory, clock=time.time):
+    Calling it only stamps and queues the event: the file is written by one background thread, so a
+    slow SD card cannot hold up the detector or the face worker. The queue is bounded; events that
+    do not fit are counted in `dropped`."""
+
+    def __init__(self, directory, clock=time.time, max_waiting=2000):
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / f"faces-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
         self._clock = clock
-        self._lock = threading.Lock()
+        self._waiting = queue.Queue(maxsize=max_waiting)
+        self.dropped = 0
+        threading.Thread(target=self._write_loop, daemon=True, name="face-eval-log").start()
         print(f"[Faces] Evaluation log: {self.path}")
 
     def __call__(self, event):
-        line = json.dumps({"wall": round(self._clock(), 3), **event}, ensure_ascii=False, default=str)
-        with self._lock, open(self.path, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        try:
+            self._waiting.put_nowait({"wall": round(self._clock(), 3), **event})
+        except queue.Full:
+            self.dropped += 1
+
+    def flush(self):
+        """Wait until every event queued so far has been written."""
+        self._waiting.join()
+
+    def _write_loop(self):
+        while True:
+            events = [self._waiting.get()]
+            while len(events) < 200:
+                try:
+                    events.append(self._waiting.get_nowait())
+                except queue.Empty:
+                    break
+            try:
+                self._append(events)
+            except Exception as e:             # a full or failing card: keep recognising
+                self.dropped += len(events)
+                print(f"[Faces] Evaluation log not written: {type(e).__name__}: {e}")
+            finally:
+                for _ in events:
+                    self._waiting.task_done()
+
+    def _append(self, events):
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.writelines(json.dumps(e, ensure_ascii=False, default=str) + "\n" for e in events)
 
 
 class FaceIdentityAssociator:
+    ANNOUNCE_RETRY_MAX = 4.0     # s: the pause between attempts doubles up to this
+    ANNOUNCE_LOST = 20.0         # s: an attempt whose outcome never came no longer blocks the next
+
     def __init__(self, confirm_required=2, confirm_window=3, result_max_age=1.5,
-                 recheck_unconfirmed=0.5, recheck_confirmed=2.0, reassign_gap=0.5):
+                 recheck_unconfirmed=0.5, recheck_confirmed=2.0, reassign_gap=0.5,
+                 announce_cooldown=30.0, announce_retry=1.0):
         if not 1 <= confirm_required <= confirm_window:
             raise ValueError("need 1 <= confirm_required <= confirm_window")
         self.confirm_required = confirm_required
@@ -109,10 +163,16 @@ class FaceIdentityAssociator:
         self.recheck_unconfirmed = recheck_unconfirmed
         self.recheck_confirmed = recheck_confirmed
         self.reassign_gap = reassign_gap
+        self.announce_cooldown = announce_cooldown
+        self.announce_retry = announce_retry
+        self._announce_seq = itertools.count(1)
+        self._name_heard_at: dict = {}      # name -> monotonic time it was last heard (any track)
+        self._name_in_flight: dict = {}     # name -> NameToken being spoken
         self._tracks: dict = {}
         self._lock = threading.Lock()   # results arrive on the face worker thread
         self.counters = {"accepted": 0, "stale_track_gone": 0, "stale_epoch": 0, "stale_age": 0,
-                         "invalidated_overlap": 0, "invalidated_gap": 0, "contradicted": 0}
+                         "invalidated_overlap": 0, "invalidated_gap": 0, "contradicted": 0,
+                         "names_heard": 0, "names_not_heard": 0}
         self.on_event = None
 
     def _emit(self, events):
@@ -216,7 +276,7 @@ class FaceIdentityAssociator:
             before = state.confirmed
             if state.confirmed is not None and vote != state.confirmed:
                 state.confirmed = None
-                state.announced_name = None
+                self._forget_announcement(state)
                 self.counters["contradicted"] += 1
                 events.append({"event": "cleared", "track": job.track_id, "t": now, "reason": "contradicted",
                                "name": before[0]})
@@ -241,9 +301,15 @@ class FaceIdentityAssociator:
         state.epoch += 1
         state.votes.clear()
         state.confirmed = None
-        state.announced_name = None
+        self._forget_announcement(state)
         state.emotion = None
         state.last_request = float("-inf")
+
+    @staticmethod
+    def _forget_announcement(state):
+        state.announced_name = None
+        state.announce_failures = 0
+        state.announce_retry_at = float("-inf")
 
     # ── Read side ──
     def identity(self, track_id):
@@ -261,18 +327,64 @@ class FaceIdentityAssociator:
                 return None, None
             return state.emotion[0], state.emotion[1]
 
-    def needs_announcement(self, track_id):
-        """The confirmed name of this track has not been spoken for it yet."""
-        with self._lock:
-            state = self._tracks.get(track_id)
-            return (state is not None and state.confirmed is not None
-                    and state.announced_name != state.confirmed[0])
+    # ── Saying the name ──
+    def begin_announcement(self, track_id, now, position_news=False):
+        """A NameToken when this track's confirmed name should be said now, else None.
 
-    def mark_announced(self, track_id, name_en):
+        None when the person is anonymous, the name was already heard for this track, was heard for
+        any track within `announce_cooldown` (the same person, re-tracked), is being said right now,
+        or an attempt failed a moment ago. `position_news`: the alert policy wants this person's
+        position said anyway, with the name in the sentence; only the token is needed."""
         with self._lock:
             state = self._tracks.get(track_id)
-            if state is not None:
-                state.announced_name = name_en
+            if state is None or state.confirmed is None:
+                return None
+            name_en, name_ar = state.confirmed
+            if not position_news:
+                if state.announced_name == name_en:
+                    return None
+                if now - self._name_heard_at.get(name_en, float("-inf")) < self.announce_cooldown:
+                    state.announced_name = name_en
+                    return None
+                flying = self._name_in_flight.get(name_en)
+                if flying is not None and now - flying.begun < self.ANNOUNCE_LOST:
+                    return None
+                if now < state.announce_retry_at:
+                    return None
+            token = NameToken(next(self._announce_seq), track_id, state.epoch, name_en, name_ar, now)
+            self._name_in_flight[name_en] = token
+            return token
+
+    @staticmethod
+    def _still_names(state, token):
+        return (state is not None and state.epoch == token.epoch and state.confirmed is not None
+                and state.confirmed[0] == token.name_en)
+
+    def announcement_valid(self, token, now):
+        """The track still exists, was seen a moment ago and still carries this confirmed name."""
+        with self._lock:
+            state = self._tracks.get(token.track_id)
+            return self._still_names(state, token) and now - state.last_seen <= self.reassign_gap
+
+    def finish_announcement(self, token, heard, now, outcome=None):
+        """What became of the sentence (called from the voice thread). Heard: the name is announced.
+        Not heard: it is due again after a pause, if this track still carries it by then."""
+        with self._lock:
+            if self._name_in_flight.get(token.name_en) is token:
+                del self._name_in_flight[token.name_en]
+            self.counters["names_heard" if heard else "names_not_heard"] += 1
+            if heard:
+                self._name_heard_at[token.name_en] = now
+            state = self._tracks.get(token.track_id)
+            if self._still_names(state, token):
+                if heard:
+                    state.announced_name, state.announce_failures = token.name_en, 0
+                else:
+                    pause = min(self.ANNOUNCE_RETRY_MAX, self.announce_retry * 2 ** min(state.announce_failures, 8))
+                    state.announce_failures += 1
+                    state.announce_retry_at = now + pause
+        self._emit([{"event": "announcement", "track": token.track_id, "t": now, "name": token.name_en,
+                     "heard": bool(heard), "outcome": outcome, "latency_s": round(now - token.begun, 3)}])
 
     def snapshot(self):
         with self._lock:

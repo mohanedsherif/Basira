@@ -16,6 +16,7 @@ import os
 import threading
 import time
 from collections import deque
+from concurrent.futures import CancelledError
 from pathlib import Path
 
 import cv2
@@ -28,6 +29,26 @@ from .streamer import StreamerThread
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".bmp")
 
 
+class CaptureCancelled(RuntimeError):
+    """The reading was cancelled (or ran out of time) while its photographs were being taken."""
+
+
+def _check_cancelled(cancelled):
+    if cancelled is not None and cancelled():
+        raise CaptureCancelled("the reading was cancelled")
+
+
+def _pause(seconds, cancelled=None):
+    """Sleep that ends early, with CaptureCancelled, when the reading is cancelled."""
+    until = time.monotonic() + seconds
+    while True:
+        _check_cancelled(cancelled)
+        left = until - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(left, 0.05))
+
+
 class CaptureCamera(FrameBuffer):
     """Reader thread with open/read/close hooks, reopening the device after failures.
 
@@ -37,6 +58,10 @@ class CaptureCamera(FrameBuffer):
     """
 
     MAX_READ_FAILURES = 5
+    # A healthy reader comes round at least every few seconds, whatever the camera does: every wait
+    # in it is bounded. Longer than this, it hangs inside the camera stack, which only a restart of
+    # the process cures (headless.py then withholds the systemd watchdog ping).
+    READER_STUCK_S = 30.0
 
     def __init__(self, name):
         super().__init__()
@@ -45,9 +70,16 @@ class CaptureCamera(FrameBuffer):
         self.fatal    = False
         self._running = False
         self._thread  = None
+        self._reader_tick = None   # monotonic time the reader thread last came round
+
+    @property
+    def reader_stuck(self):
+        tick = self._reader_tick
+        return bool(self._running and tick is not None and time.monotonic() - tick > self.READER_STUCK_S)
 
     def start(self):
         self._running = True
+        self._reader_tick = time.monotonic()
         self._thread  = threading.Thread(target=self._run, daemon=True, name=f"camera-{self.name}")
         self._thread.start()
 
@@ -80,14 +112,14 @@ class CaptureCamera(FrameBuffer):
                 raise RuntimeError(f"No fresh camera frame within {timeout:g} s; the camera may be frozen.")
             time.sleep(0.02)
 
-    def capture_burst(self, count, interval_s, timeout=None):
+    def capture_burst(self, count, interval_s, timeout=None, cancelled=None):
         """count fresh stills, at least interval_s apart: [(frame, info), ...]. Each one is a frame
         published after the previous one was taken (capture_still), so none repeats or predates
-        the request. Sources with a still mode (CSI) override this."""
+        the request. `cancelled`: a callable; once it returns True the burst stops with
+        CaptureCancelled. Sources with a still mode (CSI) override this."""
         shots = []
         for index in range(int(count)):
-            if index:
-                time.sleep(max(0.0, float(interval_s)))
+            _pause(max(0.0, float(interval_s)) if index else 0.0, cancelled)
             frame, info = self.capture_still(timeout)
             if shots and info.get("frame_id") is not None and info["frame_id"] == shots[-1][1].get("frame_id"):
                 raise RuntimeError("the camera returned the same frame twice")
@@ -112,6 +144,7 @@ class CaptureCamera(FrameBuffer):
     def _run(self):
         delay = Config.CAMERA_RETRY_DELAY
         while self._running and not self.finished:
+            self._reader_tick = time.monotonic()
             try:
                 self._open()
                 print(f"[Camera] {self.name} opened")
@@ -135,6 +168,7 @@ class CaptureCamera(FrameBuffer):
     def _capture_until_failure(self):
         failures = 0
         while self._running and not self.finished:
+            self._reader_tick = time.monotonic()
             frame = self._read()
             if frame is None:
                 if self.finished:
@@ -261,7 +295,14 @@ class Picamera2Camera(CaptureCamera):
 
     Picamera2's "RGB888" format is laid out B, G, R in memory, so `capture_array` already
     returns the BGR order OpenCV uses and no conversion is needed.
+
+    Every call that waits for the camera has a time limit. Without one Picamera2 waits for ever when
+    the sensor stops delivering, and a photograph that hangs while holding _device_lock would keep
+    the live video, and so obstacle detection, frozen. A call that timed out stays in Picamera2's
+    job queue, where it would block everything after it (also stop()), so it is flushed first.
     """
+
+    MODE_SWITCH_TIMEOUT = 3.0      # s: one switch between the live and the still mode
 
     def __init__(self, width=None, height=None, fps=None, camera_num=None):
         super().__init__("picamera2")
@@ -272,10 +313,15 @@ class Picamera2Camera(CaptureCamera):
         self._device_lock = threading.Lock()   # capture vs. mode switch for OCR stills
         self._still_config = None
         self._video_config = None
-        self._reopen_needed = False            # a burst could not restore the video mode
+        self._reopen_needed = False            # a capture could not restore the video mode
+        self._live_shape = None                # shape of the live frames since the camera opened
+        self._paused_at = None                 # monotonic: a capture paused live video, no frame since
         # Every OCR still pauses the live video (mode switch): how long each pause lasted, in ms.
         # Measured, never assumed; shown in diagnostics so the loss of hazard coverage is visible.
         self.still_interruptions_ms = deque(maxlen=50)
+        # The same pauses as the detector feels them: until the next live frame was delivered.
+        self.still_recovery_ms = deque(maxlen=50)
+        self.still_captures = self.still_recoveries = 0     # totals: the lists keep the last 50
         # What the live frames are, optically: sensor model, sensor mode and the sensor area
         # (ScalerCrop, full-resolution pixels) scaled into each frame. Set when the camera opens;
         # the spec-based distance needs it, because a cropped mode magnifies the image.
@@ -308,6 +354,7 @@ class Picamera2Camera(CaptureCamera):
         self._cam.configure(config)
         self._video_config = config
         self._reopen_needed = False
+        self._live_shape = None
         self._still_config = self._cam.create_still_configuration(
             main={"size": (Config.CAMERA_STILL_WIDTH, Config.CAMERA_STILL_HEIGHT), "format": "RGB888"},
             transform=transform,
@@ -346,9 +393,10 @@ class Picamera2Camera(CaptureCamera):
         except Exception as e:          # an older picamera2: report, do not fail the camera
             print(f"[Camera] sensor mode unknown: {e}")
         try:
-            crop = self._cam.capture_metadata().get("ScalerCrop")
+            crop = self._cam.capture_metadata(wait=Config.CAMERA_READ_TIMEOUT).get("ScalerCrop")
             optics["scaler_crop"] = tuple(int(v) for v in crop) if crop else None
         except Exception as e:
+            self._flush(self._cam)
             print(f"[Camera] sensor area unknown: {e}")
         return optics
 
@@ -360,20 +408,88 @@ class Picamera2Camera(CaptureCamera):
         with self._device_lock:
             try:
                 frame = self._cam.capture_array("main", wait=Config.CAMERA_READ_TIMEOUT)
-            except TimeoutError:
+            except (TimeoutError, CancelledError):
+                self._flush(self._cam)
                 return None
-        return self._validated(frame)
+        if self._validated(frame) is None:
+            return None
+        if self._live_shape is None:
+            self._live_shape = frame.shape
+        elif frame.shape != self._live_shape:
+            self._reopen_needed = True         # still-size frames must never reach the detector
+            return None
+        if self._paused_at is not None:
+            self.still_recovery_ms.append(int((time.monotonic() - self._paused_at) * 1000))
+            self.still_recoveries += 1
+            self._paused_at = None
+        return frame
 
     def _validated(self, frame):
         if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
             return None
         return frame
 
-    def capture_high_resolution(self):
-        if self._cam is None:
-            raise RuntimeError("CSI camera is not running.")
+    @staticmethod
+    def _flush(cam):
+        """Drop the calls Picamera2 still has queued after one of them timed out."""
+        flush = getattr(cam, "cancel_all_and_flush", None)
+        if flush is None:
+            return
+        try:
+            flush()
+        except Exception as e:
+            print(f"[Camera] could not clear the camera's job queue: {type(e).__name__}: {e}")
+
+    def _still_session(self, cam, capture, restore_always, has_af=False):
+        """Run capture() with the device to ourselves, and hand it back in the live configuration
+        whatever happens: success, cancellation, time-out or any other error. Returns
+        (what capture returned, how long live video was paused in ms).
+
+        restore_always: capture() leaves the still mode on (otherwise Picamera2 itself switches back
+        on success and only a failure needs restoring here). A camera that cannot be restored is
+        reopened by the reader thread rather than left in the still mode."""
         with self._device_lock:
-            frame = self._cam.switch_mode_and_capture_array(self._still_config, "main")
+            if self._cam is not cam:
+                raise RuntimeError("the camera was reopened before the photograph could be taken")
+            started = time.monotonic()
+            self._paused_at = started
+            self.capturing_still = True
+            clean = False
+            try:
+                result = capture()
+                clean = True
+            finally:
+                if not clean:
+                    self._flush(cam)
+                if restore_always or not clean:
+                    self._restore_video(cam)
+                if has_af:
+                    try:
+                        cam.set_controls({"AfMode": 2})            # back to continuous for live video
+                    except Exception as e:
+                        print(f"[Camera] could not restore continuous autofocus: {e}")
+                paused = int((time.monotonic() - started) * 1000)
+                self.still_interruptions_ms.append(paused)
+                self.still_captures += 1
+                self.capturing_still = False
+        return result, paused
+
+    def _restore_video(self, cam):
+        try:
+            cam.switch_mode(self._video_config, wait=self.MODE_SWITCH_TIMEOUT)
+        except Exception as e:
+            self._flush(cam)
+            self._reopen_needed = True
+            print(f"[Camera] could not restore the video mode after OCR, reopening: {type(e).__name__}: {e}")
+
+    def capture_high_resolution(self):
+        cam = self._cam
+        if cam is None:
+            raise RuntimeError("CSI camera is not running.")
+        frame, _ = self._still_session(
+            cam, lambda: cam.switch_mode_and_capture_array(self._still_config, "main",
+                                                           wait=Config.OCR_CAPTURE_TIMEOUT),
+            restore_always=False)
         if self._validated(frame) is None:
             raise RuntimeError("CSI camera returned an invalid still image.")
         return frame
@@ -435,18 +551,8 @@ class Picamera2Camera(CaptureCamera):
         if lens is not None and info["autofocus"] == "focused":
             controls.update(AfMode=0, LensPosition=lens)       # hold the focus just found
         config["controls"] = controls
-        started = time.monotonic()
-        try:
-            with self._device_lock:
-                frame, metadata = self._switch_and_capture(cam, config, timeout)
-        finally:
-            paused = int((time.monotonic() - started) * 1000)
-            self.still_interruptions_ms.append(paused)
-            if has_af:
-                try:
-                    cam.set_controls({"AfMode": 2})            # back to continuous for live video
-                except Exception as e:
-                    print(f"[Camera] could not restore continuous autofocus: {e}")
+        (frame, metadata), paused = self._still_session(
+            cam, lambda: self._switch_and_capture(cam, config, timeout), restore_always=False, has_af=has_af)
         if self._validated(frame) is None:
             raise RuntimeError("CSI camera returned an invalid still image.")
         info["interruption_ms"] = paused
@@ -456,7 +562,7 @@ class Picamera2Camera(CaptureCamera):
                 info[key] = value if isinstance(value, (int, float)) else str(value)
         return frame, info
 
-    def capture_burst(self, count, interval_s, timeout=None):
+    def capture_burst(self, count, interval_s, timeout=None, cancelled=None):
         """count OCR stills of one reading target: ONE autofocus scan (in video mode, no pause),
         ONE switch to the still mode, count captures interval_s apart, ONE switch back.
 
@@ -464,8 +570,9 @@ class Picamera2Camera(CaptureCamera):
         switch back. That pause is measured, kept in still_interruptions_ms, and returned in every
         shot's info. It is bounded: the burst stops taking photographs once `timeout` seconds have
         passed (at least one is always attempted), and BASIRA_OCR_CAPTURE_COUNT x INTERVAL is
-        limited to 2 s by the configuration check. If the video mode cannot be restored, the
-        camera is reopened by the reader thread instead of carrying on in the still mode.
+        limited to 2 s by the configuration check. Each wait for the camera is bounded too, and a
+        cancelled reading ends the burst at once (`cancelled`, see the base class). The live
+        configuration is restored whatever happens (_still_session).
 
         Freshness: every frame comes from a request completed after the mode switch made by this
         call (queue=False, so no frame captured earlier is handed back), and sensor timestamps
@@ -474,7 +581,7 @@ class Picamera2Camera(CaptureCamera):
         if cam is None:
             raise RuntimeError("CSI camera is not running.")
         if not (hasattr(cam, "switch_mode") and hasattr(cam, "capture_request")):
-            return super().capture_burst(count, interval_s, timeout)     # very old picamera2
+            return super().capture_burst(count, interval_s, timeout, cancelled)   # very old picamera2
         timeout = Config.OCR_CAPTURE_TIMEOUT if timeout is None else timeout
         count, interval_s = max(1, int(count)), max(0.0, float(interval_s))
         common = {"source": "still_burst", "fresh": True, "autofocus": "unsupported"}
@@ -484,55 +591,52 @@ class Picamera2Camera(CaptureCamera):
             common["autofocus"], lens, common["autofocus_ms"] = self._autofocus(cam)
         elif has_af:
             common["autofocus"] = "off"
+        try:
+            _check_cancelled(cancelled)                 # before touching the live configuration
+        except CaptureCancelled:
+            if has_af:
+                cam.set_controls({"AfMode": 2})         # the scan above left it in one-shot mode
+            raise
         controls = {}
         if lens is not None and common["autofocus"] == "focused":
             controls = {"AfMode": 0, "LensPosition": lens}      # all photographs at the focus just found
         config = cam.create_still_configuration(
             main={"size": (Config.CAMERA_STILL_WIDTH, Config.CAMERA_STILL_HEIGHT), "format": "RGB888"},
             transform=self._transform(), controls=controls, buffer_count=2, queue=False)
-        shots, last_stamp = [], None
-        with self._device_lock:
+
+        def take():
+            shots, last_stamp = [], None
             started = time.monotonic()
-            try:
-                cam.switch_mode(config)
-                common["switch_ms"] = int((time.monotonic() - started) * 1000)
-                for index in range(count):
-                    if index:
-                        due = shots[-1][1]["_taken"] + interval_s
-                        if due - started > timeout:
-                            break                       # bounded: keep what was taken
-                        time.sleep(max(0.0, due - time.monotonic()))
-                    request = cam.capture_request(wait=Config.CAMERA_READ_TIMEOUT)
-                    try:
-                        frame = request.make_array("main")
-                        metadata = dict(request.get_metadata() or {})
-                    finally:
-                        request.release()
-                    if self._validated(frame) is None:
-                        raise RuntimeError("CSI camera returned an invalid still image.")
-                    stamp = metadata.get("SensorTimestamp")
-                    if isinstance(stamp, (int, float)) and last_stamp is not None and stamp <= last_stamp:
-                        raise RuntimeError("the camera returned a frame that is not newer than the previous one")
-                    last_stamp = stamp if isinstance(stamp, (int, float)) else last_stamp
-                    info = dict(common, index=index, captured_at=time.time(), _taken=time.monotonic())
-                    for key in ("AfState", "LensPosition", "ExposureTime", "AnalogueGain", "Lux", "SensorTimestamp"):
-                        if key in metadata:
-                            value = metadata[key]
-                            info[key] = value if isinstance(value, (int, float)) else str(value)
-                    shots.append((frame, info))
-            finally:
+            cam.switch_mode(config, wait=self.MODE_SWITCH_TIMEOUT)
+            common["switch_ms"] = int((time.monotonic() - started) * 1000)
+            for index in range(count):
+                if index:
+                    due = shots[-1][1]["_taken"] + interval_s
+                    if due - started > timeout:
+                        break                           # bounded: keep what was taken
+                    _pause(due - time.monotonic(), cancelled)
+                _check_cancelled(cancelled)
+                request = cam.capture_request(wait=Config.CAMERA_READ_TIMEOUT)
                 try:
-                    cam.switch_mode(self._video_config)
-                except Exception as e:
-                    self._reopen_needed = True
-                    print(f"[Camera] could not restore the video mode after OCR, reopening: {e}")
-                paused = int((time.monotonic() - started) * 1000)
-                self.still_interruptions_ms.append(paused)
-                if has_af:
-                    try:
-                        cam.set_controls({"AfMode": 2})    # back to continuous for live video
-                    except Exception as e:
-                        print(f"[Camera] could not restore continuous autofocus: {e}")
+                    frame = request.make_array("main")
+                    metadata = dict(request.get_metadata() or {})
+                finally:
+                    request.release()
+                if self._validated(frame) is None:
+                    raise RuntimeError("CSI camera returned an invalid still image.")
+                stamp = metadata.get("SensorTimestamp")
+                if isinstance(stamp, (int, float)) and last_stamp is not None and stamp <= last_stamp:
+                    raise RuntimeError("the camera returned a frame that is not newer than the previous one")
+                last_stamp = stamp if isinstance(stamp, (int, float)) else last_stamp
+                info = dict(common, index=index, captured_at=time.time(), _taken=time.monotonic())
+                for key in ("AfState", "LensPosition", "ExposureTime", "AnalogueGain", "Lux", "SensorTimestamp"):
+                    if key in metadata:
+                        value = metadata[key]
+                        info[key] = value if isinstance(value, (int, float)) else str(value)
+                shots.append((frame, info))
+            return shots
+
+        shots, paused = self._still_session(cam, take, restore_always=True, has_af=has_af)
         for _, info in shots:
             info.pop("_taken", None)
             info["interruption_ms"] = paused
@@ -542,6 +646,7 @@ class Picamera2Camera(CaptureCamera):
         cam, self._cam = self._cam, None
         if cam is None:
             return
+        self._flush(cam)               # a call that timed out would otherwise block stop() for ever
         try:
             cam.stop()
         finally:
