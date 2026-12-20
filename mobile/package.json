@@ -23,5 +23,8 @@
     "start:tunnel": "expo start --tunnel",
     "start:offline": "expo start --offline"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "@expo/ngrok": "^4.1.3"
+  }
 }
